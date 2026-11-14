@@ -1,0 +1,225 @@
+diff --git a/esp32/components/muse/muse_chat.h b/esp32/components/muse/muse_chat.h
+index a6790ab..5f80d6f 100644
+--- a/esp32/components/muse/muse_chat.h
++++ b/esp32/components/muse/muse_chat.h
+@@ -130,6 +130,9 @@ void muse_chat_set_caption_px(int width_px, int (*glyph_px)(uint32_t letter, uin
+ /* Reply speech as 16 kHz mono. Waits up to wait_ms for some; returns frames read. */
+ size_t muse_hatch_turn_read(int16_t *pcm, size_t frames, int wait_ms);
+ 
++/* Whether the reply position belongs to decoded speech rather than paced silence. */
++bool muse_hatch_turn_audio_active(size_t played);
++
+ /* Bench test: decodes a built-in MP3 to 16 kHz; caller frees *pcm. Returns frames. */
+ size_t muse_hatch_mp3_selftest(int16_t **pcm);
+ 
+diff --git a/esp32/components/muse/muse_chat_session.cpp b/esp32/components/muse/muse_chat_session.cpp
+index 4ae6fb4..ee47b87 100644
+--- a/esp32/components/muse/muse_chat_session.cpp
++++ b/esp32/components/muse/muse_chat_session.cpp
+@@ -284,6 +284,10 @@ struct turn_t {
+     bool incoming;           /* plays a reply to a request that outlived its turn */
+ };
+ 
++#if CONFIG_MUSE_BOARD_M5STACK_STICKS3
++static std::atomic<bool> s_msg_audio[MAX_MSGS];
++#endif
++
+ /*
+  * A request Muse was still working on when its turn ended (turn_detach,
+  * pending_arm). Live deltas name no request, so its reply is known by the
+@@ -1072,6 +1076,9 @@ static bool turn_start(uint32_t gen, bool text)
+     uint8_t *chunk = s_turn.chunk, *mp3 = s_turn.mp3, *note = s_turn.note;
+     char *texts = s_turn.texts;
+     s_turn = turn_t{};
++#if CONFIG_MUSE_BOARD_M5STACK_STICKS3
++    for (auto &audio : s_msg_audio) audio.store(false);
++#endif
+     s_turn.chunk = chunk;
+     s_turn.mp3 = mp3;
+     s_turn.note = note;
+@@ -2025,6 +2032,9 @@ static void decode(void)
+         size_t n = resample(&s_turn.down, s_pcm, samples, s_pcm16);
+         if (s_turn.gen == s_gen.load()) {
+             mark(M_AUDIO);
++#if CONFIG_MUSE_BOARD_M5STACK_STICKS3
++            if (n) s_msg_audio[s_turn.tts_msg].store(true);
++#endif
+             xStreamBufferSend(s_out, s_pcm16, n * sizeof(int16_t), 0);
+         }
+         s_turn.pcm_out += n;
+@@ -2757,6 +2767,20 @@ extern "C" size_t muse_hatch_turn_read(int16_t *pcm, size_t frames, int wait_ms)
+     return xStreamBufferReceive(s_out, pcm, frames * sizeof(int16_t), pdMS_TO_TICKS(wait_ms)) / sizeof(int16_t);
+ }
+ 
++#if CONFIG_MUSE_BOARD_M5STACK_STICKS3
++extern "C" bool muse_hatch_turn_audio_active(size_t played)
++{
++    int selected = -1;
++    for (int i = 0; i < s_turn.nmsgs; i++) {
++        const msg_t &m = s_turn.msgs[i];
++        if (m.tts >= TTS_ACTIVE && m.pcm_start <= played) selected = i;
++    }
++    if (selected < 0 || !s_msg_audio[selected].load()) return false;
++    const msg_t &m = s_turn.msgs[selected];
++    return !m.pcm_frames || played - m.pcm_start < m.pcm_frames;
++}
++#endif
++
+ /* Bench test: decodes the embedded test_reply.mp3 exactly as a reply is decoded. */
+ static size_t mp3_selftest(int16_t **pcm_out)
+ {
+diff --git a/esp32/components/muse/muse_voice.c b/esp32/components/muse/muse_voice.c
+index 1e8f5ec..0ffb07d 100644
+--- a/esp32/components/muse/muse_voice.c
++++ b/esp32/components/muse/muse_voice.c
+@@ -444,6 +444,29 @@ static bool record(char *why, size_t cap)
+ 
+ static void go_idle(const char *caption);
+ 
++#if CONFIG_MUSE_BOARD_M5STACK_STICKS3
++static bool s_reply_error_shown;
++#endif
++static bool reply_error_active(void)
++{
++#if CONFIG_MUSE_BOARD_M5STACK_STICKS3
++    return s_reply_error_shown && muse_state_mode(NULL) == MUSE_MODE_ERROR;
++#else
++    return false;
++#endif
++}
++
++static void reply_error(const char *caption)
++{
++#if CONFIG_MUSE_BOARD_M5STACK_STICKS3
++    s_reply_error_shown = true;
++    muse_state_set_mode(MUSE_MODE_ERROR);
++    muse_state_set_caption("%s", caption);
++#else
++    go_idle(caption);
++#endif
++}
++
+ /*
+  * Plays Hatch's reply as it arrives, with its text as the caption. Returns
+  * true if interrupted by a new press. *delivered: the VM has the note.
+@@ -460,6 +483,9 @@ static bool hatch_reply(bool *delivered, bool incoming)
+     static char page[MUSE_CAPTION_MAX];
+     char incomplete[sizeof(text)] = "";
+     bool done = false, speaking = false, replied = false;
++#if CONFIG_MUSE_BOARD_M5STACK_STICKS3
++    bool avatar_speaking = false;
++#endif
+     size_t played = 0;
+     int64_t t0 = esp_timer_get_time();
+     *delivered = false;
+@@ -494,7 +520,7 @@ static bool hatch_reply(bool *delivered, bool incoming)
+             case MUSE_HATCH_EV_ERROR:
+                 ESP_LOGW(TAG, "muse: %s", text);
+                 muse_state_set_level(0);
+-                go_idle(text);
++                reply_error(text);
+                 return false;
+             default:
+                 break;
+@@ -510,9 +536,18 @@ static bool hatch_reply(bool *delivered, bool incoming)
+         if (n) {
+             if (!speaking) {
+                 speaking = true;
++#if !CONFIG_MUSE_BOARD_M5STACK_STICKS3
+                 muse_state_set_mode(MUSE_MODE_SPEAKING);
++#endif
+                 ESP_LOGI(TAG, "reply audio after %.2fs", (esp_timer_get_time() - t0) / 1e6);
+             }
++#if CONFIG_MUSE_BOARD_M5STACK_STICKS3
++            bool audible = muse_settings_speaker_on() && muse_hatch_turn_audio_active(played);
++            if (audible != avatar_speaking) {
++                avatar_speaking = audible;
++                muse_state_set_mode(audible ? MUSE_MODE_SPEAKING : MUSE_MODE_THINKING);
++            }
++#endif
+             muse_state_set_level(muse_audio_level(buf, n));
+             muse_audio_write(buf, n);
+             played += n;
+@@ -520,6 +555,12 @@ static bool hatch_reply(bool *delivered, bool incoming)
+             break;
+         } else if (speaking) {
+             /* Between messages: keep the speaker fed so it doesn't replay stale DMA. */
++#if CONFIG_MUSE_BOARD_M5STACK_STICKS3
++            if (avatar_speaking && (!muse_settings_speaker_on() || !muse_hatch_turn_audio_active(played))) {
++                avatar_speaking = false;
++                muse_state_set_mode(MUSE_MODE_THINKING);
++            }
++#endif
+             muse_state_set_level(0);
+             muse_audio_write(silence, MUSE_AUDIO_CHUNK);
+         }
+@@ -533,7 +574,7 @@ static bool hatch_reply(bool *delivered, bool incoming)
+              (esp_timer_get_time() - t0) / 1e6);
+     if (incomplete[0]) {
+         ESP_LOGW(TAG, "muse: %s", incomplete);
+-        go_idle(incomplete);
++        reply_error(incomplete);
+         return false;
+     }
+     if (!played) {
+@@ -547,6 +588,14 @@ static void go_idle(const char *caption)
+ {
+     muse_state_poke();   /* the reading clock starts when the turn ends, not at the press */
+     muse_state_set_progress(0);
++#if CONFIG_MUSE_BOARD_M5STACK_STICKS3
++    float error_age;
++    if (s_reply_error_shown && muse_state_mode(&error_age) == MUSE_MODE_ERROR && error_age < 1.5f) {
++        if (caption && caption[0]) muse_state_set_caption("%s", caption);
++        return;
++    }
++    s_reply_error_shown = false;
++#endif
+     muse_state_set_mode(MUSE_MODE_IDLE);
+     muse_state_set_caption("%s", caption);
+ }
+@@ -1267,6 +1316,18 @@ static void voice_task(void *arg)
+     bool pending_down = false;
+     muse_audio_selftest();
+     for (;;) {
++#if CONFIG_MUSE_BOARD_M5STACK_STICKS3
++        if (s_reply_error_shown) {
++            float error_age;
++            if (muse_state_mode(&error_age) != MUSE_MODE_ERROR) {
++                s_reply_error_shown = false; /* a new user action takes precedence */
++            } else if (error_age >= 1.5f) {
++                s_reply_error_shown = false;
++                muse_state_set_mode(MUSE_MODE_IDLE);
++                muse_state_poke();
++            }
++        }
++#endif
+         bool wake = false;
+         if (!pending_down) {
+             muse_input_event_t ev;
+@@ -1281,7 +1342,7 @@ static void voice_task(void *arg)
+                 muse_wifi_power(MUSE_WIFI_FULL);
+                 pending_down = send_held(asleep);
+                 pre_reset();
+-                if (!pending_down && !asleep && muse_state_mode(NULL) != MUSE_MODE_IDLE) {
++                if (!pending_down && !asleep && muse_state_mode(NULL) != MUSE_MODE_IDLE && !reply_error_active()) {
+                     muse_state_make_happy();
+                     go_idle("");
+                 }
+@@ -1328,7 +1389,7 @@ static void voice_task(void *arg)
+                 muse_wifi_power(MUSE_WIFI_FULL);
+                 pending_down = hatch_reply(&delivered, true);
+                 pre_reset();
+-                if (!pending_down && muse_state_mode(NULL) != MUSE_MODE_IDLE) {
++                if (!pending_down && muse_state_mode(NULL) != MUSE_MODE_IDLE && !reply_error_active()) {
+                     muse_state_make_happy();
+                     go_idle("");
+                 }
+@@ -1432,7 +1493,7 @@ static void voice_task(void *arg)
+         }
+         pending_down = finish_note();
+         pre_reset();
+-        if (!pending_down && muse_state_mode(NULL) != MUSE_MODE_IDLE) {
++        if (!pending_down && muse_state_mode(NULL) != MUSE_MODE_IDLE && !reply_error_active()) {
+             muse_state_make_happy();
+             go_idle("");
+         }

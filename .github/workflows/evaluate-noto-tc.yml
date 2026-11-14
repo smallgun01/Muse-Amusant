@@ -1,0 +1,140 @@
+name: Evaluate StickS3 Noto TC captions (no flash)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/evaluate-noto-tc.yml"
+      - "config/sdkconfig.muse-amusant-cjk-unifont"
+      - "config/sdkconfig.muse-amusant-noto-tc"
+      - "patches/sticks3-lazy-ble.patch"
+      - "patches/sticks3-noto-tc.patch"
+      - "scripts/Build-StickS3.ps1"
+      - "scripts/fonts/**"
+      - "scripts/report_noto_tc_build.py"
+      - "tests/noto_tc_caption.c"
+      - "tests/run_noto_tc_caption.py"
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Compare Unifont and Noto TC (ESP-IDF 6.0.3)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free runner disk before pulling ESP-IDF
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          df -h /
+
+      - name: Pull pinned ESP-IDF container
+        run: docker pull espressif/idf:v6.0.3
+
+      - name: Download and verify the pinned font; generate Big5 subset
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .font-build
+          curl --fail --location --silent --show-error \
+            "https://github.com/notofonts/noto-cjk/raw/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/OTF/TraditionalChinese/NotoSansCJKtc-Regular.otf" \
+            --output .font-build/NotoSansCJKtc-Regular.otf
+          echo "dce08bd4fd91aa8aa76ed8fea4b694c2dfb8550f67871e326843212ddbeb88b4  .font-build/NotoSansCJKtc-Regular.otf" | sha256sum --check
+          python3 -m pip install --disable-pip-version-check --target .font-build/python "fonttools==4.59.2"
+          npm install --prefix .font-build --no-save --ignore-scripts --no-audit --no-fund "lv_font_conv@1.5.3"
+          PYTHONPATH="$GITHUB_WORKSPACE/.font-build/python" \
+            python3 scripts/fonts/prepare_noto_tc.py \
+              --font .font-build/NotoSansCJKtc-Regular.otf \
+              --symbols .font-build/noto_tc_symbols.txt \
+              --manifest .font-build/noto_tc_subset.json
+          python3 scripts/fonts/convert_noto_tc.py \
+            --node "$(command -v node)" \
+            --converter "$GITHUB_WORKSPACE/.font-build/node_modules/lv_font_conv/lv_font_conv.js" \
+            --font .font-build/NotoSansCJKtc-Regular.otf \
+            --symbols .font-build/noto_tc_symbols.txt
+          cp .font-build/muse_font_cjk_tc_16.c .font-build/muse_font_cjk_tc_16.generated.c
+
+      - name: Get and patch the reviewed Muse Gadget SDK revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone https://github.com/facebookincubator/muse-gadget-sdk.git upstream
+          git -C upstream checkout --detach 55cbf4822976592002ee05579fca5eb1f79c676b
+          test "$(git -C upstream rev-parse HEAD)" = "55cbf4822976592002ee05579fca5eb1f79c676b"
+          git -C upstream apply --check "$GITHUB_WORKSPACE/patches/sticks3-lazy-ble.patch"
+          git -C upstream apply "$GITHUB_WORKSPACE/patches/sticks3-lazy-ble.patch"
+          git -C upstream apply --check "$GITHUB_WORKSPACE/patches/sticks3-noto-tc.patch"
+          git -C upstream apply "$GITHUB_WORKSPACE/patches/sticks3-noto-tc.patch"
+          cp .font-build/muse_font_cjk_tc_16.generated.c upstream/esp32/components/muse/fonts/muse_font_cjk_tc_16.c
+          git -C upstream diff --check
+          test "$(git -C upstream diff --name-only | wc -l)" -eq 6
+
+      - name: Build both variants and run the LVGL / caption regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/workspace" \
+            --workdir /workspace/upstream/esp32 \
+            espressif/idf:v6.0.3 bash -c '
+              set -euo pipefail
+              . "$IDF_PATH/export.sh" >/dev/null
+              cd /workspace/upstream/esp32
+              for variant in unifont noto-tc; do
+                case "$variant" in
+                  unifont) overlay=/workspace/config/sdkconfig.muse-amusant-cjk-unifont ;;
+                  noto-tc) overlay=/workspace/config/sdkconfig.muse-amusant-noto-tc ;;
+                esac
+                build="build-font-$variant"
+                idf.py -B "$build" -DIDF_TARGET=esp32s3 \
+                  -DSDKCONFIG="$build/sdkconfig" \
+                  -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;devices/sdkconfig.muse;devices/sdkconfig.muse-m5stack-sticks3;/workspace/config/sdkconfig.muse-amusant-poc;$overlay" \
+                  build
+                cfg="$build/sdkconfig"
+                grep -Fqx "CONFIG_MUSE_BOARD_M5STACK_STICKS3=y" "$cfg"
+                grep -Fqx "CONFIG_MUSE_CJK_FONT=y" "$cfg"
+                if grep -Fqx "CONFIG_HOMEHUB_OTA_ENABLED=y" "$cfg"; then
+                  echo "::error::OTA unexpectedly enabled" >&2; exit 1
+                fi
+                if grep -Eq "^CONFIG_GADGET_SDK_TOKEN=\"[^\"]+" "$cfg"; then
+                  echo "::error::Refusing a build with an embedded SDK token" >&2; exit 1
+                fi
+                case "$variant" in
+                  unifont)
+                    if grep -Fqx "CONFIG_MUSE_CJK_FONT_NOTO_TC=y" "$cfg"; then
+                      echo "::error::Unifont baseline unexpectedly selected Noto TC" >&2; exit 1
+                    fi ;;
+                  noto-tc)
+                    grep -Fqx "CONFIG_MUSE_CJK_FONT_NOTO_TC=y" "$cfg"
+                    grep -Fqx "CONFIG_LV_USE_FONT_PLACEHOLDER=y" "$cfg" ;;
+                esac
+              done
+              cd /workspace
+              lvgl=$(find upstream/esp32/managed_components -maxdepth 1 -type d -name "lvgl__lvgl" -print -quit)
+              test -n "$lvgl"
+              python3 tests/run_noto_tc_caption.py --cc gcc --sdk upstream --lvgl "$lvgl"
+            '
+
+      - name: Report app size and static writable memory evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "| Variant | App image bytes | ota_0 headroom | Static writable ELF bytes |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| --- | ---: | ---: | ---: |" >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/report_noto_tc_build.py \
+            --variant Unifont \
+            --app upstream/esp32/build-font-unifont/muse-gadget.bin \
+            --elf upstream/esp32/build-font-unifont/muse-gadget.elf \
+            --partitions upstream/esp32/partitions_muse_8mb.csv >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/report_noto_tc_build.py \
+            --variant Noto-TC \
+            --app upstream/esp32/build-font-noto-tc/muse-gadget.bin \
+            --elf upstream/esp32/build-font-noto-tc/muse-gadget.elf \
+            --partitions upstream/esp32/partitions_muse_8mb.csv >> "$GITHUB_STEP_SUMMARY"
+          echo "Static writable ELF sections are build-time memory evidence; runtime heap and PSRAM use were not measured. No firmware artifact was uploaded and no device was flashed." >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,43 @@
+Muse-Amusant — Third-Party Notices and Provenance
+
+Project-authored code, patches, tests, scripts, documentation and original
+hedgehog artwork are offered under the Apache License, Version 2.0.
+See LICENSE. This statement does not relicense third-party materials.
+
+1. Muse Gadget SDK — Meta / upstream contributors
+   Repository: https://github.com/facebookincubator/muse-gadget-sdk
+   Pinned revision: 55cbf4822976592002ee05579fca5eb1f79c676b
+   License: Apache-2.0, as published in the upstream LICENSE.
+   The SDK source is fetched at build time; it is not included wholesale in
+   this repository. The five project patches must be applied to the pinned
+   SDK and upstream notices/copyrights remain in effect.
+   This project is independent, not an official Meta/Muse release.
+
+2. Noto Sans CJK TC Regular — Adobe and font contributors
+   Source: https://github.com/notofonts/noto-cjk
+   Pinned revision: f8d157532fbfaeda587e826d4cd5b21a49186f7c
+   License: SIL Open Font License 1.1.
+   Attribution and full license: licenses/NotoSansCJKtc-OFL.txt
+   Font source SHA-256:
+     dce08bd4fd91aa8aa76ed8fea4b694c2dfb8550f67871e326843212ddbeb88b4
+   Font data is downloaded and converted to an LVGL C subset during build,
+   not checked into the Git repository. Any generated/embedded font stays
+   governed by SIL OFL 1.1, not Apache-2.0. The integrated Noto firmware
+   artifact includes the OFL notice.
+
+3. Build-time tools and separate runtime dependencies
+   ESP-IDF v6.0.3: https://github.com/espressif/esp-idf
+   FontTools v4.59.2: https://github.com/fonttools/fonttools
+   lv_font_conv v1.5.3: https://github.com/lvgl/lv_font_conv
+   The corresponding third-party licenses are independent; the tools are
+   obtained at build time. ElevenLabs is an external optional API service;
+   neither its service nor its speech output is licensed by this notice.
+
+4. Original hedgehog artwork
+   design/hedgehog-states.svg and the hedgehog assets generated in
+   patches/sticks3-hedgehog-animation.patch are project-authored original
+   sprites, not copied Muse Jollybot assets. Their project-authored elements
+   are included under Apache-2.0.
+
+See docs/upstream-differences.md for the scope, design rationale and
+limitations of this independent SDK adaptation.

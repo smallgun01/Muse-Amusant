@@ -1,0 +1,132 @@
+diff --git a/esp32/main/app.c b/esp32/main/app.c
+--- a/esp32/main/app.c
++++ b/esp32/main/app.c
+@@ -2486,9 +2486,12 @@
+         .vm_name = vm_name, .name_cap = name_cap,
+         .waiter = xTaskGetCurrentTaskHandle(),
+     };
+-    if (xTaskCreate(hatch_vm_task, "muse_vm", 8192, &req, 4, NULL) != pdPASS) {
+-        return false;
+-    }
++    if (xTaskCreate(hatch_vm_task, "muse_vm", 8192, &req, 4, NULL) != pdPASS) {
++        ESP_LOGE(TAG, "muse_vm task not created: internal RAM %uK free, largest block %uK",
++                 (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
++                 (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024));
++        return false;
++    }
+     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+     *vm_token = req.vm_token;
+     return req.ok;
+@@ -2889,14 +2892,17 @@
+         ble_coex_set_active(true);
+         ui_set_ble("companion");
+ #endif
+-#if CONFIG_MUSE_ENABLED && CONFIG_SPIRAM && !CONFIG_MUSE_BOARD_CROWPANEL_ADVANCE_43
+-        // Muse may turn on its BLE companion later. The controller needs a
+-        // 30 KB internal block that TLS and the VM session leave fragmented,
+-        // so bring the stack up now; it stays silent until advertising is on.
+-        // The CrowPanel starts it lazily instead, after muse_app_run() has
+-        // reserved its internal I2S DMA buffers.
+-        start_ble_setup_server_if_needed();
+-#endif
++#if CONFIG_MUSE_ENABLED && CONFIG_SPIRAM && !CONFIG_MUSE_BOARD_CROWPANEL_ADVANCE_43 && \
++    !CONFIG_MUSE_BOARD_M5STACK_STICKS3
++        // Muse may turn on its BLE companion later. The controller needs a
++        // 30 KB internal block that TLS and the VM session leave fragmented,
++        // so bring the stack up now; it stays silent until advertising is on.
++        // CrowPanel and paired StickS3 defer BLE until the companion is enabled.
++        // On StickS3, eager BLE leaves too little internal RAM for the 8 KiB
++        // muse_vm task stack and the 16 KiB DMA reserve for Link registration.
++        // Unpaired boards still start BLE at boot to allow first-time setup.
++        start_ble_setup_server_if_needed();
++#endif
+     }
+ 
+     // Dev override: CONFIG_HOMEHUB_WIFI_SSID lets us skip BLE provisioning
+
+diff --git a/esp32/components/muse/muse_ble.c b/esp32/components/muse/muse_ble.c
+--- a/esp32/components/muse/muse_ble.c
++++ b/esp32/components/muse/muse_ble.c
+@@ -24,7 +24,8 @@
+ #include "esp_log.h"
+ #include "esp_random.h"
+ #include "host/ble_hs.h"
+-#include "host/ble_store.h"
++#include "host/ble_store.h"
++#include "nvs.h"
+ 
+ #include "muse_chat.h"
+ #include "muse_link.h"
+@@ -48,7 +49,8 @@
+ static uint16_t s_conn = BLE_HS_CONN_HANDLE_NONE;
+ static uint16_t s_status_handle;
+ static volatile uint32_t s_passkey;
+-static volatile bool s_secure;
++static volatile bool s_secure;
++static volatile bool s_forget_pending;   /* bond clear while BLE is stopped */
+ static char s_name[32];   /* the whole "MuseGadget-XXXXXX", not a prefix of it */
+ static char s_last[64] = "ready";
+ 
+@@ -285,11 +287,17 @@
+ int muse_ble_gap_event(struct ble_gap_event *ev)
+ {
+     switch (ev->type) {
+-    case BLE_GAP_EVENT_CONNECT:
+-        if (ev->connect.status == 0) {
+-            s_conn = ev->connect.conn_handle;
+-            s_secure = false;
+-        }
++    case BLE_GAP_EVENT_CONNECT:
++        if (ev->connect.status == 0) {
++            // The lazy BLE start may have loaded bonds while a reset cleared
++            // their NVS store. Clear RAM-side bonds before security negotiates.
++            if (s_forget_pending) {
++                s_forget_pending = false;
++                ble_store_clear();
++            }
++            s_conn = ev->connect.conn_handle;
++            s_secure = false;
++        }
+         break;
+     case BLE_GAP_EVENT_DISCONNECT:
+         s_conn = BLE_HS_CONN_HANDLE_NONE;
+@@ -360,10 +368,32 @@
+     }
+ }
+ 
+-void muse_ble_forget_all(void)
+-{
+-    if (muse_link_ble_started()) {
+-        ble_store_clear();
+-        ESP_LOGI(TAG, "forgot all paired phones");
+-    }
+-}
++/* NimBLE's persisted bond store (CONFIG_BT_NIMBLE_NVS_PERSIST). */
++#define NIMBLE_BOND_NS "nimble_bond"
++
++void muse_ble_forget_all(void)
++{
++    if (muse_link_ble_started()) {
++        ble_store_clear();
++        ESP_LOGI(TAG, "forgot all paired phones");
++        return;
++    }
++    // When the BLE companion has not started, ble_store_clear() cannot run.
++    // Forget the persisted bonds as well; a simultaneous BLE start may have
++    // already loaded them, so also clear in the next connect callback.
++    s_forget_pending = true;
++    nvs_handle_t h;
++    esp_err_t err = nvs_open(NIMBLE_BOND_NS, NVS_READWRITE, &h);
++    if (err == ESP_OK) {
++        err = nvs_erase_all(h);
++        if (err == ESP_OK) {
++            err = nvs_commit(h);
++        }
++        nvs_close(h);
++    }
++    if (err == ESP_OK) {
++        ESP_LOGI(TAG, "forgot all paired phones (BLE off)");
++    } else {
++        ESP_LOGE(TAG, "couldn't forget paired phones: %s", esp_err_to_name(err));
++    }
++}

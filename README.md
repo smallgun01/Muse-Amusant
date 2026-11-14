@@ -1,1 +1,288 @@
 # Muse-Amusant
+
+**English** | [繁體中文](README.zh-TW.md)
+
+An experimental **M5Stack StickS3 (ESP32-S3)** firmware PoC based on the
+[official Muse Gadget SDK](https://github.com/facebookincubator/muse-gadget-sdk).
+It evaluates a task-oriented, half-duplex voice interface to Muse Agent,
+with a targeted BLE memory-pressure fix, Traditional Chinese captions,
+optional speech and a custom animated hedgehog.
+
+## Scope
+
+- **Hardware:** StickS3, 8 MB flash / 8 MB PSRAM, 135 × 240 LCD.
+- **UI:** upstream Muse/LVGL interface; StickS3 uses an original animated
+  64 × 64 hedgehog avatar. Other boards keep their upstream renderer.
+- **Voice notes:** hold the front button to send audio to Muse Agent; replies appear as text and can optionally be spoken through ElevenLabs TTS.
+- **Realtime voice:** optional experimental voice-call mode; currently blocked
+  by an HTTP 404 response from `POST /voice/realtime`.
+- **Provisioning:** pair and configure Wi-Fi through the Muse Android app.
+- **Safety:** firmware flashing is manual. Installing this image replaces the
+  device's current firmware; take and verify a full-flash backup first.
+- **Out of scope for baseline:** a bundled relay, database, or separate service.
+
+Upstream SDK pinned to
+[`55cbf482`](https://github.com/facebookincubator/muse-gadget-sdk/commit/55cbf4822976592002ee05579fca5eb1f79c676b)
+(2026-11-10).
+
+## What Muse-Amusant adds to the official SDK
+
+**This is not an unmodified SDK copy.** Muse-Amusant checks out the official
+[Muse Gadget SDK](https://github.com/facebookincubator/muse-gadget-sdk) at a
+pinned revision and applies five reviewable, StickS3-focused patches. Pairing,
+Muse Agent communication and the underlying Voice Note/PTT protocol remain
+upstream; the changes below address problems found while using that SDK on
+real hardware.
+
+### 1. Internal RAM and Muse Link reliability
+
+The original paired StickS3 could establish Wi-Fi/TLS/WebSocket connections,
+but lacked sufficient contiguous internal RAM and DMA headroom to complete
+Muse Link registration. We changed the **NimBLE initialization lifecycle**:
+already-paired StickS3 devices defer BLE startup until needed, while
+first-time provisioning remains available. The patch also handles bond
+clearing when BLE has not started.
+
+| Owner's single-device diagnostic | Before | After |
+| --- | ---: | ---: |
+| Largest contiguous free internal RAM block | ~7 KiB | **~38 KiB** |
+| Total free DMA-capable memory | ~12 KiB | **~47 KiB** |
+
+Muse Link and Chinese/English PTT Voice Notes then passed. This is a
+**targeted memory-pressure workaround**, not a modification of ESP-IDF's
+heap allocator or a universal fragmentation fix.
+
+### 2. Readable Traditional Chinese captions
+
+The upstream GNU Unifont fallback could display Chinese but produced
+less desirable small-screen glyphs. We added an **optional Noto Sans CJK TC**
+font at 16 px / 2 bpp: 13,061 Big5-mapped Han glyphs plus 360 punctuation,
+fullwidth and Bopomofo glyphs. Pinned generation tools create the LVGL font
+reproducibly; unsupported characters show placeholders, and the original
+Unifont option remains selectable.
+
+Traditional Chinese, mixed English and caption pagination were verified
+on the actual **135 × 240 StickS3 LCD**. Noto-derived font licensing remains
+under the SIL Open Font License 1.1.
+
+### 3. Spoken Muse Agent replies
+
+The official Voice Note reply path can pace text using **silence** rather
+than synthesized audio. Our optional **ElevenLabs `eleven_v4`** integration
+uses the SDK's existing MP3 decoder, PCM speaker and caption path, with a
+bounded 96 KiB PSRAM download buffer and text-only fallback. Credentials
+are configured at runtime and are not bundled into the firmware image.
+
+Traditional Chinese and English audio passed device testing, with captions
+slightly ahead of speech. This **does not fix or bypass** the upstream
+native `/voice/realtime` HTTP 404; Muse Voice Note + optional spoken reply
+and native realtime calls are distinct features.
+
+### 4. Original animated hedgehog and state handling
+
+We added an original 64×64 **hedgehog avatar** to the StickS3 renderer:
+Idle blink, Happy, Listening, distinct Thinking/Working, Speaking, Error
+and Off states. The Speaking pose is tied to decoded audible audio instead
+of silently paced caption time, and error feedback is briefly retained
+without blocking the next input.
+
+Idle/Happy/Listening passed direct device observation. Muse's existing
+**full-screen caption-first layout intentionally takes priority** while
+thinking or speaking, so other poses are not always visible during replies;
+they are not reported as direct visual test passes.
+
+### 5. Reviewable integration, tests and recovery boundaries
+
+| Source change | Purpose |
+| --- | --- |
+| [`sticks3-lazy-ble.patch`](patches/sticks3-lazy-ble.patch) | Paired-device BLE memory-pressure fix and bond handling |
+| [`sticks3-noto-tc.patch`](patches/sticks3-noto-tc.patch) | Traditional Chinese font selection and LVGL fallback |
+| [`sticks3-elevenlabs.patch`](patches/sticks3-elevenlabs.patch) | Optional external TTS and text/audio fallback |
+| [`sticks3-hedgehog-animation.patch`](patches/sticks3-hedgehog-animation.patch) | StickS3-only custom avatar |
+| [`sticks3-integration-lifecycle.patch`](patches/sticks3-integration-lifecycle.patch) | Speaking/audio and error-state timing |
+
+The repository also provides pinned ESP-IDF CI builds, source/host regression
+tests, token-free build artifacts and a read-only double-backup helper.
+A passing build or two matching full-flash backup hashes **does not prove
+full-flash restoration**, which remains untested on hardware.
+
+**Scope:** This is an independent adaptation, not an official Muse SDK
+release. It does not modify Muse's STT model or include Gemini Live,
+a relay or a replacement Agent backend.
+
+For the implementation rationale, affected SDK files, testing boundaries
+and attribution, see [Detailed upstream differences](docs/upstream-differences.md).
+
+## Validation (2026-11-13; combined firmware on StickS3)
+
+| Check | Status | Notes |
+| --- | --- | --- |
+| Boot, pairing and Muse Link | **PASS** | Device boot, Android pairing, Wi-Fi and Agent communication |
+| Voice Note / PTT | **PASS** | Chinese/English exchanges and multiple conversational turns |
+| Wi-Fi reconnect | **PASS** | Normal PTT resumed; queued-message replay not separately tested |
+| Lazy-BLE memory workaround | **PASS** | Original link-memory regression did not recur in accepted device checks |
+| Noto Sans CJK TC | **PASS** | Traditional Chinese, English, punctuation, long-reply wrapping and pagination on the 135 × 240 LCD |
+| ElevenLabs `eleven_v4` | **PASS with observation** | Chinese/English audible; captions slightly ahead of speech; Speaker Off worked |
+| Hedgehog avatar | **PARTIAL PASS / accepted** | Idle, Happy and Listening observed; text-first UI obscures other poses during full-screen replies; Error deferred |
+| Native realtime voice | **BLOCKED** | Last observed HTTP 404 from `POST /voice/realtime`; see [upstream #310](https://github.com/facebookincubator/muse-gadget-sdk/issues/310) |
+| Flash backup / restore | **BACKUP VERIFIED; RESTORE NOT RUN** | Two matching full-flash backups retained privately; no physical restore test |
+
+The accepted firmware uses **Voice Note → Muse Agent → text and optional ElevenLabs speech**,
+not the first-party realtime voice endpoint. The reason for the native 404
+remains unconfirmed. Provider HTTP-error fallback, in-flight mute, queued-message
+replay and some avatar states remain unverified on hardware; they are not
+reported as physical PASS.
+
+Integrated source and device paths passed the accepted firmware validation.
+A new public repository must obtain its own independently verified CI results.
+
+## Build without a local ESP-IDF installation
+
+The [GitHub Actions firmware workflow](.github/workflows/build-sticks3.yml)
+uses pinned Muse Gadget SDK `55cbf482` and ESP-IDF v6.0.3.
+On current `main` it builds the **combined StickS3 firmware** with
+Noto TC, ElevenLabs and the hedgehog avatar. The font-comparison workflow remains a separate source-triggered check;
+the obsolete standalone ElevenLabs firmware build has been retired.
+
+The hedgehog supports Idle/Happy, Listening, Thinking/Working, Speaking, Error
+and Off poses. **Muse's native full-screen text layout takes priority over
+avatar visibility during replies.** This Owner-accepted choice preserves
+room for Noto TC captions and automatic pagination.
+
+The firmware artifact contains the application image, matching bootloader
+and partition images, and the `flasher_args.json` offset map.
+**Do not blindly flash the entire artifact or its `flash_args`:** confirm
+the device's partition table, active OTA slot and backup first; use only
+the images and offsets authorized for that specific device.
+
+CI does not flash hardware, provision credentials or replace physical
+acceptance tests.
+
+## Optional local build (Windows PowerShell)
+
+Requirements: Git, Python and ESP-IDF **v6.0.3** enabled in PowerShell.
+For the Noto TC variant also install Node.js/npm; the builder installs
+pinned `fonttools==4.59.2` and `lv_font_conv@1.5.3` in an ignored cache.
+This is an ESP-IDF project, **not PlatformIO**. See the
+[official Windows setup](https://docs.espressif.com/projects/esp-idf/en/v6.0.3/esp32s3/get-started/windows-setup.html).
+
+```powershell
+git clone https://github.com/smallgun01/Muse-Amusant.git
+cd Muse-Amusant
+idf.py --version
+.\scripts\Build-StickS3.ps1 -CjkFont NotoTc
+```
+
+The command above selects the **physically accepted Noto TC variant**.
+Unifont is still the script's default; select it explicitly if needed:
+
+```powershell
+.\scripts\Build-StickS3.ps1 -CjkFont Unifont
+```
+
+The builder uses the pinned SDK and applies the reviewed lazy-BLE, Noto TC,
+ElevenLabs, hedgehog and playback/error-lifecycle patches in that order.
+Only one caption font is selected for each build. Noto TC uses a pinned
+16 px / 2 bpp Full Big5 subset (13,061 Han glyphs and 360 auxiliary
+glyphs); unsupported characters use LVGL placeholders. See the
+[font evaluation](docs/issue-9-noto-tc.md).
+
+The script stops after building; it does not flash or provision the device.
+Expected local output directories:
+
+- Unifont: `.cache/issue9-phase2-sdk/esp32/build-muse-amusant-unifont/`
+- Noto TC: `.cache/issue9-phase2-sdk/esp32/build-muse-amusant-noto-tc/`
+
+The builder reports application size, OTA slot headroom and static writable
+ELF sections; it does **not** measure runtime heap/PSRAM peaks.
+The Windows builder was syntax-checked but **not** run end-to-end in a local
+ESP-IDF environment during final acceptance. Equivalent combined CI
+builds passed on Linux.
+
+Configuration includes `config/sdkconfig.muse-amusant-poc` plus the
+selected font overlay. This PoC enables experimental native realtime
+voice, disables automatic OTA and enables CJK; the first-party realtime
+endpoint returned 404 in the last observed trial.
+
+**Optional TTS requires runtime configuration after each device reboot.**
+Run `py scripts/Configure-ElevenLabs.py` in a private interactive terminal,
+then follow [ElevenLabs setup](elevenlabs-setup.md). Keep the API key out
+of arguments, logs, repository files and screenshots.
+
+## Token handling and pairing
+
+After flashing, provision a **valid Gadget SDK token** locally using the
+official serial console:
+
+```text
+>sdk_token=<YOUR_SDK_TOKEN>
+```
+
+The official firmware stores it in NVS and restarts. Use the Muse Android
+app in Developer Mode to pair and configure Wi-Fi. Review the pinned SDK's
+serial-command documentation before applying changes.
+
+Do **not** commit SDK tokens, Wi-Fi credentials, PSKs, device IDs, serial
+logs containing identifiers, or full-flash images. Avoid copying token or
+device-specific values into issues and pull requests.
+
+## Full-flash backup and rollback gate
+
+With Python and esptool available, connect the StickS3 over USB. Replace the
+serial-port placeholder with the detected port before running the command:
+
+```powershell
+py -m pip install esptool
+.\scripts\Backup-Current-Flash.ps1 -Port "<SERIAL_PORT>"
+```
+
+The read-only script checks flash ID and security status, takes **two full
+8 MB backups**, and verifies that both SHA-256 hashes match. Output goes to
+ignored `backups/`. These images can contain credentials and must remain
+local and private.
+
+**Before writing firmware:**
+
+1. Verify two matching 8,388,608-byte backups and retain the hash.
+2. Review Secure Boot / flash encryption / readout status; an encrypted dump
+   alone is not proof of successful recovery.
+3. Confirm the exact whole-flash restore procedure, connection and recovery
+   path for the device.
+4. Confirm the new build targets StickS3 with the correct flash size,
+   bootloader, partition table and offsets.
+5. Do not enable irreversible eFuse settings, Secure Boot or flash
+   encryption for this reversible experiment.
+
+No auto-flash script is provided. A verified app-only update can preserve NVS,
+but returning to the original app image alone would not undo NVS changes made
+by newer firmware. Flash only after the recovery gate; full-flash restore has
+**not** been physically tested.
+
+## Device behavior
+
+| Input / workflow | Observed status |
+| --- | --- |
+| Hold front button (PTT) | **PASS**; Voice Note sent to Muse Agent; text displayed |
+| Optional ElevenLabs spoken reply | **PASS** with runtime credentials; Chinese/English audible; captions slightly ahead |
+| Speaker Off | **PASS** for silent output; request suppression and in-flight cancellation not individually instrumented |
+| Short-tap for native realtime voice | **BLOCKED**, last observed `/voice/realtime` HTTP 404 |
+| Idle / Happy / Listening hedgehog | **PASS** |
+| Thinking / Working / Speaking / Error visuals | **NOT DIRECTLY VERIFIED / DEFERRED** under the accepted text-first UX |
+| Automatic page advance and reply review | **OBSERVED** automatic pagination; manual review/retrieval behavior not yet investigated |
+| Task continuity and completion | **NOT FULLY VALIDATED** |
+| Restore prior full firmware | **NOT RUN**; private full-flash backups retained |
+
+## References
+
+- [Official StickS3 board and flash notes](https://github.com/facebookincubator/muse-gadget-sdk/blob/main/esp32/devices/README.md)
+- [Official ESP32 SDK README](https://github.com/facebookincubator/muse-gadget-sdk/blob/main/esp32/README.md)
+- [Native voice configuration](https://github.com/facebookincubator/muse-gadget-sdk/blob/main/esp32/components/muse/Kconfig)
+- [Official SDK patch details](docs/upstream-differences.md)
+- [Third-party provenance and attributions](NOTICE)
+- [Project license (Apache-2.0)](LICENSE)
+
+**PoC status (2026-11-13):** Noto TC captions, optional ElevenLabs spoken
+replies and the original hedgehog are integrated. The combined firmware
+passed the Owner's core physical acceptance. Native realtime voice remains **BLOCKED**;
+full-flash rollback has not been physically validated.
+

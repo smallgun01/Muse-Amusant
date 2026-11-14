@@ -1,0 +1,53 @@
+name: Docs and metadata (lightweight)
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  docs:
+    name: Docs / links / whitespace
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Validate documentation and local Markdown links
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git rev-parse HEAD^ >/dev/null 2>&1; then
+            git diff --check HEAD^ HEAD
+          else
+            git diff --check
+          fi
+          python3 - <<'PY'
+          import pathlib
+          import re
+          import subprocess
+          from urllib.parse import unquote
+
+          root = pathlib.Path.cwd()
+          tracked = subprocess.check_output(
+              ["git", "ls-files", "-z"], text=True).split("\0")
+          missing = []
+          for path in (pathlib.Path(p) for p in tracked if p.endswith(".md")):
+              body = path.read_text(encoding="utf-8")
+              for ref in re.findall(r"(?<!!)\[[^\]]+\]\(([^\s)]+)(?:\s+[^)]*)?\)", body):
+                  if (ref.startswith(("http:", "https:", "mailto:", "#", "data:")) or "://" in ref):
+                      continue
+                  rel = unquote(ref.split("#", 1)[0].split("?", 1)[0])
+                  if not rel:
+                      continue
+                  target = (path.parent / rel).resolve()
+                  if not target.is_relative_to(root.resolve()) or not target.exists():
+                      missing.append(f"{path}: {ref}")
+          if missing:
+              raise SystemExit("Broken local Markdown references:\n" + "\n".join(missing))
+          print("Local Markdown links PASS")
+          PY

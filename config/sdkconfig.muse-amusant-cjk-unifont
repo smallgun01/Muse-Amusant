@@ -1,0 +1,4 @@
+# StickS3 CJK baseline. The expanded Noto TC font remains opt-in.
+CONFIG_MUSE_CJK_FONT=y
+CONFIG_MUSE_CJK_FONT_NOTO=n
+CONFIG_MUSE_CJK_FONT_NOTO_TC=n

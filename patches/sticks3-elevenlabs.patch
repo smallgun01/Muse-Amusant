@@ -1,0 +1,367 @@
+--- a/esp32/components/muse/CMakeLists.txt
++++ b/esp32/components/muse/CMakeLists.txt
+@@ -48,6 +48,9 @@
+     endif()
+     if(CONFIG_MUSE_HATCH)
+         list(APPEND srcs "muse_chat.c" "muse_account_api.c" "muse_chat_session.cpp")
++        if(CONFIG_MUSE_BOARD_M5STACK_STICKS3)
++            list(APPEND srcs "muse_eleven.cpp")
++        endif()
+         list(APPEND embed "test_reply.mp3")   # muse_hatch_mp3_selftest
+         if(CONFIG_MUSE_REALTIME_VOICE)
+             list(APPEND srcs "muse_voice_call.cpp" "muse_voice_call_core.c")
+--- a/esp32/components/muse/muse_chat_session.cpp
++++ b/esp32/components/muse/muse_chat_session.cpp
+@@ -78,6 +78,10 @@
+ }
+ #include "muse_chat_priv.h"
+ #include "sdkconfig.h"
++#if CONFIG_MUSE_BOARD_M5STACK_STICKS3 && CONFIG_MUSE_HATCH
++#include "muse_eleven.h"
++static bool eleven_pending;
++#endif
+ #if CONFIG_MUSE_REALTIME_VOICE
+ #include "muse_voice_call_priv.h"
+ #endif
+@@ -1023,6 +1027,10 @@
+ static void turn_finish(void)
+ {
+     turn_reset_streams();
++#if CONFIG_MUSE_BOARD_M5STACK_STICKS3 && CONFIG_MUSE_HATCH
++    muse_eleven_cancel();
++    eleven_pending = false;
++#endif
+     s_turn.phase = P_IDLE;
+     s_turn.dict_id = s_turn.chat_id = 0;
+     s_turn.tts_msg = -1;
+@@ -1849,6 +1857,32 @@
+         if (m.tts != TTS_QUEUED) {
+             continue;
+         }
++#if CONFIG_MUSE_BOARD_M5STACK_STICKS3 && CONFIG_MUSE_HATCH
++        const char *reply = s_turn.texts ? s_turn.texts + i * TEXT_MAX : nullptr;
++        bool speaker_on = muse_settings_speaker_on();
++        bool reply_complete = reply && strlen(reply) == m.len;
++        bool configured = muse_eleven_configured();
++        if (speaker_on && reply_complete && configured &&
++            muse_eleven_begin(reply, m.len)) {
++            m.pcm_start = s_turn.pcm_out;
++            m.pcm_frames = 0;
++            m.tts = TTS_ACTIVE;
++            s_turn.tts_msg = i;
++            s_turn.silent = false;
++            s_turn.mp3_len = 0;
++            s_turn.mp3_ended = false;
++            s_turn.kbps = 0;
++            s_turn.down_rate = 0;
++            eleven_pending = true;
++            show_reply_start(m);
++            return;
++        }
++        const char *reason = !speaker_on ? "speaker_off" :
++                             !reply_complete ? "reply_incomplete" :
++                             !configured ? "not_configured" : "start_failed";
++        printf("@tts skipped=%s\n", reason);
++        fflush(stdout);
++#endif
+         /*
+          * Replies are text, shown at reading pace: silence in place of speech
+          * paces the captions and ends the turn. To speak them instead, send
+@@ -1929,6 +1963,30 @@
+     if (s_turn.tts_msg < 0) {
+         return;
+     }
++#if CONFIG_MUSE_BOARD_M5STACK_STICKS3 && CONFIG_MUSE_HATCH
++    if (eleven_pending) {
++        int result;
++        if (!muse_settings_speaker_on()) {
++            muse_eleven_cancel();
++            printf("@tts fetch=cancelled http=0 bytes=0\n");
++            fflush(stdout);
++            result = -1;
++        } else {
++            result = muse_eleven_poll(s_turn.mp3, MP3_BUF, &s_turn.mp3_len);
++        }
++        if (!result) return;
++        eleven_pending = false;
++        if (result < 0) {
++            msg_t &m = s_turn.msgs[s_turn.tts_msg];
++            size_t shown = s_turn.texts ? CAPTION_LEN(s_turn.texts + s_turn.tts_msg * TEXT_MAX) : m.len;
++            m.pcm_frames = (uint32_t)(shown * MIC_RATE / TEXT_CHARS_PER_S);
++            s_turn.silent = true;
++        } else {
++            mp3dec_init(&s_turn.dec);
++            s_turn.mp3_ended = true;
++        }
++    }
++#endif
+     if (s_turn.silent) {
+         pace_silently();
+         return;
+@@ -1983,6 +2041,18 @@
+         m.pcm_frames = s_turn.pcm_out - m.pcm_start + rest;
+     }
+     if (s_turn.mp3_ended && !s_turn.mp3_len) {
++#if CONFIG_MUSE_BOARD_M5STACK_STICKS3 && CONFIG_MUSE_HATCH
++        if (!s_turn.kbps) {
++            printf("@tts playback=invalid_mp3\n");
++            fflush(stdout);
++            size_t shown = s_turn.texts ? CAPTION_LEN(s_turn.texts + s_turn.tts_msg * TEXT_MAX) : m.len;
++            m.pcm_frames = (uint32_t)(shown * MIC_RATE / TEXT_CHARS_PER_S);
++            s_turn.silent = true;
++            return;
++        }
++#endif
++        printf("@tts playback=decode_ok\n");
++        fflush(stdout);
+         m.pcm_frames = s_turn.pcm_out - m.pcm_start;
+         m.tts = TTS_FINISHED;
+         s_turn.tts_msg = -1;
+--- /dev/null
++++ b/esp32/components/muse/muse_eleven.cpp
+@@ -0,0 +1,182 @@
++/* Optional ElevenLabs TTS. Credentials are held in RAM only. */
++#include "muse_eleven.h"
++#include <atomic>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <new>
++#include "cJSON.h"
++#include "esp_crt_bundle.h"
++#include "esp_heap_caps.h"
++#include "esp_http_client.h"
++#include "esp_timer.h"
++#include "freertos/FreeRTOS.h"
++#include "freertos/task.h"
++#include "mbedtls/platform_util.h"
++
++namespace {
++constexpr size_t KEY_MAX = 160, VOICE_MAX = 64, TEXT_MAXIMUM = 1023, AUDIO_MAX = 96 * 1024;
++constexpr int64_t DEADLINE_US = 25LL * 1000000;
++portMUX_TYPE config_lock = portMUX_INITIALIZER_UNLOCKED;
++char configured_key[KEY_MAX + 1] = {};
++char configured_voice[VOICE_MAX + 1] = {};
++
++bool valid(const char *s, size_t max, bool voice) {
++    size_t n = strnlen(s, max + 1);
++    if (!n || n > max) return false;
++    for (size_t i = 0; i < n; ++i) {
++        unsigned char c = static_cast<unsigned char>(s[i]);
++        if (voice ? !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
++                      (c >= '0' && c <= '9') || c == '_' || c == '-')
++                  : (c < 0x21 || c > 0x7e || c == ',')) return false;
++    }
++    return true;
++}
++struct Job {
++    std::atomic<int> refs{2};
++    std::atomic<int> state{0};
++    std::atomic<bool> cancelled{false};
++    char key[KEY_MAX + 1]{};
++    char voice[VOICE_MAX + 1]{};
++    char text[TEXT_MAXIMUM + 1]{};
++    uint8_t *audio = nullptr;
++    size_t len = 0;
++    int http_status = 0;
++};
++Job *current = nullptr; /* session task only */
++std::atomic<bool> worker_running{false};
++void release(Job *j) {
++    if (j && --j->refs == 0) {
++        if (j->audio) { mbedtls_platform_zeroize(j->audio, AUDIO_MAX); heap_caps_free(j->audio); }
++        mbedtls_platform_zeroize(j->key, sizeof(j->key));
++        mbedtls_platform_zeroize(j->text, sizeof(j->text));
++        delete j;
++    }
++}
++void worker(void *arg) {
++    Job *j = static_cast<Job *>(arg);
++    bool ok = false;
++    cJSON *body = cJSON_CreateObject();
++    char *json = nullptr;
++    esp_http_client_handle_t client = nullptr;
++    char url[192];
++    snprintf(url, sizeof(url), "https://api.elevenlabs.io/v1/text-to-speech/%s?output_format=mp3_22050_32", j->voice);
++    if (body && cJSON_AddStringToObject(body, "text", j->text) &&
++        cJSON_AddStringToObject(body, "model_id", "eleven_v4")) {
++        json = cJSON_PrintUnformatted(body);
++    }
++    if (body) cJSON_Delete(body);
++    if (json && !j->cancelled.load()) {
++        esp_http_client_config_t cfg = {};
++        cfg.url = url;
++        cfg.method = HTTP_METHOD_POST;
++        cfg.timeout_ms = 10000;
++        cfg.disable_auto_redirect = true;
++        cfg.crt_bundle_attach = esp_crt_bundle_attach;
++        client = esp_http_client_init(&cfg);
++        if (client) {
++            esp_http_client_set_header(client, "Content-Type", "application/json");
++            esp_http_client_set_header(client, "Accept", "audio/mpeg");
++            esp_http_client_set_header(client, "xi-api-key", j->key);
++            int size = static_cast<int>(strlen(json));
++            int64_t end = esp_timer_get_time() + DEADLINE_US;
++            bool sent = esp_http_client_open(client, size) == ESP_OK;
++            int off = 0;
++            while (sent && off < size && !j->cancelled.load() && esp_timer_get_time() < end) {
++                int n = esp_http_client_write(client, json + off, size - off);
++                if (n <= 0) { sent = false; break; }
++                off += n;
++            }
++            if (sent && off == size && !j->cancelled.load() &&
++                esp_http_client_fetch_headers(client) >= 0) {
++                j->http_status = esp_http_client_get_status_code(client);
++                if (j->http_status == 200) {
++                    while (!j->cancelled.load() && esp_timer_get_time() < end && j->len < AUDIO_MAX) {
++                        int n = esp_http_client_read(client, reinterpret_cast<char *>(j->audio + j->len),
++                                                     AUDIO_MAX - j->len);
++                        if (n < 0) break;
++                        if (!n) {
++                            ok = j->len > 0 && esp_http_client_is_complete_data_received(client);
++                            break;
++                        }
++                        j->len += static_cast<size_t>(n);
++                    }
++                }
++            }
++        }
++    }
++    if (client) esp_http_client_cleanup(client);
++    if (json) { mbedtls_platform_zeroize(json, strlen(json)); cJSON_free(json); }
++    mbedtls_platform_zeroize(j->key, sizeof(j->key));
++    mbedtls_platform_zeroize(j->text, sizeof(j->text));
++    j->state.store(ok && !j->cancelled.load() ? 1 : -1);
++    worker_running = false;
++    release(j);
++    vTaskDelete(nullptr);
++}
++}
++
++extern "C" bool muse_eleven_configure(const char *key, const char *voice) {
++    if (!key || !voice || !valid(key, KEY_MAX, false) || !valid(voice, VOICE_MAX, true)) return false;
++    portENTER_CRITICAL(&config_lock);
++    strlcpy(configured_key, key, sizeof(configured_key));
++    strlcpy(configured_voice, voice, sizeof(configured_voice));
++    portEXIT_CRITICAL(&config_lock);
++    return true;
++}
++extern "C" bool muse_eleven_configured(void) {
++    portENTER_CRITICAL(&config_lock);
++    bool configured = configured_key[0] && configured_voice[0];
++    portEXIT_CRITICAL(&config_lock);
++    return configured;
++}
++extern "C" void muse_eleven_clear(void) {
++    portENTER_CRITICAL(&config_lock);
++    mbedtls_platform_zeroize(configured_key, sizeof(configured_key));
++    mbedtls_platform_zeroize(configured_voice, sizeof(configured_voice));
++    portEXIT_CRITICAL(&config_lock);
++}
++extern "C" bool muse_eleven_begin(const char *text, size_t len) {
++    if (current || !text || !len || len > TEXT_MAXIMUM || strnlen(text, len + 1) != len) return false;
++    Job *j = new (std::nothrow) Job;
++    if (!j) return false;
++    bool expected = false;
++    if (!worker_running.compare_exchange_strong(expected, true)) {
++        j->refs = 1; release(j); return false;
++    }
++    portENTER_CRITICAL(&config_lock);
++    strlcpy(j->key, configured_key, sizeof(j->key));
++    strlcpy(j->voice, configured_voice, sizeof(j->voice));
++    portEXIT_CRITICAL(&config_lock);
++    memcpy(j->text, text, len); j->text[len] = 0;
++    j->audio = static_cast<uint8_t *>(heap_caps_malloc(AUDIO_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++    if (!j->key[0] || !j->voice[0] || !j->audio ||
++        xTaskCreate(worker, "eleven_tts", 8192, j, 5, nullptr) != pdPASS) {
++        worker_running = false; j->refs = 1; release(j); return false;
++    }
++    current = j;
++    return true;
++}
++extern "C" int muse_eleven_poll(uint8_t *out, size_t cap, size_t *len) {
++    if (!current) return -1;
++    Job *j = current;
++    int state = j->state.load();
++    if (!state) return 0;
++    const char *result = "ok";
++    if (state == 1 && j->len <= cap && out && len) {
++        memcpy(out, j->audio, j->len); *len = j->len;
++    } else {
++        if (state == 1 && j->len > cap) result = "buffer_limit";
++        else if (state == 1) result = "invalid_buffer";
++        else if (j->http_status) result = "provider_or_audio_error";
++        else result = "network_or_timeout";
++        state = -1;
++    }
++    printf("@tts fetch=%s http=%d bytes=%u\n", result, j->http_status, (unsigned)j->len);
++    fflush(stdout);
++    current = nullptr; release(j);
++    return state;
++}
++extern "C" void muse_eleven_cancel(void) {
++    if (current) { Job *j = current; current = nullptr; j->cancelled = true; release(j); }
++}
+--- /dev/null
++++ b/esp32/components/muse/muse_eleven.h
+@@ -0,0 +1,18 @@
++#pragma once
++#include <stddef.h>
++#include <stdbool.h>
++#include <stdint.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++/* Configuration is volatile and belongs to a private local serial session. */
++bool muse_eleven_configure(const char *key, const char *voice);
++bool muse_eleven_configured(void);
++void muse_eleven_clear(void);
++bool muse_eleven_begin(const char *text, size_t len);
++/* 0 pending, 1 complete, -1 failed. Successful data is copied into out. */
++int muse_eleven_poll(uint8_t *out, size_t cap, size_t *len);
++void muse_eleven_cancel(void);
++#ifdef __cplusplus
++}
++#endif
+--- a/esp32/components/muse/muse_input.c
++++ b/esp32/components/muse/muse_input.c
+@@ -38,6 +38,10 @@
+ #include "muse_board.h"
+ #include "muse_chat.h"
+ #include "muse_console.h"
++#if CONFIG_MUSE_BOARD_M5STACK_STICKS3 && CONFIG_MUSE_HATCH
++#include "muse_eleven.h"
++#include "mbedtls/platform_util.h"
++#endif
+ #include "muse_link.h"
+ #include "muse_mem.h"
+ #include "muse_menu.h"
+@@ -1013,9 +1017,28 @@
+             char *line = heap_caps_malloc(SERIAL_LINE, MUSE_BIG_CAPS);
+             char none[1];   /* no room: the line is read and dropped */
+             bool whole = read_line(line ? line : none, line ? SERIAL_LINE : sizeof(none));
++#if CONFIG_MUSE_BOARD_M5STACK_STICKS3 && CONFIG_MUSE_HATCH
++            if (line && !strncmp(line, "tts.", 4)) {
++                if (whole && !strcmp(line, "tts.clear")) {
++                    muse_eleven_clear();
++                    printf("@tts cleared\n");
++                } else if (whole && !strncmp(line, "tts.set=", 8)) {
++                    char *key = line + 8;
++                    char *voice = strchr(key, ',');
++                    if (voice) *voice++ = '\0';
++                    printf("@tts %s\n", voice && muse_eleven_configure(key, voice) ? "configured" : "invalid");
++                } else {
++                    printf("@tts invalid\n");
++                }
++                fflush(stdout);
++            } else
++#endif
+             if (line && !console_command(line, whole)) {
+                 muse_ble_command(line);
+             }
++#if CONFIG_MUSE_BOARD_M5STACK_STICKS3 && CONFIG_MUSE_HATCH
++            if (line) mbedtls_platform_zeroize(line, SERIAL_LINE);
++#endif
+             free(line);
+         } else if (c == 'd' || c == 'u') {
+             muse_state_poke();

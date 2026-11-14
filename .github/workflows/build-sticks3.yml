@@ -1,0 +1,353 @@
+name: Build Muse StickS3 firmware (no flash)
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  fingerprint:
+    name: Classify changes / reuse prior firmware PASS
+    runs-on: ubuntu-24.04
+    outputs:
+      needs_build: ${{ steps.changes.outputs.needs_build }}
+      cache_hit: ${{ steps.cached_fw.outputs.cache-hit }}
+    steps:
+      - name: Checkout full history for accurate PR and push diff
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Classify source versus documentation-only changes
+        id: changes
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            echo 'needs_build=true' >> "$GITHUB_OUTPUT"
+            echo 'Manual dispatch: always build full integrated firmware.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ -z "$BASE_SHA" ] || [[ "$BASE_SHA" =~ ^0+$ ]]; then
+            echo 'needs_build=true' >> "$GITHUB_OUTPUT"
+            echo 'No usable comparison base: fail safely by building.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            git diff --name-only "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/changed-files.txt"
+          else
+            git diff --name-only "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/changed-files.txt"
+          fi
+          cat "$RUNNER_TEMP/changed-files.txt"
+          if grep -Eq '^(\.github/workflows/build-sticks3\.yml$|patches/|config/|scripts/|tests/|licenses/)' "$RUNNER_TEMP/changed-files.txt"; then
+            echo 'needs_build=true' >> "$GITHUB_OUTPUT"
+            echo 'Firmware inputs changed: integrated build or a matching prior PASS is required.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'needs_build=false' >> "$GITHUB_OUTPUT"
+            echo 'Documentation/metadata-only change: firmware build skipped.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Find an earlier successful build with identical inputs
+        id: cached_fw
+        if: steps.changes.outputs.needs_build == 'true' && github.event_name != 'workflow_dispatch'
+        uses: actions/cache/restore@v4
+        with:
+          path: .ci-validation/firmware-pass.txt
+          key: sticks3-integrated-pass-v1-${{ runner.os }}-${{ hashFiles('.github/workflows/build-sticks3.yml', 'patches/**', 'config/**', 'scripts/**', 'tests/**', 'licenses/**') }}
+      - name: Confirm cached validation marker
+        if: steps.cached_fw.outputs.cache-hit == 'true'
+        shell: bash
+        run: |
+          test -s .ci-validation/firmware-pass.txt
+          echo 'Exact source-input fingerprint has previously passed integrated build and artifact upload.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'No firmware artifact will be uploaded by this revalidation run; use the earlier successful run for that exact input set.' >> "$GITHUB_STEP_SUMMARY"
+
+  sticks3:
+    needs: fingerprint
+    if: ${{ needs.fingerprint.outputs.needs_build == 'true' && (github.event_name == 'workflow_dispatch' || needs.fingerprint.outputs.cache_hit != 'true') }}
+    name: Official SDK / StickS3 / ESP-IDF 6.0.3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout Muse-Amusant configuration
+        uses: actions/checkout@v4
+
+      - name: Free disk on disposable GitHub runner before downloading ESP-IDF
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Runner disk before cleanup:"
+          df -h /
+          # This is an ephemeral GitHub-hosted runner, not the user's device.
+          # These preinstalled SDKs are unrelated to ESP-IDF, and are large.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/powershell
+          echo "Runner disk after cleanup:"
+          df -h /
+
+      - name: Pull pinned ESP-IDF image
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker pull espressif/idf:v6.0.3
+          echo "Disk after Docker image pull:"
+          df -h /
+          free_kb=$(df -Pk "$GITHUB_WORKSPACE" | awk 'NR == 2 { print $4 }')
+          if [ "$free_kb" -lt 3145728 ]; then
+            echo "::error::Less than 3 GB disk free after ESP-IDF pull; cannot safely start build."
+            exit 1
+          fi
+
+      - name: Generate pinned Full Big5 Noto TC font
+        if: ${{ hashFiles('patches/sticks3-noto-tc.patch') != '' && hashFiles('patches/sticks3-elevenlabs.patch') != '' && hashFiles('patches/sticks3-integration-lifecycle.patch') != '' }}
+        run: |
+          set -euo pipefail
+          mkdir -p .font-build
+          curl --fail --location --silent --show-error \
+            'https://github.com/notofonts/noto-cjk/raw/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/OTF/TraditionalChinese/NotoSansCJKtc-Regular.otf' \
+            --output .font-build/NotoSansCJKtc-Regular.otf
+          echo 'dce08bd4fd91aa8aa76ed8fea4b694c2dfb8550f67871e326843212ddbeb88b4  .font-build/NotoSansCJKtc-Regular.otf' | sha256sum --check
+          python3 -m pip install --disable-pip-version-check --target .font-build/python 'fonttools==4.59.2'
+          npm install --prefix .font-build --no-save --ignore-scripts --no-audit --no-fund 'lv_font_conv@1.5.3'
+          PYTHONPATH="$GITHUB_WORKSPACE/.font-build/python" python3 scripts/fonts/prepare_noto_tc.py \
+            --font .font-build/NotoSansCJKtc-Regular.otf --symbols .font-build/noto_tc_symbols.txt --manifest .font-build/noto_tc_subset.json
+          python3 scripts/fonts/convert_noto_tc.py --node "$(command -v node)" \
+            --converter "$GITHUB_WORKSPACE/.font-build/node_modules/lv_font_conv/lv_font_conv.js" \
+            --font .font-build/NotoSansCJKtc-Regular.otf --symbols .font-build/noto_tc_symbols.txt
+      - name: Apply all patches to the clean pinned SDK and run host checks
+        if: ${{ hashFiles('patches/sticks3-noto-tc.patch') != '' && hashFiles('patches/sticks3-elevenlabs.patch') != '' && hashFiles('patches/sticks3-integration-lifecycle.patch') != '' }}
+        run: |
+          set -euo pipefail
+          git clone https://github.com/facebookincubator/muse-gadget-sdk.git upstream
+          git -C upstream checkout --detach 55cbf4822976592002ee05579fca5eb1f79c676b
+          test "$(git -C upstream rev-parse HEAD)" = 55cbf4822976592002ee05579fca5eb1f79c676b
+          MUSE_SDK="$PWD/upstream" python3 -m unittest discover -s tests -p 'test_elevenlabs.py' -v
+          for patch in sticks3-lazy-ble.patch sticks3-noto-tc.patch sticks3-elevenlabs.patch sticks3-hedgehog-animation.patch sticks3-integration-lifecycle.patch; do
+            git -C upstream apply --check "$GITHUB_WORKSPACE/patches/$patch"
+            git -C upstream apply "$GITHUB_WORKSPACE/patches/$patch"
+          done
+          git -C upstream diff --check
+          cp .font-build/muse_font_cjk_tc_16.c upstream/esp32/components/muse/fonts/muse_font_cjk_tc_16.c
+          python3 -m unittest discover -s tests -p 'test_sticks3_lazy_ble_patch.py' -v
+          python3 -m unittest discover -s tests -p 'test_sticks3_hedgehog_avatar_patch.py' -v
+          MUSE_ELEVEN_SOURCE="$PWD/upstream/esp32/components/muse" python3 -m unittest discover -s tests -p 'test_elevenlabs.py' -v
+          MUSE_SDK="$PWD/upstream" python3 -m unittest discover -s tests -p 'test_integration_playback.py' -v
+          python3 -m unittest discover -s upstream/esp32/tests -p 'test_muse_ptt_ui.py' -v
+          python3 -m unittest discover -s upstream/esp32/tests -p 'test_muse_voice_note.py' -v
+      - name: Build combined firmware and caption regression
+        if: ${{ hashFiles('patches/sticks3-noto-tc.patch') != '' && hashFiles('patches/sticks3-elevenlabs.patch') != '' && hashFiles('patches/sticks3-integration-lifecycle.patch') != '' }}
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/workspace" -w /workspace/upstream/esp32 espressif/idf:v6.0.3 bash -c '
+            set -euo pipefail
+            . "$IDF_PATH/export.sh" >/dev/null
+            idf.py -B build-integration -DIDF_TARGET=esp32s3 -DSDKCONFIG=build-integration/sdkconfig \
+              -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;devices/sdkconfig.muse;devices/sdkconfig.muse-m5stack-sticks3;/workspace/config/sdkconfig.muse-amusant-poc;/workspace/config/sdkconfig.muse-amusant-noto-tc" build
+            cfg=build-integration/sdkconfig
+            for setting in CONFIG_MUSE_BOARD_M5STACK_STICKS3=y CONFIG_MUSE_HATCH=y CONFIG_MUSE_CJK_FONT_NOTO_TC=y CONFIG_LV_USE_FONT_PLACEHOLDER=y CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y; do grep -Fqx "$setting" "$cfg"; done
+            if grep -Fqx CONFIG_HOMEHUB_OTA_ENABLED=y "$cfg"; then exit 1; fi
+            idf.py -B build-integration size > /workspace/integration-size.txt
+            idf.py -B build-integration size-components > /workspace/integration-size-components.txt
+            xtensa-esp32s3-elf-size -A build-integration/muse-gadget.elf > /workspace/integration-elf-sections.txt
+            xtensa-esp32s3-elf-nm -a build-integration/muse-gadget.elf > /workspace/integration-symbols.txt
+            for symbol in muse_eleven_begin muse_font_cjk_tc_16 HEDGEHOG_HAPPY_B64 muse_hatch_turn_audio_active; do grep -Fq "$symbol" /workspace/integration-symbols.txt; done
+            strings build-integration/muse-gadget.bin > /workspace/integration-strings.txt
+            grep -Fq eleven_v4 /workspace/integration-strings.txt
+            cd /workspace
+            lvgl=$(find upstream/esp32/managed_components -maxdepth 1 -type d -name lvgl__lvgl -print -quit)
+            test -n "$lvgl"
+            python3 tests/run_noto_tc_caption.py --cc gcc --sdk upstream --lvgl "$lvgl"
+          ' 2>&1 | tee integration-build.log
+      - name: Get official Muse Gadget SDK at reviewed commit
+        if: ${{ hashFiles('patches/sticks3-noto-tc.patch') == '' || hashFiles('patches/sticks3-elevenlabs.patch') == '' || hashFiles('patches/sticks3-integration-lifecycle.patch') == '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone https://github.com/facebookincubator/muse-gadget-sdk.git upstream
+          git -C upstream checkout --detach 55cbf4822976592002ee05579fca5eb1f79c676b
+          test "$(git -C upstream rev-parse HEAD)" = "55cbf4822976592002ee05579fca5eb1f79c676b"
+
+      - name: Apply and verify StickS3-only memory fix
+        if: ${{ (hashFiles('patches/sticks3-noto-tc.patch') == '' || hashFiles('patches/sticks3-elevenlabs.patch') == '' || hashFiles('patches/sticks3-integration-lifecycle.patch') == '') && hashFiles('patches/sticks3-lazy-ble.patch') != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tests -p "test_sticks3_lazy_ble_patch.py" -v
+          git -C upstream apply --check "$GITHUB_WORKSPACE/patches/sticks3-lazy-ble.patch"
+          git -C upstream apply "$GITHUB_WORKSPACE/patches/sticks3-lazy-ble.patch"
+          git -C upstream diff --check
+          echo "Patch applied against pinned upstream; changed source files:"
+          git -C upstream diff --name-only
+          test "$(git -C upstream diff --name-only | wc -l)" -eq 2
+          grep -Fq '!CONFIG_MUSE_BOARD_M5STACK_STICKS3' upstream/esp32/main/app.c
+          grep -Fq 'muse_vm task not created: internal RAM' upstream/esp32/main/app.c
+          grep -Fq 'forgot all paired phones (BLE off)' upstream/esp32/components/muse/muse_ble.c
+
+      - name: Apply and verify animated hedgehog avatar
+        if: ${{ hashFiles('patches/sticks3-noto-tc.patch') == '' || hashFiles('patches/sticks3-elevenlabs.patch') == '' || hashFiles('patches/sticks3-integration-lifecycle.patch') == '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tests -p "test_sticks3_hedgehog_avatar_patch.py" -v
+          git -C upstream apply --check "$GITHUB_WORKSPACE/patches/sticks3-hedgehog-animation.patch"
+          git -C upstream apply "$GITHUB_WORKSPACE/patches/sticks3-hedgehog-animation.patch"
+          git -C upstream diff --check
+          grep -Fq 'muse_pixel_render_hedgehog' upstream/esp32/avatar/muse_pixel.c
+          test -s upstream/esp32/avatar/muse_hedgehog_sprite.h
+
+      - name: Build unprovisioned StickS3 firmware inside ESP-IDF container
+        if: ${{ hashFiles('patches/sticks3-noto-tc.patch') == '' || hashFiles('patches/sticks3-elevenlabs.patch') == '' || hashFiles('patches/sticks3-integration-lifecycle.patch') == '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/workspace" \
+            --workdir /workspace/upstream/esp32 \
+            espressif/idf:v6.0.3 \
+            bash -c '
+              set -euo pipefail
+              . "$IDF_PATH/export.sh" >/dev/null
+              idf.py --version
+              idf.py \
+                -B build-muse-amusant \
+                -DIDF_TARGET=esp32s3 \
+                -DSDKCONFIG=build-muse-amusant/sdkconfig \
+                -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;devices/sdkconfig.muse;devices/sdkconfig.muse-m5stack-sticks3;/workspace/config/sdkconfig.muse-amusant-poc" \
+                build
+              cfg=build-muse-amusant/sdkconfig
+              grep -Fqx "CONFIG_MUSE_BOARD_M5STACK_STICKS3=y" "$cfg"
+              grep -Fqx "CONFIG_MUSE_REALTIME_VOICE=y" "$cfg"
+              if grep -Fqx "CONFIG_MUSE_CJK_FONT=y" /workspace/config/sdkconfig.muse-amusant-poc; then
+                grep -Fqx "CONFIG_MUSE_CJK_FONT=y" "$cfg"
+                grep -Fq "muse_font_cjk_16.c" /workspace/upstream/esp32/components/muse/CMakeLists.txt
+              fi
+              grep -Fqx "CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y" "$cfg"
+              if grep -Fqx "CONFIG_HOMEHUB_OTA_ENABLED=y" "$cfg"; then
+                echo "::error::OTA unexpectedly enabled" >&2
+                exit 1
+              fi
+              if grep -Eq "^CONFIG_GADGET_SDK_TOKEN=\"[^\"]+" "$cfg"; then
+                echo "::error::Refusing firmware with embedded Gadget SDK token" >&2
+                exit 1
+              fi
+            '
+
+      - name: Verify fix applied and compiled for new branch
+        if: ${{ (hashFiles('patches/sticks3-noto-tc.patch') == '' || hashFiles('patches/sticks3-elevenlabs.patch') == '' || hashFiles('patches/sticks3-integration-lifecycle.patch') == '') && hashFiles('patches/sticks3-lazy-ble.patch') != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cfg=upstream/esp32/build-muse-amusant/sdkconfig
+          grep -Fqx "CONFIG_MUSE_BOARD_M5STACK_STICKS3=y" "$cfg"
+          grep -Fqx "CONFIG_MUSE_REALTIME_VOICE=y" "$cfg"
+          grep -Fqx "CONFIG_MUSE_CJK_FONT=y" "$cfg"
+          grep -Fq "muse_vm task not created: internal RAM" upstream/esp32/main/app.c
+          grep -Fq '!CONFIG_MUSE_BOARD_M5STACK_STICKS3' upstream/esp32/main/app.c
+          grep -Fq '#define NIMBLE_BOND_NS "nimble_bond"' upstream/esp32/components/muse/muse_ble.c
+          grep -Fq 'muse_pixel_render_hedgehog' upstream/esp32/avatar/muse_pixel.c
+          grep -Fq 'HEDGEHOG_SPEAKING_B64' upstream/esp32/avatar/muse_hedgehog_sprite.h
+          test "$(git -C upstream diff --name-only | wc -l)" -eq 3
+          test -s upstream/esp32/avatar/muse_hedgehog_sprite.h
+          test -f upstream/esp32/build-muse-amusant/muse-gadget.bin
+
+      - name: Package only required flashing images and offset map
+        shell: bash
+        working-directory: upstream/esp32
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib, json, re, shutil
+          combined = all(Path("../../patches", name).is_file() for name in ("sticks3-noto-tc.patch", "sticks3-elevenlabs.patch", "sticks3-integration-lifecycle.patch"))
+          b = Path("build-integration" if combined else "build-muse-amusant")
+          for line in (b / "sdkconfig").read_text(encoding="utf-8").splitlines():
+              if re.match(r'^CONFIG_.*(?:PASSWORD|SECRET|API_KEY|SDK_TOKEN|WIFI_SSID)=', line) and not re.search(r'=(?:""|n|0)$', line):
+                  raise SystemExit("Sensitive configuration value detected; refusing artifact")
+          output = Path("../../firmware-output")
+          output.mkdir(exist_ok=True)
+          metadata = json.loads((b / "flasher_args.json").read_text(encoding="utf-8"))
+          files = metadata.get("flash_files")
+          if not isinstance(files, dict) or len(files) < 3:
+              raise SystemExit("Missing/invalid IDF flash_files mapping; refusing to package")
+          for offset, rel in files.items():
+              src = (b / rel).resolve()
+              if not src.is_file() or not src.is_relative_to(b.resolve()):
+                  raise SystemExit(f"Unexpected flash image: {offset}: {rel}")
+              dst = output / rel
+              dst.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copyfile(src, dst)
+              print(f"{offset}: {rel}, SHA256={hashlib.sha256(dst.read_bytes()).hexdigest()}")
+          shutil.copyfile(b / "flasher_args.json", output / "flasher_args.json")
+          if combined:
+              shutil.copyfile("../../licenses/NotoSansCJKtc-OFL.txt", output / "NotoSansCJKtc-OFL.txt")
+          (output / "BUILD_INFO.txt").write_text(
+              "Variant: " + ("StickS3 Noto TC / ElevenLabs / hedgehog" if combined else "StickS3 hedgehog / lazy BLE") + "\n"
+              "Official SDK commit: 55cbf4822976592002ee05579fca5eb1f79c676b\n"
+              "Board: M5Stack StickS3 (8MB flash)\n"
+              "ESP-IDF: v6.0.3\n"
+              "Native Muse Voice: enabled (experimental)\n"
+              "OTA: disabled for PoC\n"
+              "Gadget SDK token: absent (provision locally after flash)\n"
+              "IMPORTANT: Back up and validate the entire original flash before writing.\n"
+              "Use flasher_args.json for the offsets; DO NOT app-only flash over a different firmware partition layout.\n",
+              encoding="utf-8")
+          PY
+
+      - name: Upload firmware ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ (hashFiles('patches/sticks3-noto-tc.patch') != '' && hashFiles('patches/sticks3-elevenlabs.patch') != '' && hashFiles('patches/sticks3-integration-lifecycle.patch') != '') && 'muse-amusant-sticks3-integrated' || 'muse-amusant-sticks3-hedgehog' }}
+          path: firmware-output/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Mark this input fingerprint as validated
+        if: github.event_name != 'workflow_dispatch'
+        shell: bash
+        run: |
+          mkdir -p .ci-validation
+          printf 'Integrated firmware build, host tests, and artifact upload passed at %s\n' "$GITHUB_SHA" > .ci-validation/firmware-pass.txt
+      - name: Cache proof only after all build steps and artifact upload pass
+        if: github.event_name != 'workflow_dispatch'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: .ci-validation/firmware-pass.txt
+          key: sticks3-integrated-pass-v1-${{ runner.os }}-${{ hashFiles('.github/workflows/build-sticks3.yml', 'patches/**', 'config/**', 'scripts/**', 'tests/**', 'licenses/**') }}
+
+
+
+  firmware-gate:
+    name: Integrated firmware validation gate
+    needs: [fingerprint, sticks3]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require a valid docs-only skip, cached PASS, or fresh build PASS
+        shell: bash
+        env:
+          CLASSIFY_RESULT: ${{ needs.fingerprint.result }}
+          NEEDS_BUILD: ${{ needs.fingerprint.outputs.needs_build }}
+          CACHE_HIT: ${{ needs.fingerprint.outputs.cache_hit }}
+          FIRMWARE_BUILD_RESULT: ${{ needs.sticks3.result }}
+        run: |
+          set -euo pipefail
+          test "$CLASSIFY_RESULT" = success
+          if [ "$NEEDS_BUILD" = false ]; then
+            echo 'Documentation-only change; no firmware rebuild required.' >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$CACHE_HIT" = true ]; then
+            echo 'Exact firmware inputs have a cached successful integrated build.' >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$FIRMWARE_BUILD_RESULT" = success ]; then
+            echo 'Fresh integrated firmware build succeeded.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::error::Firmware build required but neither verified cache nor a successful fresh build was available."
+            exit 1
+          fi

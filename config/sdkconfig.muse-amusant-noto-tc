@@ -1,0 +1,5 @@
+# StickS3-only opt-in. Keep the full Unifont font out of this variant.
+CONFIG_MUSE_CJK_FONT=y
+CONFIG_MUSE_CJK_FONT_NOTO=n
+CONFIG_MUSE_CJK_FONT_NOTO_TC=y
+CONFIG_LV_USE_FONT_PLACEHOLDER=y

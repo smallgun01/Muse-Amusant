@@ -1,0 +1,11 @@
+# Local source, builds, and private backups are never committed.
+.cache/
+backups/
+*.bin
+*.elf
+*.map
+sdkconfig
+sdkconfig.old
+*.log
+*.zip
+.env

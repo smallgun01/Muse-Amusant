@@ -1,0 +1,9 @@
+# Muse-Amusant v0: minimal opt-in changes from the official Muse StickS3 profile.
+# Keep upstream Jollybot, UI, BLE pairing, voice-note path, and board drivers.
+# Experimental server-side voice admission is required for native spoken replies.
+CONFIG_MUSE_REALTIME_VOICE=y
+# Prevent surprise OTA updates while assessing the reversible firmware PoC.
+CONFIG_HOMEHUB_OTA_ENABLED=n
+# Official 16px GNU Unifont CJK fallback for Chinese replies on StickS3.
+# Built into firmware flash (~1.2 MB); avoids blank-square Chinese captions.
+CONFIG_MUSE_CJK_FONT=y
