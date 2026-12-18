@@ -1,0 +1,248 @@
+# Implementation Plan
+
+Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.md` before starting. All checkboxes are intentionally unchecked. Requirement references are acceptance-criterion numbers from `requirements.md`.
+
+**Execution policy:** Run tasks individually, in dependency order. Do not choose Run All across a gate. The gate tasks (3, 7, 12, 15, 19) require owner acceptance and independent review; a missing device, toolchain, measurement or authorization is BLOCKED/NOT RUN, not PASS. An owner may explicitly authorize continuing *offline implementation only* after an unavailable physical test; this is not hardware acceptance or permission to execute a later physical/external action. Stretch tasks 16–19 are optional and each needs separate scope approval. Within an approved scope, implement and test autonomously; do not ask about routine reversible coding choices.
+
+**No external actions:** Local source edits, local branch/worktree preparation, read-only upstream inspection, and local builds/tests within the approved phase are permitted. Never push, open PRs, trigger/re-run Actions, merge, publish, request new access, change partition geometry, erase or flash hardware without the owner's explicit approval of that operation. Never spend credits merely to exhaust a balance; report actual usage if Kiro exposes it and stop before any limit/extra paid usage. Do not claim any unobserved usage or estimate as fact. Never copy SDK tokens, private backups or serial secrets into reports or chats.
+
+**Lean execution policy (owner-approved 2026-12-14).** Goal: about 10x faster without weakening any safeguard. Where this section and the policy above differ, this section applies; everything above that it does not mention still holds.
+- *Hard invariants (unchanged):* no push, PR, CI, merge or publish; no device write, flash or erase without the owner's explicit approval of that operation (the owner runs flash commands); a fresh backup before any flash; v1 files unchanged; feature gates default off and off-builds link no feature code; ADR-6 PMIC lock; EXT_5V rail default off; host tests and post-build checks pass before every commit; no secrets in the repo (automated scan before every commit).
+- *Docs:* one evidence file per gate (`docs/v2/gate-gN.md`), plus one design doc per feature. No per-phase docs. Evidence labels (VERIFIED, INFERRED, UNRESOLVED, NOT RUN) only for hardware and measurement claims. Task notes about one page at most.
+- *Review:* independent review only at gates, scoped to the diff since the previous gate.
+- *Firmware builds:* at most one build per pair of non-gate tasks (task 5 has no build; task 6 builds the IR-on + UI + Muse variant once); the full feature-off/on matrix only at gate tasks. Between builds, `scripts/v2/compile_check.py` may compile changed sources against the last build's flags. Host tests run in every task.
+- *Hardware:* one prepared owner session per gate: a single flash script and a single capture/checklist script.
+- *Flow:* non-gate tasks run back to back without stopping for the owner; stop only at gates, on a failure, or when an owner approval is required.
+- *Secret scan:* one script, `python scripts/v2/scan_secrets.py`, run once on the staged files before each commit (private values come from the git-ignored `.cache/v2/private-identifiers.txt`).
+
+**Scope decision (owner, 2026-12-15).** This release = G1 (IR: tasks 4–6) + task 10 (rebase the necessary v1 companion patches: hedgehog avatar, Noto TC font, PTT/reply path, lifecycle; evaluate #661 status support) + ONE combined acceptance gate. That gate replaces the separate G1 gate (task 7) and G2 gate (task 12) for this release: one owner-attended hardware session covering IR and v1 parity (evidence in `docs/v2/gate-g1.md`).
+- *DEFERRED until after this release is used (kept, not deleted):* tasks 8, 9, 11 (motion service, Motion Lab/timer, motion/timer Muse commands); tasks 13–15 (profiles, rules, scenes; G3); optional tasks 16–19.
+- *Dependency change for this release:* task 10 depends on 6 (not 7).
+- *Repository state:* local commits are far ahead of origin; no push is approved.
+
+## G0 — Foundation (start here)
+
+- [x] 1. Audit repository, SDK candidate and reversible build workflow
+  - Dependencies: none.
+  - Read existing repo instructions, README(s), `docs/upstream-differences.md`, build scripts, overlays, five patches, tests and CI config; inspect actual `git status`, branch and HEAD. Preserve dirty work; if branch or worktree changes could disturb it, stop for the owner.
+  - Verify v1 pin `55cbf4822976592002ee05579fca5eb1f79c676b` and candidate `6649734181e019e242607db6569e344e70c6f59a`; inspect the exact SDK seams listed in design, ESP-IDF version, dependency manifests/locks, partition CSV, SDK token/signing/owner-state behavior, RMT and vendor docs. Do not silently move to latest main or install a different toolchain.
+  - Record evidence and candidate risk register in `docs/v2/foundation-audit.md`, including hardware and baseline assumptions, potential circular component dependencies, ID migration, native view and BMI270 gates. Record rollback plan, backup location only locally (no raw backup in repo), actual device availability, and local tools available.
+  - Prepare an isolated local experimental branch/worktree (suggest `feat/jellii-unleashed`); stable v1 and remote refs unchanged. If actual workspace cannot be safely isolated, report BLOCKED; no destructive checkout.
+  - Deliverable: audited input manifest, architecture decision records and explicit unresolved items. No firmware edits beyond agreed preparation.
+  - _Requirements: 1.1, 1.2, 1.5, 1.6, 2.3, 3.1, 8.5, 10.1, 10.4_
+
+- [x] 2. Implement deterministic v2 preparation, feature flags and diagnostic baseline
+  - Dependencies: 1.
+  - Choose one canonical overlay/patch strategy and preserve v1 entry point. Pin all sources, apply seam patches with checks, use a dedicated ignored build directory and reproducible configuration. Add minimal native feature gates default off; ensure no WAMR/HID/external drivers linked in core by accident.
+  - Build unmodified candidate and feature-off v2 locally (ESP-IDF 6.0.3 or owner-reviewed exact compatible environment); capture signed binary/slot, component sizes and config hash. Compare to historical logs only as labeled context. Reuse local build cache without stale sdkconfig reuse; never trigger CI. If compiler unavailable, provide exact commands and mark builds NOT RUN.
+  - Implement a bounded diagnostic snapshot (heap capabilities/free/largest/minimum, app size, flags, leases, reset cause, Link status). Prefer existing `device.health`/serial facilities for shared values; do not change its environmental-sensor contract. Add wired-only developer diagnostics, sanitization, no raw secrets; no new permanent background sampling task.
+  - Unit test formatting/limits and feature-off registration. Document actual serialized register size and baseline sample method; compile only once per changed config where practical.
+  - Deliverable: deterministic local build entry, source manifest, build and diagnostics evidence, unit test results; v1 unchanged.
+  - _Requirements: 1.2, 1.3, 1.4, 2.1, 2.2, 2.3, 2.7, 3.5, 10.1, 10.4_
+
+- [x] 3. Checkpoint G0 — foundation and resource review
+  - Dependencies: 1, 2.
+  - Produce `docs/v2/gate-g0.md` with diff, exact commands/config, signed bin and actual partition budget, toolchain, baseline evidence, proposed patch disposition and candidate risks; document rollback prerequisites and status (including whether restore tested).
+  - If owner authorizes read-only serial baseline, collect current v1 boot/idle/Link/PTT metrics with no writes. If owner separately approves a specific candidate flash after backup/restore preparation, collect candidate baseline and verify boot, Link registration, pairing/reconnect, PTT; document any expected re-pair migration. Do not flash automatically.
+  - Record power method, missing hardware/measurement, known server-side voice limits, and observed rather than assumed capability/allocator checks. Obtain independent review and owner approval for G1. If hardware evidence is missing, explicitly distinguish G0 local-code authorization from physical acceptance.
+  - Deliverable: PASS/FAIL/BLOCKED/NOT RUN matrix; measured baseline where available; explicit owner decision before next phase.
+  - _Requirements: 1.1–1.6, 2.1–2.7, 10.4, 10.5_
+
+## G1 — IR vertical slice (first end-to-end milestone)
+
+- [x] 4. Implement common broker, board resource leases and IR NEC service
+  - Dependencies: 3 (owner authorization for G1, with any limitations recorded).
+  - Add only the typed broker/policy/lease pieces used by IR now, extensible for motion/timer later. Reuse board-owned PMIC/I2C, create narrow rail/audio coordination seam. Verify actual board GPIO46 TX / GPIO42 RX, RMT channel use, EXT_5V topology, amp-off RX requirement and upstream audio ownership. Default rail off; require safe bench topology; no blind hardware access.
+  - Implement nonblocking NEC learn/cancel/validate/transmit state machine, finite deadlines/queue, lazy RMT acquisition and cleanup on every failure. Separate driver result from appliance state, reject repeat-only/malformed/non-NEC input, bound signal/repeat parameters. No blind address sweep.
+  - Add synthetic NEC host fixtures, malformed/property cases, fake PMIC/RMT/allocations, failure injection at every lease acquisition, contention tests, cancellation and cleanup. Validate bounded memory/queue behavior and no physical call when denied. Host tests must not exercise real appliances.
+  - Build locally with IR off/on, measure signed app and component deltas, check registration still fits, record RAM/power risks before physical tests.
+  - Deliverable: IR service and board integration, host tests, documented ownership/state machine, local build/size report.
+  - _Requirements: 2.3–2.5, 3.1–3.5, 4.1, 4.2, 4.4, 4.5, 4.7, 10.3_
+
+- [x] 5. Implement persistent learned-signal store and native Tools / IR UI
+  - Dependencies: 4.
+  - Inspect NVS capacity and overhead without exposing owner data. Implement versioned bounded signal store, stable IDs, local confirmation for save/overwrite/delete, checksum and committed generation/recovery, per-record remote permission default off. Register owner-data wipe seam; refuse access after failed wipe. No new filesystem or partition.
+  - Add a single Tools entry to upstream two-button menu; evaluate native-only `MUSE_APP_VIEW` selection without WAMR or unrelated Run apps setting. Reuse upstream LVGL/input ownership; no extra display engine. Build IR learn/preview/save/list/send/cancel screens and explicit local exit; provide safe wired bench diagnostics, not a remote bypass.
+  - Add host tests for corrupt/full storage, interrupted commit simulation, unpair/reset wipe, UI button routing, stale events, preemption, feature disabled and offline operation. Use simulator for layout if available; do not claim physical acceptance from it.
+  - Build locally, measure NVS bounds/Flash changes, verify pairing prompt priority and original home PTT logic by static/host tests.
+  - Deliverable: offline native IR experience, bounded storage, tests and build evidence. No device flashing in this task.
+  - _Requirements: 1.3, 2.4, 3.1–3.3, 4.1–4.5, 4.7, 5.1–5.6, 10.1–10.3_
+
+- [-] 6. Connect authorized Muse IR commands to the same service
+  - Dependencies: 4, 5.
+  - Add feature-gated `ir.list` and `ir.send(id)` to real upstream `build_register_json()` and `on_ws_command()` seams. Preserve official board identity, pairing proof and registration security. Use compact schema/guide, validate all input, bounded authorized metadata and no remote learn/delete/raw timings.
+  - Add local explicit remote opt-in and per-record allow-list, default disabled on boot, session generation/expiry checks, bounded deduplication and rate limit. Remote request and local UI must call same broker/driver; stale queued work must not execute. Never hold Noise task waiting on hardware; one async completion per valid request.
+  - Host tests: registered names match dispatch, disabled features absent, malformed JSON/oversize, permission off, unknown ID, busy, duplicate, stale/disconnect, queue full, cleanup; check TX counter stays zero for rejected requests. Verify actual serialized registration <=8192 bytes (target <=7168) and UTF-8 guide <=4096 bytes.
+  - Deliverable: official SDK command adapter, updated guide and test evidence. No extra relay, no Muse App invocation until authorized.
+  - _Requirements: 2.7, 3.1, 3.3–3.5, 4.4, 4.7, 6.1–6.4, 10.1–10.3_
+
+- [ ] 7. Checkpoint G1 — real offline IR and Muse end-to-end validation
+  - Dependencies: 4, 5, 6.
+  - Run all G1 host tests/local build and compare feature-off/on signed app size, registration/guide sizes, RAM/PSRAM evidence. Confirm unchanged partition table and owner lifecycle behavior. Produce flash manifest, restore plan, secure-token handling and independent pre-flash review; ask owner for exact flash authorization.
+  - With owner-approved firmware and safe bare StickS3 bench, verify boot, pairing/Link, actual rail/amp behavior, NEC remote learning (3 independent captures), cancellation/timeout, save/reboot/load and 10 observed local replays. Demonstrate same operation offline, reconnect, then owner-issued `ir.list` / `ir.send` from Muse App. Verify disabled permissions, invalid ID, busy/timeout and disconnect do not actuate. Never claim TV state from TX alone. Confirm PTT and other enabled existing capabilities; if baseline features have not yet been restored, label G1 as experimental, not a replacement v1 release.
+  - Capture boot/idle/record/playback/IR active/cleanup heap snapshots, 30 tool enter/exit cycles, 10 reconnect/PTT cycles where feasible, power comparison if equipment available. No destructive flash/power interruption tests without separate consent. Record real test limitations.
+  - Publish only local redacted gate evidence (`docs/v2/gate-g1.md`), unresolved blockers, independent reviewer findings and owner decision. No remote publishing. G2 requires owner acceptance or explicit offline-only exception.
+  - Deliverable: first vertical slice demo and reproducible evidence matrix, or clearly isolated blocked local/remote results.
+  - _Requirements: 1.4–1.6, 2.1–2.7, 3.1–3.5, 4.1–4.7, 5.1–5.6, 6.1–6.5, 10.1–10.5_
+
+## G2 — Motion, Jellii Life, timer and companion
+
+- [ ] 8. Port BMI270 adapter and implement motion service
+  - Dependencies: 7 (owner authorization for G2).
+  - Inspect and reuse upstream `bmi270_device`, `imu_events` and `capabilities_registry` gates/dependencies; add StickS3 board registration with existing bus, verified address and axis/sign mapping. Resolve optional vendor component compatibility with ESP-IDF pin, no wholesale driver rewrite. Maintain feature-off dependency isolation and safe shared I2C/PMIC/audio behavior.
+  - Implement bounded lazy-start/stop, timestamped six-axis snapshot, roll/pitch and stale status, reference-counted consumers, supported gesture events/cooldowns. Absolute compass heading is out of scope; step counter and wake gestures only if verified. Do not enable always-on IMU by default.
+  - Host tests for coordinate transforms, sensor failures, concurrent consumers, gesture hysteresis/false triggers, stale data, dependency gating. Local build with module off/on, record actual deltas and potential sensor sampling/power tradeoffs.
+  - Deliverable: reusable motion service, tested adapter and measured compile evidence.
+  - _Requirements: 1.3, 2.2–2.6, 3.1–3.5, 7.1–7.6, 10.3_
+
+- [ ] 9. Add native Motion Lab, local timer and pet interactions
+  - Dependencies: 8, 5.
+  - Extend existing Tools menu with level/sensor view, monotonic countdown timer and developer diagnostic view. Keep controls usable with two buttons and 135x240 display. Use existing app view and lock/cleanup contract. Add local idle pet reactions to approved gestures only; don't shadow pairing, active Muse states or error/captions.
+  - Timer: start/pause/resume/cancel, 1–7200 s, one-shot visual expiry, optional safe audio fallback; documented reset/light sleep semantics. No automatic appliance actions from timer. Introduce narrow event dispatcher for only the local consumers needed; don't replace upstream registry or invent cloud event push.
+  - Tests for timer invariants, event coalescing/bounds, button leakage, mode transitions, offline use, preemption and render layout. Make real hardware tests explicit in G2 checkpoint; compile and size locally.
+  - Deliverable: usable native tools and gesture/pet logic with host/simulator evidence.
+  - _Requirements: 2.4–2.5, 3.1–3.4, 5.1–5.6, 7.2–7.5, 8.1–8.4, 10.3_
+
+- [ ] 10. Rebase necessary v1 companion patches and validate upstream status support
+  - Dependencies: 7; coordinate with 8 and 9 on same source tree (execute serially unless isolated worktrees are used and owner accepts integration plan).
+  - Evaluate all five v1 patches individually. Preserve Noto TC and licenses, recognizable hedgehog, PTT and working reply path; keep optional ElevenLabs with existing secure provisioning or document verified equivalent/seek owner acceptance of removal. Rework lifecycle patch only as needed. Evaluate lazy-BLE with same-revision A/B and actual heap; do not remove solely because #447 merged.
+  - Inspect #661 main-chat agent status and candidate board support; map only documented states, distinguish stale/disconnected/unknown, record subscription limit. No unsupported live voice workaround, cross-agent tracking claim or identity spoofing.
+  - Test existing host regressions, glyphs/pagination, lifecycle distinctions, feature flags; compare signed app and memory measurements. Build an integrated beta candidate locally, report what is intentionally omitted and why. If #661 cannot operate on StickS3, treat as deferred rather than fake data.
+  - Deliverable: per-patch decision matrix and integrated companion baseline; independent reviewer can inspect diffs.
+  - _Requirements: 1.2–1.4, 2.2–2.3, 5.5, 8.1–8.2, 8.5–8.6, 10.1–10.4_
+
+- [ ] 11. Expose bounded motion/timer capability to Muse
+  - Dependencies: 8, 9, 10, 6.
+  - Add `motion.read`, `timer.start`, `timer.status` only after owner opt-in and local service availability; reuse existing broker and Link async result contracts. Validate numeric/type/range, stale sensor state and timer busy; no continuous telemetry or arbitrary actuation. Keep serialized registration/guide within budget.
+  - Host regression of all G1 paths plus new methods, unavailable features, reconnect/session changes, timer state and consent. Local build and resource report.
+  - Deliverable: bounded native service adapters and command matrix.
+  - _Requirements: 2.7, 3.1–3.5, 6.1–6.4, 6.6, 7.1, 8.3–8.4, 10.3_
+
+- [ ] 12. Checkpoint G2 — measured companion and motion beta
+  - Dependencies: 8, 9, 10, 11.
+  - Run integrated local build and host regression. Compare resource gate results, v1 patch feature parity, guide/registration, heap/PSRAM and soak. Prepare independent pre-flash review and obtain owner consent for actual firmware installation.
+  - On real device, test six static orientations, known level (target <=3 degrees roll/pitch), 10 trials per enabled gesture (target >=9 detections, record false positives), step count only if enabled, sensor shutdown, shared bus with audio/power, offline timer/light sleep, gesture pet priority, Chinese/English captions and PTT/replies, original and new menu/exit, authorized Muse motion/timer calls, G1 IR regression.
+  - Verify #661 only if supported and account/session allows; preserve limitations. Record power delta, 30 open/close and 10 reconnect/PTT cycles, actual lowest heap and failures; no mock substituted for hardware. Review patch removals and any functionality gaps with owner.
+  - Deliverable: `docs/v2/gate-g2.md`, independent review and explicit owner decision; G3 cannot silently proceed.
+  - _Requirements: 2.1–2.7, 3.1–3.5, 5.1–5.6, 6.6, 7.1–7.6, 8.1–8.6, 10.1–10.5_
+
+## G3 — Composable local actions, rules and profiles
+
+- [ ] 13. Implement bounded profile/rule store and event-action execution
+  - Dependencies: 12 (owner authorization for G3).
+  - Add typed profiles (Companion/Home/Office/Developer), safe boot defaults and emergency local disable. Reuse broker/event dispatcher and versioned storage. Validate bounded trigger/conditions/actions, quotas, cooldown, permission, no recursion, no remote policy mutation. Introduce only initial rules: face-down pauses running timer, shake reacts with pet, deliberate button runs locally approved saved IR action. No gesture-triggered appliance activation by default.
+  - Build minimal native configuration/confirmation UX: fixed presets or bounded selector, not a general scripting editor. Persist locally confirmed rules only, never apply physical actions on config load. Clear owner data on reset/unpair.
+  - Unit/property tests for validation, malformed/oversized inputs, queue saturation, profile transitions, recursion/cooldown, storage corruption, emergency disable and no unauthorized physical side effects. Local build with measured resource delta.
+  - Deliverable: offline deterministic local rule engine and profiles, bounded data model and tests.
+  - _Requirements: 2.3–2.5, 3.1–3.5, 9.1–9.5, 10.1–10.3_
+
+- [ ] 14. Implement approved named scenes and optional Muse scene invocation
+  - Dependencies: 13, 6.
+  - Support locally approved bounded sequences (initial max 4 scenes, 4 actions each) and per-scene permission. Execute through broker sequentially with bounded deadline, stop on error, accurate partial completion and no blind retry. Add `scene.run` only if justified and explicitly enabled; optional proposal flow cannot change policy or persist without physical confirmation. No arbitrary scripting/remote rule creation.
+  - Test partial completion, busy/expired/disconnected requests, deduplication, disabled features, profile mismatch and rejection paths. Check full registration/guide size, storage and signed app size.
+  - Deliverable: composable named scenes with shared local/Muse service and clear fail-safe results.
+  - _Requirements: 2.7, 3.1–3.5, 6.3–6.4, 6.7, 9.3–9.6, 10.3_
+
+- [ ] 15. Checkpoint G3 — v2 beta acceptance and handoff
+  - Dependencies: 13, 14.
+  - Run full local build/host matrix and prior regression suite. Verify actual resource budgets, feature flags, NVS integrity/owner wipe, signed binary/partition, permissions, no secrets, deterministic build docs and known limitations. Independent pre-flash review; request explicit flash consent if needed.
+  - Owner-approved hardware test: offline local rules/profile switch, no unintended actuation, emergency disable, scene partial failure and actual Muse authorized invocation; verify companion/IR/IMU/timer regression, power/heap/registration stability. Document any blocked tests. Produce operator guide (two-button navigation, learn/send, local vs remote policy, how to disable/recover) and maintainers' architecture/patch guide.
+  - Deliverable: `docs/v2/gate-g3.md`, redacted evidence, independent review, owner acceptance, release candidate status only if accepted. No push/PR/merge/public release without separate authorization.
+  - _Requirements: 1.1–1.6, 2.1–2.7, 3.1–3.5, 4–10_
+
+## G4 — Optional expansion (DO NOT start without separate owner approval)
+
+These tasks are deliberately optional, not core-beta dependencies. Select only one at a time after G3 resource review; keep separate feature flags and use the same gate discipline. If the owner declines, leave unchecked and record DEFERRED in the gate report.
+
+- [ ] 16. Optional: BLE HID presentation/media controller feasibility
+  - Dependencies: 15 and explicit opt-in for HID.
+  - Inspect upstream HID profile and coexistence constraints. Add explicit controller mode for approved presentation/media keys only, paired owner's computer; no arbitrary text/scripts or hidden injection. Evaluate connection lifecycle, heap/DMA, no accidental PTT, emergency exit and release all keys on exit. Optional tilt gesture only after owner confirms, with bounded repeat and no key leakage.
+  - Host/local build first; physical pairing and input testing only with owner consent. Record actual supported combinations and disable if budget/compatibility fails.
+  - _Requirements: 2.2–2.7, 3.1–3.5, 10.3–10.5, 11.1, 11.4_
+
+- [ ] 17. Optional: one Grove sensor feasibility
+  - Dependencies: 15, actual owner-selected sensor and explicit opt-in.
+  - Verify electrical compatibility, address, GPIO9/10 or chosen safe interface, 5V direction and concurrent IR/rail behavior; implement only the selected sensor with bounded data age, existing `sensors.read` for environmental readings. No blind scanning, generic pin writes or new hardware purchase by agent.
+  - Host/local build first; actual sensor read and power/heap test only with owner consent; document unavailable hardware and fail-closed behavior.
+  - _Requirements: 2.2–2.7, 3.1–3.5, 10.3–10.5, 11.2, 11.4_
+
+- [ ] 18. Optional: temporary WASM app feasibility
+  - Dependencies: 15 and explicit opt-in for WASM.
+  - Build separate feature configuration with upstream WAMR/app support and current 8 MiB partition table, check actual Kconfig incompatibilities, signed app/heap, app admission and registration length. Do not silently disable a working BLE feature. If feasible and separately authorized, test one benign temporary hello/timer app with supported API and permissions; verify cleanup and restart behavior. No persistent install/files claim, no repartitioning, no generated arbitrary physical-control app.
+  - Record resource/UX tradeoff and GO/NO-GO; default core unaffected.
+  - _Requirements: 1.3–1.4, 2.2–2.7, 3.1–3.5, 10.3–10.5, 11.3–11.4_
+
+- [ ] 19. Checkpoint G4 — optional experiment report
+  - Dependencies: owner-approved subset of 16–18; do not require unapproved tasks.
+  - Summarize feature-specific baseline vs delta, explicit configurations, risks, tests and independent review. Keep unsupported options disabled. Request owner decisions separately for inclusion in beta, external publishing, additional hardware/flash layout changes or other expansion. No automatic release.
+  - _Requirements: 1.6, 2.1–2.7, 10.4–10.5, 11.1–11.4_
+
+## Evidence template (use for each gate)
+
+```text
+Gate / date / local branch / repo HEAD / upstream SHA / toolchain:
+Config and source hashes, feature flags, partition layout:
+Build commands + signed bin bytes / slot / free; registration/guide bytes:
+Host test command + result; simulator evidence (if any):
+Hardware identity (redacted) / setup / owner-approved operation:
+Metric snapshots (boot, reconnect, idle, PTT, active, exit):
+Power setup / delta / uncertainty or NOT RUN:
+Acceptance IDs: PASS / FAIL / BLOCKED / NOT RUN + evidence path:
+Known issues / regression / risk / rollback evidence:
+Independent reviewer (separate agent/session) + findings/disposition:
+Owner decision / allowed next scope / blocked actions:
+```
+
+A task checkbox only means its defined work and evidence are complete; do not mark missing physical tests or independent reviews complete. Prefer a small, passing, inspectable slice over a larger unverified codebase. Deadline and available Kiro credits do not waive acceptance gates.
+
+## Task Dependency Graph
+
+Derived strictly from each task's "Dependencies:" line. **Every task executes serially, one at a time, in dependency order; there is no parallel execution** (all tasks share one SDK worktree, firmware resources and physical hardware). Each wave contains exactly one task. Gate checkpoints 3, 7, 12, 15 and 19 require owner acceptance and independent review before any later wave starts. Tasks 16–19 are optional and each requires separate owner authorization; an unapproved optional task is skipped (recorded DEFERRED), not executed.
+
+| Wave | Task | Depends on | Kind |
+|------|------|------------|------|
+| 0 | 1 | none | core |
+| 1 | 2 | 1 | core |
+| 2 | 3 | 1, 2 | owner-acceptance gate G0 |
+| 3 | 4 | 3 | core |
+| 4 | 5 | 4 | core |
+| 5 | 6 | 4, 5 | core |
+| 6 | 7 | 4, 5, 6 | owner-acceptance gate G1 |
+| 7 | 8 | 7 | core |
+| 8 | 9 | 8, 5 | core |
+| 9 | 10 | 7 (serial with 8 and 9 on the shared source tree) | core |
+| 10 | 11 | 8, 9, 10, 6 | core |
+| 11 | 12 | 8, 9, 10, 11 | owner-acceptance gate G2 |
+| 12 | 13 | 12 | core |
+| 13 | 14 | 13, 6 | core |
+| 14 | 15 | 13, 14 | owner-acceptance gate G3 |
+| 15 | 16 | 15 + explicit HID opt-in | optional, separately authorized |
+| 16 | 17 | 15 + owner-selected sensor + opt-in | optional, separately authorized |
+| 17 | 18 | 15 + WASM opt-in | optional, separately authorized |
+| 18 | 19 | owner-approved subset of 16–18 | optional; owner-acceptance gate G4 |
+
+```json
+{
+  "waves": [
+    { "id": 0, "tasks": ["1"] },
+    { "id": 1, "tasks": ["2"] },
+    { "id": 2, "tasks": ["3"] },
+    { "id": 3, "tasks": ["4"] },
+    { "id": 4, "tasks": ["5"] },
+    { "id": 5, "tasks": ["6"] },
+    { "id": 6, "tasks": ["7"] },
+    { "id": 7, "tasks": ["8"] },
+    { "id": 8, "tasks": ["9"] },
+    { "id": 9, "tasks": ["10"] },
+    { "id": 10, "tasks": ["11"] },
+    { "id": 11, "tasks": ["12"] },
+    { "id": 12, "tasks": ["13"] },
+    { "id": 13, "tasks": ["14"] },
+    { "id": 14, "tasks": ["15"] },
+    { "id": 15, "tasks": ["16"] },
+    { "id": 16, "tasks": ["17"] },
+    { "id": 17, "tasks": ["18"] },
+    { "id": 18, "tasks": ["19"] }
+  ]
+}
+```

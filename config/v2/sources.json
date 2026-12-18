@@ -1,0 +1,65 @@
+{
+  "schema": 1,
+  "description": "Pinned inputs for the Amusant v2 (Jellii Unleashed) build. Read by scripts/v2/Build-AmusantV2.ps1 and tests/v2/test_v2_tooling.py. The v1 build (scripts/Build-StickS3.ps1) does not read this file.",
+  "sdk": {
+    "url": "https://github.com/facebookincubator/muse-gadget-sdk.git",
+    "commit": "6649734181e019e242607db6569e344e70c6f59a",
+    "checkout_dir": ".cache/v2/sdk",
+    "project_dir": "esp32",
+    "fetch": "shallow fetch of the exact commit (depth 1, no tags); checkout with core.autocrlf=false so the tree is byte-identical to upstream (LF)"
+  },
+  "idf": {
+    "version": "v6.0.3",
+    "commit": "76f5dedd9950a3012fee8fb7d5586df21fc67802",
+    "target": "esp32s3",
+    "source": "upstream .github/workflows/esp32.yml at the SDK commit (IDF_VERSION / IDF_COMMIT)"
+  },
+  "build": {
+    "build_dir": "build-amusant-v2",
+    "evidence_dir": ".cache/v2/evidence",
+    "ccache_dir": ".cache/v2/ccache",
+    "partition_csv": "partitions_muse_8mb.csv",
+    "app_partition": "ota_0",
+    "board_defaults": [
+      "sdkconfig.defaults",
+      "devices/sdkconfig.muse",
+      "devices/sdkconfig.muse-m5stack-sticks3"
+    ]
+  },
+  "variants": {
+    "Upstream": {
+      "description": "Unmodified candidate with the upstream CI StickS3 overlays; no overlay component, no seam patches, no Amusant overlay",
+      "overlay_component": false,
+      "seam_patches": false,
+      "extra_defaults": []
+    },
+    "FeatureOff": {
+      "description": "Amusant v2 tree (component + seam patches) with every Amusant feature off",
+      "overlay_component": true,
+      "seam_patches": true,
+      "extra_defaults": [
+        "config/sdkconfig.muse-amusant-v2"
+      ]
+    },
+    "Diag": {
+      "description": "FeatureOff plus the wired-only developer diagnostic (CONFIG_AMUSANT_DIAG=y)",
+      "overlay_component": true,
+      "seam_patches": true,
+      "extra_defaults": [
+        "config/sdkconfig.muse-amusant-v2",
+        "config/sdkconfig.muse-amusant-v2-diag"
+      ]
+    }
+  },
+  "overlay_component": {
+    "source": "components/amusant",
+    "destination": "esp32/components/amusant",
+    "marker": ".amusant-overlay"
+  },
+  "seam_patches": [
+    {
+      "file": "patches/v2/0001-amusant-diag-console-seam.patch",
+      "sha256_lf": "1acc5772be7fc7b54c0b317a626090e70a8b0b31080e952f0b7577b9dec2f5e8"
+    }
+  ]
+}

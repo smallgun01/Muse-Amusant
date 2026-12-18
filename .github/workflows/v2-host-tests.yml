@@ -1,0 +1,62 @@
+name: v2 host tests (no firmware build)
+# Lightweight checks for the Amusant v2 work: the Python suite, the host C tests and the generic
+# secret scan. No ESP-IDF, no SDK checkout, no firmware build, no device, no secrets.
+# Runs only when a v2 path (code, docs/v2 or the v2 spec) changes; build-sticks3.yml ignores those same paths (see the comment there),
+# so this is the job that executes tests/v2 for v2-only changes.
+on:
+  pull_request:
+    paths:
+      - "patches/v2/**"
+      - "config/v2/**"
+      - "config/sdkconfig.muse-amusant-v2*"
+      - "scripts/v2/**"
+      - "tests/v2/**"
+      - "components/amusant/**"
+      - "tools/v2/**"
+      - "docs/v2/**"
+      - ".kiro/specs/jellii-unleashed/**"
+      - "AGENTS.md"
+      - ".github/workflows/v2-host-tests.yml"
+  push:
+    branches: [main]
+    paths:
+      - "patches/v2/**"
+      - "config/v2/**"
+      - "config/sdkconfig.muse-amusant-v2*"
+      - "scripts/v2/**"
+      - "tests/v2/**"
+      - "components/amusant/**"
+      - "tools/v2/**"
+      - "docs/v2/**"
+      - ".kiro/specs/jellii-unleashed/**"
+      - "AGENTS.md"
+      - ".github/workflows/v2-host-tests.yml"
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  host-tests:
+    name: Python suite, host C tests, generic secret scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Toolchain versions (recorded in the log)
+        run: |
+          python --version
+          gcc --version | head -n 1
+          git --version
+      - name: Python suite (tests/v2)
+        run: python -m unittest discover -s tests/v2 -p "test_*.py" -v
+      - name: Host C tests
+        run: python tests/v2/run_host_c_tests.py
+      - name: Generic secret scan (the private identifier list does not exist in CI)
+        run: python scripts/v2/scan_secrets.py --all --generic-only --list-allows

@@ -1,0 +1,4 @@
+# Amusant v2 feature overlay: wired-only developer diagnostic snapshot
+# (console word ">amusant.diag"). Apply after config/sdkconfig.muse-amusant-v2.
+CONFIG_AMUSANT=y
+CONFIG_AMUSANT_DIAG=y

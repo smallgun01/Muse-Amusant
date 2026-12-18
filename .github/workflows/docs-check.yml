@@ -23,7 +23,8 @@ jobs:
           set -euo pipefail
           if git rev-parse HEAD^ >/dev/null 2>&1; then
             if git rev-parse HEAD^^ >/dev/null 2>&1; then
-              git diff --check HEAD^ HEAD
+              # .patch files are excluded: blank context lines of a unified diff are a single space by format.
+              git diff --check HEAD^ HEAD -- . ':(exclude)*.patch'
             else
               # The first audited import after GitHub's initialized README
               # preserves upstream .patch bytes exactly. Whitespace checks
@@ -31,7 +32,7 @@ jobs:
               echo "Initial source import: preserving audited upstream patch whitespace."
             fi
           else
-            git diff --check
+            git diff --check -- . ':(exclude)*.patch'
           fi
           python3 - <<'PY'
           import pathlib

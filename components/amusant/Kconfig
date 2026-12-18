@@ -1,0 +1,24 @@
+menu "Amusant v2 (Jellii Unleashed)"
+
+    config AMUSANT
+        bool "Amusant v2 native features"
+        default n
+        depends on MUSE_BOARD_M5STACK_STICKS3
+        help
+            Master switch for the Amusant v2 native features on the M5Stack
+            StickS3. Off: the component compiles no sources, so the image is
+            the upstream StickS3 profile (no new tasks, registrations or
+            peripheral setup). Each feature below has its own switch.
+
+    config AMUSANT_DIAG
+        bool "Wired-only developer diagnostic (>amusant.diag)"
+        default n
+        depends on AMUSANT
+        help
+            Adds the console word "amusant.diag" on the wired USB/UART
+            console only. It prints one bounded JSON snapshot: heap
+            free/largest/minimum (internal, DMA, PSRAM), app image and slot
+            size, feature flags, leases, reset reason and Link state. No
+            background task, no Link command, no strings from storage.
+
+endmenu

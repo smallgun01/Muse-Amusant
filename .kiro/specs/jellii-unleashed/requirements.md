@@ -1,0 +1,183 @@
+# Requirements Document
+
+## Introduction
+
+**Feature:** Jellii Unleashed — Amusant v2, an AI-augmented pocket multitool\
+**Target:** M5Stack StickS3 (K150), ESP32-S3, Muse-Amusant\
+**Spec revision:** 1.0 | 2026-12-13 | Requirements-first Feature Spec
+
+Turn Jellii from a Muse voice endpoint into a useful offline multitool with an optional AI control plane. Preserve the working Muse companion experience. Reuse upstream Muse Gadget SDK mechanisms, provide one implementation of each hardware operation, and make local UI and authorized Muse requests share it. Prioritize a demonstrable IR vertical slice, then motion tools, the hedgehog, and bounded offline automation. Do not rebuild a phone app or compete on native live voice.
+
+This is a staged spec, not permission to execute every stage. Start with Foundation (tasks 1–3) and the IR slice (tasks 4–7), observing the checkpoints in `tasks.md`. Later mandatory requirements describe the intended v2 target; they are not claims of completed work or authorization to bypass checkpoints. Stretch features are explicitly opt-in.
+
+## Glossary
+
+- **Jellii:** the owner's existing StickS3, with a custom hedgehog face.
+- **Muse:** the existing paired Muse agent and its supported Gadget SDK Link channel; Fluffy is the owner's agent persona. Muse may reason and request actions but is not required for offline operations.
+- **Native tool:** firmware-compiled local tool using the existing LVGL display/input stack, not an independent firmware or WASM app.
+- **Capability:** a bounded, typed operation or sensor exposed by a driver/service; independent of local UI or network callers.
+- **Action broker:** common validation, authorization, arbitration and dispatch layer for local UI, local rules and Muse Link. A successful IR transmission does not establish appliance state.
+- **Profile:** a locally selected operating context defining allowed inputs, active modules and rules. It does not grant new permissions.
+- **NVS:** nonvolatile settings storage; not unlimited filesystem storage. A stored IR signal belongs to a local owner-approved appliance profile.
+- **Gate:** a measured, documented checkpoint. BLOCKED and NOT RUN are distinct from PASS. An independent reviewer and the owner accept each gate before work crosses it.
+- **Baseline:** an unmodified, pinned upstream build and, where measurable, the current v1 hardware configuration. Historical data is not a new measurement.
+
+## Scope and priorities
+
+| Stage | Priority | Outcome |
+|---|---|---|
+| G0 Foundation | P0 | Reproducible pinned build, rollback plan, resource/feature audit, common seams |
+| G1 IR vertical slice | P0 | Learn NEC, save/reload, local TX, native UI, authorized Muse list/send using same driver |
+| G2 Motion and companion | P0/P1 | BMI270, level/gesture tools, local hedgehog reactions, native timer, preserved Muse companion |
+| G3 Actions and profiles | P1 | Bounded local rules, profile-aware dispatch, simple scenes; no arbitrary code |
+| G4 Expansion | P2, separately authorized | BLE HID, one Grove sensor, temporary WASM feasibility; not release blockers |
+
+Out of scope unless separately approved: hardware replacement, OTA rollout, repartitioning, permanent WASM installation, arbitrary remote shell/keyboard execution, continuous audio capture, public publishing, commercial claims, unapproved external integrations, server-side protocol bypasses, and replacement of the existing Muse voice path. No NFC/RFID/sub-GHz capabilities are implied. No external hardware purchase is required for G0–G3. IR is for the owner's authorized consumer appliances, not access-control systems. Do not scan or control third-party devices.
+
+## Requirements
+
+### Requirement 1: Reproducible and reversible firmware foundation (G0)
+
+**User Story:** As the owner, I want a reproducible experimental firmware while preserving the stable v1, so I can explore safely without losing a working device.
+
+#### Acceptance Criteria
+
+1. WHEN development begins, THE SYSTEM SHALL record repo/branch status, source revision, upstream SHA, ESP-IDF version, dependency locks, patch order, configuration and build commands in an audit report; it SHALL preserve uncommitted work and stable v1.
+2. THE SYSTEM SHALL use a pinned upstream commit and deterministic patch/overlay workflow compatible with the current patch-based repository; it SHALL preserve existing upstream attribution and dependency licenses.
+3. WHEN building with Amusant features disabled, THE SYSTEM SHALL retain the upstream StickS3 profile and avoid new runtime tasks, registrations and peripheral initialization from those features.
+4. WHEN a baseline or new feature build runs, THE SYSTEM SHALL use local tooling only, report signed application binary size and app slot size, and keep the existing dual-OTA partition layout and Secure Boot/signing assumptions intact.
+5. BEFORE an owner-approved flash, THE SYSTEM SHALL document the actual device flash map, current image/config, recoverable backups, applicable signing/flash-encryption constraints, and a concrete restoration procedure; it SHALL NOT claim backup restoration is verified until demonstrated.
+6. IF a required build, physical test, independent review, or authorization is unavailable, THEN THE SYSTEM SHALL mark the checkpoint BLOCKED or NOT RUN with evidence and SHALL NOT publish, push, trigger CI, flash, erase, repartition, or merge as a workaround.
+
+### Requirement 2: Resource admission and observability (G0–G3)
+
+**User Story:** As a developer, I want measured resource headroom, so new capabilities do not break Wi-Fi, BLE, Link or audio.
+
+#### Acceptance Criteria
+
+1. WHEN queried from a bounded local diagnostic interface, THE SYSTEM SHALL report signed app bytes/slot/free bytes, free and largest contiguous internal 8-bit heap, free and largest DMA heap, free/largest PSRAM, minimum free values, active module leases, feature flags, Link state, reset cause and measurement timestamp; unsupported measurements SHALL be marked unavailable.
+2. WHEN enabling a feature, THE SYSTEM SHALL record before/after/peak and after-cleanup metrics for boot, pairing/reconnect, idle, PTT recording/playback where applicable, tool active, and tested transitions; host/simulator observations SHALL be labeled separately from hardware measurements.
+3. THE SYSTEM SHALL preserve the upstream Link registration reserve (verify its exact allocator/capability and 16 KiB threshold at the chosen SHA); it SHALL target at least 512 KiB free app-slot capacity and 32 KiB free DMA heap at stable connected idle. IF a target is missed, THEN THE SYSTEM SHALL flag the shortfall for owner review rather than silently relax it.
+4. IF a resource lease, bounded allocation, or admission check fails, THEN THE SYSTEM SHALL return a stable error, release acquired resources, and preserve Muse availability without rebooting or retrying indefinitely.
+5. WHEN a feature exits, is cancelled, times out, or is preempted, THE SYSTEM SHALL release its transient buffers, channels, task handles and power claims; a 30-cycle open/close soak SHALL show no monotonic resource leak beyond an explicitly measured noise band and no unexplained resets.
+6. WHEN comparing power, THE SYSTEM SHALL record USB/battery mode, display brightness, radio state, sampling rate, test duration, instrument/method and uncertainty. It SHALL keep unused modules off by default and flag a repeatable idle-current increase above 10% for review; if measurement equipment is unavailable, power acceptance remains NOT RUN.
+7. WHEN a new feature extends `link.register`, THE SYSTEM SHALL measure the actual serialized registration and remain within the upstream 8192-byte limit, targeting at most 7168 bytes for future growth. It SHALL not disable an unrelated feature silently to fit.
+
+### Requirement 3: Shared native capability and safe resource ownership (G0–G3)
+
+**User Story:** As a developer, I want a single hardware implementation with explicit lifetime, so the local menu and Muse cannot fight over peripherals.
+
+#### Acceptance Criteria
+
+1. THE SYSTEM SHALL route local UI, local rule actions and authorized Muse requests through the same typed capability service, input validation and resource arbitration. It SHALL reuse upstream drivers, UI and registry where practical; it SHALL NOT build an unneeded parallel generic device registry.
+2. WHEN hardware is requested, THE SYSTEM SHALL acquire bounded, explicit leases for required resources, use the existing board-owned I2C bus and PMIC interfaces, and release leases on every path; it SHALL NOT reinitialize or delete the board-owned bus or manipulate shared PMIC registers from independent owners.
+3. WHEN a pairing/confirmation prompt, call, recording, playback or shutdown conflicts with a tool, THE SYSTEM SHALL follow upstream safety/interaction priority; it SHALL reject or cancel the conflicting action and restore state without falsely acknowledging completion.
+4. WHEN a request crosses an asynchronous task boundary, THE SYSTEM SHALL copy inputs, bound queues and deadlines, prevent stale-session completion, and issue at most one terminal result. UI callbacks and Link handlers SHALL NOT block on I/O.
+5. WHEN a module is unavailable or disabled, THE SYSTEM SHALL not advertise that capability as operational and SHALL return `unsupported` or `unavailable` if asked; a missing sensor SHALL not prevent companion boot.
+
+### Requirement 4: IR learning and replay for owned appliances (G1)
+
+**User Story:** As the owner, I want to learn a remote control and operate my TV or similar appliance without needing a network connection.
+
+#### Acceptance Criteria
+
+1. WHEN the owner explicitly enters a physical IR learning flow, THE SYSTEM SHALL enable IR power for a bounded session, arbitrate speaker/audio conflicts, capture and validate an NEC frame using ESP-IDF RMT, and expose a preview before saving. The initial timeout target is 10 seconds, with cancel available.
+2. IF the frame is unsupported, incomplete, noisy, oversized, or the session is cancelled/times out, THEN THE SYSTEM SHALL refuse persistence and transmission, report the reason and restore power/audio state. Raw unknown protocols and air-conditioner state frames are stretch investigations, not G1 support claims.
+3. WHEN a valid frame is saved, THE SYSTEM SHALL store it under a stable local ID in a bounded versioned record with explicit integrity checking; list, overwrite and delete operations SHALL require local intent, and invalid/full storage SHALL not corrupt unrelated settings or prior committed records.
+4. WHEN a saved frame is selected offline, THE SYSTEM SHALL transmit only the selected validated record, return `sent` only after the RMT operation succeeds, and distinguish `sent` from confirmed appliance state; requests for a nonexistent or damaged record SHALL not transmit.
+5. WHEN IR is idle, THE SYSTEM SHALL release RMT channels and IR/EXT_5V claims unless another legitimate owner holds the shared rail. During RX the amplifier SHALL be off as required by the board; no backfeed risk or uncontrolled power sourcing is allowed.
+6. WHEN completing G1 hardware verification, THE SYSTEM SHALL demonstrate at least one owner-provided NEC remote: three successful independent learn attempts, persistent save/reboot/load, ten local replays observed by the owner/test receiver, and cancellation/failure recovery. If no compatible test remote is available, the gate remains BLOCKED.
+7. THE SYSTEM SHALL reject blind protocol/address sweeps, arbitrary remote pulse trains, access-control use and unbounded repeat commands; no remote learning/deletion endpoint is exposed in G1.
+
+### Requirement 5: Native tool launcher and local UX (G1–G3)
+
+**User Story:** As the owner, I want a tiny, easy-to-navigate tool menu that does not interfere with Muse.
+
+#### Acceptance Criteria
+
+1. WHEN on the normal face, THE SYSTEM SHALL preserve front-button PTT and existing side-button menu behavior. The menu SHALL offer a single Tools entry when enabled, using the existing Muse menu/view mechanism.
+2. WHEN a native tool is open, THE SYSTEM SHALL provide visible two-button controls, consistent Back/Exit, bounded scrolling and no touch-only requirement. The exact exit gesture SHALL be verified against upstream `muse_app_view` button ownership; it SHALL not accidentally trigger PTT or confirm pairing.
+3. WHEN returning to the face, THE SYSTEM SHALL restore original input routing and avoid replaying consumed button edges. Pairing/consent prompts SHALL retain priority and require the same physical interaction as upstream.
+4. WHEN Wi-Fi, BLE or Muse is disconnected, THE SYSTEM SHALL keep local IR, level, timer and other locally enabled tools usable without network requests.
+5. WHEN using a tool on the 135×240 non-touch display, THE SYSTEM SHALL fit controls and feedback without clipping, and SHALL display clear busy/timeout/offline/resource errors. G2 SHALL restore or provide equivalent Traditional Chinese and English caption support without blank glyph regression.
+6. WHEN an active tool is preempted, THE SYSTEM SHALL clean up its resources and return to the appropriate upstream view, with no dangling LVGL objects or callback references.
+
+### Requirement 6: Official Muse integration (G1 onward)
+
+**User Story:** As the owner, I want Fluffy to use Jellii's real hardware abilities from Muse, without an extra relay or unsupported API.
+
+#### Acceptance Criteria
+
+1. WHEN the paired device connects and relevant features are enabled, THE SYSTEM SHALL advertise only supported typed commands through the upstream `link.register` mechanism and SHALL describe their contracts in `device.guide` (UTF-8 guide <=4096 bytes); it SHALL preserve the official StickS3 gadget identity and existing session authorization.
+2. WHEN a valid authorized `ir.list` request arrives, THE SYSTEM SHALL return only bounded metadata for owner-approved saved signals. WHEN `ir.send` is requested, THE SYSTEM SHALL resolve the saved ID, require the local remote-control opt-in and per-record authorization, enforce resource/rate limits and dispatch through the same service as local UI.
+3. IF remote control is disabled, a request is malformed, a device is busy, a record is missing, a request is expired/replayed, or a session changes before dispatch, THEN THE SYSTEM SHALL deny or safely cancel the operation and SHALL not produce a physical side effect; duplicate delivery within the supported deduplication window SHALL not send twice. Already-started physical effects cannot be undone and SHALL be reported accurately.
+4. WHEN returning a command result, THE SYSTEM SHALL use the upstream Link result envelope and a clear success/failure description; an async handler SHALL send one result for its valid session generation, and SHALL not leak secrets, raw IR timings or private identifiers in logs.
+5. WHEN completing the G1 end-to-end test, THE SYSTEM SHALL demonstrate an owner-issued request from the paired Muse App to list and send a saved IR command; no protocol impersonation, alternate identity, direct VM API or additional MCP/Relay service is needed. If Muse cannot discover or invoke the command, the local slice may be demonstrated but the Muse gate remains BLOCKED.
+6. WHEN G2 adds motion or timer integration, THE SYSTEM SHALL expose bounded read/status operations and validated timer control only after the owner opts in; it SHALL not stream continuous sensor data to Muse or invent device-to-agent push APIs.
+7. WHEN G3 adds rules, THE SYSTEM SHALL allow Muse to request only a bounded proposal or explicitly enabled named action/scene; autonomous changes to permissions, profile activation, physical controls or persistent rules SHALL require local confirmation and SHALL not be authorized merely by guide text.
+
+### Requirement 7: Motion tools and gestures (G2)
+
+**User Story:** As the owner, I want to use Jellii as a level, motion sensor and gesture controller.
+
+#### Acceptance Criteria
+
+1. WHEN a motion tool starts, THE SYSTEM SHALL initialize the BMI270 on the existing I2C bus at its verified address, reuse the upstream adapter where feasible, and report calibrated screen-relative acceleration and angular velocity with documented units, axes and timestamps.
+2. WHEN reading a stationary device, THE SYSTEM SHALL show a usable roll/pitch level and stale/unavailable indicators; six static orientations and a known level/reference SHALL be checked with documented error (target <=3 degrees for stationary roll/pitch after calibration). Absolute yaw/compass heading is not promised without a magnetometer.
+3. WHEN enabled in a supported profile, THE SYSTEM SHALL identify shake, face-up/down and double-tap where supported, with debouncing, cooldown and repeat suppression. On a documented 10-trial test for each supported gesture, the target is >=9 detections and no unintended external action; report false positives separately.
+4. WHEN all motion consumers close or a profile disables motion, THE SYSTEM SHALL enter the documented low-power state. Concurrent clients SHALL not independently stop another client's sensor.
+5. IF the sensor fails its probe, bus operation, or calibration, THEN THE SYSTEM SHALL show `unavailable`/`uncalibrated`, preserve Muse and other tools, and avoid endless reinitialization.
+6. WHEN the optional step-counter view is enabled, THE SYSTEM SHALL report sensor-derived steps, reset semantics and limitations; validate a manual count before describing accuracy. Motion-based wake from sleep is a separate feasibility test, not assumed to work.
+
+### Requirement 8: Companion, hedgehog and timer (G2)
+
+**User Story:** As the owner, I want Jellii to remain my recognizable companion while adding offline interaction and a useful timer.
+
+#### Acceptance Criteria
+
+1. WHEN disconnected or idle, THE SYSTEM SHALL allow local hedgehog reactions to enabled gestures without calling an LLM, while preserving the existing avatar's recognizable identity.
+2. WHEN Muse is listening, thinking, working, speaking or displaying an error/confirmation, THE SYSTEM SHALL prioritize upstream interaction state over pet effects; it SHALL not claim a reply was spoken or a task finished if only a local animation ran.
+3. WHEN an owner starts a local timer, THE SYSTEM SHALL support start/pause/resume/cancel, bounded duration (1–7200 seconds), remaining-time display, and a local visual alert at completion. Audio alerts SHALL respect current audio ownership and settings; a conflict SHALL fall back to visual feedback.
+4. WHEN a timer runs without connectivity or through supported light-sleep transitions, THE SYSTEM SHALL derive time from a monotonic deadline and complete at most once; it SHALL document reboot/deep-sleep behavior and not silently replay expired alarms on boot.
+5. WHEN restoring v1 features, THE SYSTEM SHALL evaluate Noto TC, hedgehog, lazy-BLE, ElevenLabs and playback lifecycle patches individually against the chosen upstream revision. Preserve PTT, pairing, Chinese/English captions, existing working reply behavior, and setup/security semantics; removal of a working capability requires explicit owner acceptance or a verified equivalent.
+6. WHEN evaluating upstream agent status (#661), THE SYSTEM SHALL distinguish main-chat status, stale/disconnected data and local pet state; it SHALL document board support and subscription limits and SHALL not label inferred external-agent progress as actual.
+
+### Requirement 9: Bounded local Actions, Rules and Profiles (G3)
+
+**User Story:** As the owner, I want to combine hardware triggers with useful actions while preventing accidental or unauthorized execution.
+
+#### Acceptance Criteria
+
+1. WHEN a locally approved rule is active in the selected profile and its event occurs, THE SYSTEM SHALL evaluate a bounded typed trigger and action with no network dependency or arbitrary code execution; supported initial examples are face-down -> pause timer, shake -> pet reaction, and a deliberate button -> approved named IR action.
+2. THE SYSTEM SHALL provide at least Companion, Home, Office and Developer profiles, with deterministic module and permission configuration; Sleep and Outdoor are optional presets. On boot, it SHALL default to a safe profile with remote physical actions disabled unless the owner deliberately enables the approved policy.
+3. WHEN a rule is created/updated, THE SYSTEM SHALL validate trigger/action IDs, parameters, cooldown, enabled state, scope and schema version, require physical confirmation for persistent or physical side effects, and enforce maximum rule/scene/action counts.
+4. IF a rule is invalid, stale, recursive, over quota, or conflicts with current mode, THEN THE SYSTEM SHALL fail closed; queues SHALL be bounded, rule-generated events SHALL not recursively trigger new rules in v2, and an emergency local disable SHALL be available.
+5. WHEN configuration is saved/reloaded, THE SYSTEM SHALL preserve the last committed valid record, reject corrupt/unknown schema, apply no actions while restoring, and use bounded storage and write rates.
+6. WHEN a named multi-action scene is run, THE SYSTEM SHALL require explicit owner approval of the stored sequence, execute sequentially within a bounded deadline, stop on failure and report partial completion without blind retries or claiming physical rollback.
+
+### Requirement 10: Security, privacy and lifecycle (All stages)
+
+**User Story:** As the owner, I want a device that is safe to use and safe to publish later without exposing credentials or private household data.
+
+#### Acceptance Criteria
+
+1. THE SYSTEM SHALL keep credentials, SDK tokens, BLE bonds, raw flash backups, personal remote names/codes and private serial captures out of Git, artifacts intended for sharing, and logs; it SHALL reuse the existing local token provisioning path and redact before sharing evidence.
+2. WHEN a device is unpaired, owner-reset or reassigned, THE SYSTEM SHALL clear all Amusant owner-specific records and permissions using upstream owner-data lifecycle hooks; it SHALL fail closed if cleanup fails and SHALL not expose a previous owner's data.
+3. WHEN a malformed command, corrupt storage record, oversized payload, task failure, low-memory state or resource conflict occurs, THE SYSTEM SHALL fail safely and retain the pairing, confirmation and emergency exit safeguards provided by upstream.
+4. THE SYSTEM SHALL avoid unauthorized external writes, new permissions, dependency upgrades outside the pinned scope, unattended actuation, and public release; Kiro SHALL ask the owner before any physical flash/erase, push/PR, CI trigger, merge, repartition, publication or budget expansion.
+5. WHEN a checkpoint is reviewed, THE SYSTEM SHALL provide source diff, exact build/test commands, redacted output, requirement traceability, known risks, rollback and PASS/FAIL/BLOCKED/NOT RUN statuses; independent review SHALL not be replaced by self-review.
+
+### Requirement 11: Optional expansion feasibility (G4, opt-in only)
+
+**User Story:** As the owner, I want to explore new capabilities without sacrificing a stable core.
+
+#### Acceptance Criteria
+
+1. WHEN explicitly authorized to explore BLE HID, THE SYSTEM SHALL reuse upstream opt-in HID support where feasible, test with the owner's paired computer, permit only approved presentation/media keys in an explicit controller profile, and avoid arbitrary keyboard text, scripts, credential input or bypass of OS pairing. It SHALL report connection coexistence and heap deltas.
+2. WHEN an owner-selected Grove sensor is available and authorized, THE SYSTEM SHALL verify electrical requirements, address and pins, isolate power ownership, and report readings through upstream `sensors.read` where applicable; it SHALL not implement generic blind bus probing or unbounded GPIO control.
+3. WHEN WASM feasibility is authorized, THE SYSTEM SHALL evaluate `MUSE_WASM_APPS` separately using pinned upstream, existing 8 MiB partitions and actual heap; it SHALL test one temporary benign app if supported, respecting upstream app admission/permissions and BLE-command incompatibility. It SHALL not promise persistent installs or change partition layout.
+4. IF a stretch capability violates a resource/compatibility gate, THEN THE SYSTEM SHALL keep it disabled and report why; the core release SHALL not depend on it.
+
+## Success definition
+
+The first meaningful result is a reversible, measured G1 vertical slice: a real learned NEC command can be saved and replayed locally offline, then called from the owner's Muse App through the same service. The v2 beta adds measured motion tools, the recognizable companion, local timer and bounded profile rules. No hardware-dependent acceptance can be marked passed using only a build or a mock. A failed or blocked feature is a valid experiment outcome, not permission to bypass a gate.

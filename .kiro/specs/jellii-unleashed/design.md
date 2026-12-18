@@ -1,0 +1,346 @@
+# Design Document
+
+## Overview
+
+**Jellii Unleashed / Amusant v2** adds native hardware tools to the existing Muse Gadget SDK on StickS3. The firmware remains a single image. Local tools do not call an LLM or depend on the network; Muse is an optional authorized caller. Preserve the v1 baseline and build the feature in small, measured slices. This is a proposed technical design; Kiro must verify every cited seam against the actual checkout before implementation. Changes to the scope, board, partition table, authorization policy, toolchain or upstream pin require a recorded decision and owner approval.
+
+### Architecture decisions
+
+| Decision | Rationale |
+|---|---|
+| Native tools first, one firmware | Avoid WASM storage/runtime dependency; keep working Muse UX and exploit existing LVGL/input stack. |
+| Existing patch/overlay repository | Muse-Amusant carries configuration, scripts and patches, not a vendored SDK. Keep reproducible preparation and a small upstream integration delta. |
+| Fixed upstream candidate | Use `6649734181e019e242607db6569e344e70c6f59a` (observed 2026-12-11), not floating main. If the candidate is unavailable, report rather than silently substitute. |
+| Reuse upstream capability adapter and app view | Port only the board-specific pieces; avoid a second parallel registry or display/input stack. |
+| One action broker | Same validations and device services for local UI, local rules and Muse. Local-only management is deliberately not remotely callable. |
+| No repartitioning/automatic OTA | Preserve two app slots and known rollback geometry. NVS is bounded; evaluate storage capacity before adding data. |
+| Measurement before feature growth | Signed binary, internal heap, DMA and PSRAM are independent constraints. Use hardware evidence, not a mock, to accept each gate. |
+| Avoid gratuitous infrastructure | No extra MCP, Relay, server, mobile app, persistent cloud dependency or alternate Muse identity. |
+
+## Evidence and baseline
+
+### Source revisions and build history
+
+- Project: `smallgun01/Muse-Amusant`, v1 main observed at `32256b6d`; recheck the actual workspace HEAD and dirty state. Current v1 pins upstream `55cbf4822976592002ee05579fca5eb1f79c676b`.
+- Candidate upstream: `facebookincubator/muse-gadget-sdk` at `6649734181e019e242607db6569e344e70c6f59a`, not a claim about today's latest. Upstream CI log shows successful StickS3 compile on 2026-12-11; SDK documented ESP-IDF 6.0.3. Verify exact CI/toolchain/component locks before building.
+- Existing repo `scripts/Build-StickS3.ps1`, `config/sdkconfig.muse-amusant-*`, `patches/`, `tests/`, `.github/workflows/build-sticks3.yml` define the current build contract. Inspect instead of replacing them wholesale. Existing CI may skip build for documentation changes; use the actual full-build log cited below, not a green skipped job.
+
+| Historical signed application binary | Bytes | KiB | Free in 3968 KiB slot |
+|---|---:|---:|---:|
+| v1 integrated five patches, 2026-11-14 | 3,215,360 (`0x311000`) | 3140 | 828 KiB / 20.9% |
+| Upstream candidate native StickS3, 2026-12-11 | 2,297,856 (`0x231000`) | 2244 | 1724 KiB / 43.4% |
+
+These are DIFFERENT revisions/configurations. Their 896 KiB difference is not the cost of the five patches. The integrated v2 binary is unknown; build A/B with identical revision/settings to attribute deltas. Use signed `.bin` (including padding/signature), not `idf.py size` or artifact ZIP size, for the app-slot gate. Existing CI builds intentionally omit secret SDK tokens; successful compilation is not proof of device registration.
+
+### Flash layout (8 MiB)
+
+Both pinned and candidate `esp32/partitions_muse_8mb.csv` define `nvs` at `0x11000` (48 KiB), `otadata` at `0x1D000` (8 KiB), `phy_init` at `0x1F000` (4 KiB), `ota_0` at `0x20000` and `ota_1` at `0x400000` (each `0x3E0000` = 3968 KiB), `prod_data` at `0x7E0000`, `prod_bak` at `0x7E1000` (each 4 KiB). Verify real hardware partition table; do not assume the untouched tail is a storage partition. The 8 MiB table has no `apps`, `files` or `mg_queue` partition. Do not use the unused OTA slot as a filesystem or arbitrary storage.
+
+### Runtime history
+
+v1 lazy-BLE patch improved one unit's largest contiguous internal block from ~7 to ~38 KiB and total free DMA from ~12 to ~47 KiB; registration and voice notes worked on that unit. This is historical, not a guarantee on v2. The candidate board overlay includes upstream #447's PSRAM setup-task stacks and `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024`; test against Link's actual 16 KiB DMA reservation check before retiring lazy-BLE. 8 MiB PSRAM is installed capacity; runtime free PSRAM is unknown. ESP32-S3 has 512 KiB on-chip SRAM total, not 512 KiB free allocatable heap. Executable/rodata in PSRAM, caches, radios and drivers have costs.
+
+### Hardware map and constraints
+
+| Resource | Verified reference / initial assumption | Design implication |
+|---|---|---|
+| MCU / memory | ESP32-S3-PICO-1-N8R8, 8 MiB flash + 8 MiB octal PSRAM | Preserve board config; no hardware change |
+| Display / controls | 135×240 non-touch, front KEY1 GPIO11, side KEY2 GPIO12 | Existing Muse LVGL/menu/view; no touch-only UI |
+| IR | TX GPIO46, RX GPIO42 | ESP-IDF RMT, verify GPIO mode/polarity, waveform and board revision against vendor example |
+| Shared I2C | SDA GPIO47, SCL GPIO48; BMI270 0x68, M5PM1 0x6E, ES8311 0x18 | Use existing native bus; coordinate transactions, don't delete/recreate it |
+| EXT_5V | PMIC register `0x06`, bit 3 in candidate; IR and external expansion share rail | Default output off; reference-count/lease, never enable against external 5V source; verify direction and load before use |
+| Speaker amplifier | M5PM1 GPIO3; board source PMIC speaker state; vendor IR RX requires amp off | Coordinate through audio owner; restore desired state, not an obsolete snapshot |
+| Grove | GPIO9/10, GND and 5V | Optional sensor only; electrical/pin/bus checks before attach |
+| HAT2 | Multiple exposed pins including Boot/power pins | No blind GPIO access or assumed universal compatibility |
+| Battery | Small integrated battery (vendor nominal 250 mAh) | Record actual operating conditions; no battery life promises |
+
+Use vendor docs and hardware test to verify PMIC behavior, IR RX/audio restriction, RMT timing and IMU axis orientation. GPIO and rail ownership is a board concern, not a public Muse command. Do not connect external supply while the shared output is enabled. For the first IR bench use a bare StickS3 with no Grove/HAT attachments; an unknown power topology must fail closed. Do not drive PMIC registers directly from the UI or a remote request.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    UI[Native tools / Muse face] --> Broker[Amusant action broker]
+    Link[Official Muse Link adapter] --> Broker
+    Rules[Bounded local rules] --> Broker
+    Broker --> Policy[Profile and permission policy]
+    Broker --> RM[Resource / lifecycle manager]
+    Broker --> IR[IR service]
+    Broker --> Motion[Motion service]
+    Broker --> Timer[Monotonic timer service]
+    Broker --> Pet[Hedgehog presentation]
+    IR --> Board[StickS3 board-owned power / buses]
+    Motion --> Board
+    RM --> Board
+    Motion --> Events[Bounded event dispatcher]
+    Timer --> Events
+    Events --> Rules
+    Events --> UI
+    Store[Versioned bounded NVS store] --> IR
+    Store --> Policy
+    Store --> Rules
+    Registry[Upstream capability registry] -. reuse / adapter .-> Motion
+    WASM[Optional upstream WASM runtime] -. later, opt-in .-> Registry
+```
+
+WASM is not part of the initial linked image. The broker is a small typed dispatcher, not a dynamic scripting engine. Event callbacks and UI code must never own device drivers or network session state. Introduce abstractions only when used by the current slice; no speculative plugin framework before IR works end-to-end.
+
+### Repository integration and layout
+
+The following are proposed paths in the project and prepared upstream tree, respectively. Adapt to existing build scripts after reading root instructions, do not create a nested competing repo or discard an existing worktree.
+
+```text
+Muse-Amusant/                       # existing patch-based repo
+  .kiro/specs/jellii-unleashed/      # this spec
+  config/sdkconfig.muse-amusant-v2   # new overlay, feature flags default off
+  patches/v2/                       # pinned integration patches, ordered
+  components/amusant/               # optional source overlay kept in this repo
+  scripts/                          # extend deterministic local preparation/build
+  tests/                            # host tests/fakes; no real credentials
+  docs/v2/                          # architecture decisions, redacted gates
+  <ignored-work-dir>/upstream/      # prepared SDK checkout, not committed
+    esp32/components/amusant/       # materialized component
+    esp32/components/muse/          # limited upstream UI/board/registry seams
+    esp32/main/                     # registration + dispatch + owner cleanup seams
+```
+
+Choose ONE canonical source strategy: either source overlay plus small upstream seam patches (preferred for readable code) or a deterministic ordered patch series containing the component. Do not maintain two copies. Record the exact commit and hashes, preserve v1 build entry point, make `git apply --check` and materialization idempotent, keep output/SDK worktree ignored. Use existing Windows PowerShell/ESP-IDF 6.0.3 support if available; don't introduce a new toolchain without a reason. Add local `build`, `size`, `size-components` and host test instructions. No CI workflow change is required. Avoid parallel jobs touching the same prepared tree or sdkconfig.
+
+### Upstream integration seams to inspect
+
+| Source at candidate revision | Intended integration |
+|---|---|
+| `esp32/devices/sdkconfig.muse-m5stack-sticks3` | Existing board/power/memory setup, official model ID; preserve |
+| `esp32/components/muse/boards/board_m5stack_sticks3.c` | Narrow board-owned API for EXT_5V, amp/audio cooperation, existing `s_i2c`; verify locking/lifetime |
+| `esp32/components/muse/boards/bmi270_device.c/.h/.md` and `imu_events.c` | Reuse lazy BMI270 driver and well-known fields/events; extend selector/CMake/board registration only as needed |
+| `esp32/components/muse/Kconfig`, `esp32/components/muse/CMakeLists.txt` | Feature gating, optional dependency resolution, `MUSE_APP_VIEW`, `CAPABILITIES_REGISTRY`; check component dependencies |
+| `esp32/components/muse/muse_menu.c`, `muse_input.c`, `muse_app_view.h/.c` | Tools entry, shared full-screen view and existing input dispatch; native view must work without WAMR |
+| `esp32/main/noise_control.cpp` | `build_register_json()`, bounded advertised commands; official identity remains unchanged |
+| `esp32/main/app.c`, `main/Kconfig.projbuild`, `main/CMakeLists.txt` | `on_ws_command()` adapter, feature flags, async result path |
+| `esp32/main/owner_data.c` | Owner lifecycle wipe hooks; fail closed on wipe failure |
+| `esp32/components/capabilities_registry/include/capabilities_registry.h` | Existing typed devices; single listener currently, add narrow fan-out only when needed |
+| `esp32/components/muse_apps/` | Future feasibility only; no dependency in default v2 core |
+
+`MUSE_APP_VIEW` is currently a hidden Kconfig flag selected by `MUSE_WASM_APPS`; verify native-only selection doesn't link WAMR or introduce hidden settings dependencies. Existing `ITEM_APPS` is gated by Run apps; add a separate Tools path, don't expose native tools only when WASM is on. If the dependency graph makes a standalone view impractical, a small upstream-native LVGL view adapter is the fallback, not a second display engine. Document tradeoffs first. `CAPABILITIES_REGISTRY` is presently apps-oriented; verify build gating when enabling for native BMI270 use. Do not automatically interpret registry descriptors as direct Muse-callable commands.
+
+## Components and Interfaces
+
+All names below are proposed project interfaces, not existing SDK API names. Kiro may refine them while preserving contracts and requirement IDs. Use ESP-IDF C/C++ conventions and explicit ownership. Avoid dynamic allocation on interrupt paths and blocking I/O on LVGL/Noise tasks.
+
+### 1. Action broker / policy / leases
+
+```c
+// Conceptual C interface: refine in implementation, not a drop-in header.
+typedef enum { SRC_LOCAL_UI, SRC_LOCAL_RULE, SRC_MUSE, SRC_BENCH } action_source_t;
+typedef enum { ACT_IR_LIST, ACT_IR_SEND, ACT_MOTION_READ,
+               ACT_TIMER_START, ACT_TIMER_STATUS, ACT_TIMER_PAUSE,
+               ACT_PET_REACT, ACT_SCENE_RUN } action_kind_t;
+typedef enum { OK, SENT, INVALID, NOT_FOUND, DENIED, BUSY, TIMEOUT,
+               UNAVAILABLE, RESOURCE_LOW, IO_ERROR, UNSUPPORTED } action_status_t;
+// Request owns validated typed arguments, monotonic expiry, origin, request ID and session generation.
+// Reply owns typed result; never contains secrets or unverifiable physical state.
+```
+
+Admission order: check feature availability -> schema/size -> origin and session -> owner/profile/per-record policy -> deduplication/rate/deadline -> resource lease -> execute -> release -> one terminal result. Use a bounded worker queue (initial cap 8 requests, one active IR transaction); no unbounded per-request task creation. For duplicate requests, consult a bounded cache keyed by session generation + request ID (initial cap 32 entries, target 60s window; retain in-flight entries); reject ambiguous replays when identity/expiry cannot be established. Do not claim global exactly-once across disconnect or reboot. A reconnect invalidates queued stale requests; physical effects already started may be irreversible, so log the real outcome without retry. Rate limit IR to a proposed 1 transaction/s, bursts only if later tested and approved. No arbitrary command strings or addresses. Errors return stable codes and brief user-readable messages through upstream envelope.
+
+Resource manager owns explicit leases for IR TX/RX/RMT, shared rail, audio exclusion, motion consumer, and UI mode. Use a small lock protecting state/lease accounting; don't hold it while blocking on I2C, driver I/O or LVGL. Document lock order and all cancellation/cleanup paths. Board owner serializes PMIC read-modify-write and arbitrates desired amp/rail state. Physical consent, call/record/playback and shutdown outrank conflicting optional tools. IR returns busy or cancels instead of muting an ongoing Muse conversation unexpectedly. Never allocate peripheral channels speculatively at boot. If another rail consumer exists, release only this lease; if the external power topology is unsafe/unknown, deny IR.
+
+### 2. IR service and bounded store
+
+State: `OFF -> ACQUIRING -> RX_LEARN or TX_SEND -> VALIDATE/COMPLETE -> CLEANUP -> OFF`. Failure/cancel/timeout/preemption from any active state goes to CLEANUP. Only local physical learning/confirmation can persist. TX accepts an opaque saved ID, not raw pulses from remote input. Bench commands are wired-only dev profile, feature-gated, and cannot bypass confirmation for saving/actuation; no unauthenticated serial-over-BLE access. Keep the first version NEC only; explicitly determine standard vs extended variant and repeat semantics using reference tests. Do not treat a repeat frame as a new learned command. Non-NEC (including many AC remotes) is unsupported, not an excuse for blind replay.
+
+```mermaid
+sequenceDiagram
+    actor U as Owner
+    participant UI as Local IR Tool
+    participant B as Broker
+    participant R as Board lease manager
+    participant I as RMT / IR driver
+    participant S as NVS store
+    U->>UI: Enter Learn (physical action)
+    UI->>B: Begin bounded RX
+    B->>R: Request IR rail / audio exclusion
+    R-->>B: Granted or Busy/Denied
+    B->>I: Capture one NEC frame (10s timeout)
+    I-->>B: Valid frame or error
+    B->>I: Stop and release channel
+    B->>R: Release lease / restore desired state
+    B-->>UI: Preview or failure
+    U->>UI: Confirm save
+    UI->>S: Commit validated record
+    S-->>UI: Saved ID or storage error
+```
+
+Store model: schema version, stable short ID (not a household identifier), display label (bounded UTF-8, initially <=24 bytes; validate UI truncation), protocol enum, validated NEC address/command representation, local remote-allowed bit (default false), integrity checksum/version. Proposed initial limit 16 records, <=128 serialized bytes per record, plus index metadata; derive actual NVS page overhead, reserve at least half of measured available entries or an owner-reviewed bound, and refuse writes before impacting upstream NVS. Use a dedicated owner namespace, validate on read, commit via a versioned generation/single-blob or other demonstrated power-loss-safe scheme (NVS multi-key commit is not assumed transactional). Verify corrupt/full/power-loss recovery with fakes; hardware interrupted writes only with explicit consent. No continuous logging to Flash. If space is insufficient, reduce count with review, not repartition. Never put raw learned records or actual household labels in Git/test fixtures. Local deletion/overwrite is explicit. Clear owner records and remote-allowed bits on unpair/reset with fail-closed tombstone or equivalent if erase fails.
+
+### 3. BMI270 motion service
+
+Use the upstream `bmi270_device` adapter and `imu_events` if possible. The candidate documents Espressif `bmi270_sensor` 0.4.1 with `i2c_bus` 1.5.2 and `cmake_utilities` 0.5.3 in its optional dependency gate; inspect exact manifest and compatibility. Extend the board selector for StickS3; do not copy StopWatch axis/sign mapping without verifying the vendor axes and six-face tests. Preserve the board's existing I2C master bus. Lazy init on first consumer, 25–50 Hz UI sampling target, existing adapter's internal rate may differ; derive effective rates and measure. Use screen-relative units (g, degrees/s), timestamp and data age. Prefer upstream orientation output; roll/pitch from calibrated gravity at rest, no absolute heading or drift-free yaw claim. Gesture recognition uses bounded windows/cooldown, enable per profile; face-down stable for ~500 ms is a proposed starting threshold, not calibrated performance. Validate shake/double-tap/face direction with physical tests and report false positives. Use reference-counted consumers and suspend sensors when none remain. Registry currently supports one listener; for local consumers use a narrow dispatcher, preserve WASM listener semantics if later enabled, not competing registrations. Step counting optional; no automatic IMU wake until PMIC interrupt and wake/power path verified.
+
+### 4. Native UI, Pet and local timer
+
+Home is still the Muse hedgehog face. Side press opens existing menu; add Tools entry and use existing selection semantics. Native screens: IR (list/learn/preview/confirm/send), Motion (roll/pitch, sensor status), Timer (start/pause/resume/cancel), Developer (resource snapshot); optional Pet controls. On 135×240 no-touch UI, provide concise labels and explicit focus. `muse_app_view_open/close`, root/lock, input and exit callbacks, `muse_app_view_talk_to_muse()` are candidate seams; verify actual Kconfig/linking and reserved pairing interaction. Upstream app view supports holding primary ~2s to exit unless PTT ownership is reassigned; avoid modifying global key behavior. Each tool owns a small state machine and hands off button edges exactly once. UI callbacks enqueue work and return; worker posts results back to LVGL under proper lock. All exit paths cancel active operations, detach callbacks and destroy only owned UI objects. Test real buttons; simulator if suitable tests layout but not hardware.
+
+Pet is a local overlay/state producer, not an alternative Muse lifecycle. Priority: pairing/consent, call and error as upstream dictates, active Muse listening/thinking/working/speaking/captions, then idle pet gestures; exact ordering validated against upstream. Local animation must never masquerade as a remote completion. Candidate #661 reports main-chat status on supported boards; verify StickS3 eligibility and 10-minute idle subscription behavior rather than assuming permanent agent monitoring or cross-agent status. Preserve original hedgehog assets/attribution and caption pagination.
+
+Timer: monotonic deadline, 1–7200 s, explicit pause stores remaining duration, resume computes new deadline. Expiry transition is one-shot; on light sleep, recompute remaining with validated monotonic source. On reboot/deep sleep reset timer to idle, display no false completion (document if upstream timer source differs). Use existing display/audio facilities; visual alert if audio resource busy. Initial profiles may use face-down to pause only when timer is running and rule explicitly enabled. No timer alarms actuate physical equipment automatically in core.
+
+### 5. Official Muse command adapter
+
+Follow upstream `esp32/AGENTS.md` section Adding a command: advertise same name in `build_register_json()`; handle in `on_ws_command()`, validate presence/type/size/range (registration schemas are not automatic validation), use `command_error` or `{ "ok": true, "payload": ... }`. Slow operations use owned task inputs, `_async` result marker and `noise_ctrl_send_command_result()` exactly once for the correct generation, with request/session lifetime rules. Consult actual function signatures and return conventions. Link identity remains official `device_family: gadget`, board model ID unchanged. Register enabled commands only, measure serialized length including all existing commands. Guide <=4096 UTF-8 bytes; do not embed owner info, secrets, remote names/codes or override Muse rules. Return bounded metadata; no raw pulses or direct PMIC/GPIO tools. Candidate external app status may change; real server discovery/invocation must be separately tested.
+
+Proposed initial command surface (add only as each capability passes its gate):
+
+| Command | Args | Success payload (illustrative) | Policy |
+|---|---|---|---|
+| `ir.list` | none | `{records:[{id,label,protocol}],count}` | paired session + local discovery opt-in, only records approved for Muse; bounded response |
+| `ir.send` | `id`: string, <=24 ASCII chars | `{id,status:"sent",appliance_state:"unknown"}` | paired session, current locally armed policy, approved record, lease/rate/deadline; never blindly retry |
+| `motion.read` | none | `{accel_g:[...],gyro_dps:[...],age_ms,...}` | G2; opt-in, one bounded snapshot, stale flag/error |
+| `timer.start` | `seconds`: integer 1..7200 | `{state:"running",remaining_s}` | G2; explicit owner opt-in, reject if existing timer active |
+| `timer.status` | none | `{state,remaining_s}` | G2; opt-in, bounded |
+| `scene.run` | `id`: approved scene | `{status,completed_count,...}` | G3; explicit local opt-in per scene, execution bounded and no inferred appliance state |
+
+Avoid adding timer/pet/proposal commands until a real use justifies the registration bytes; API changes require design/requirements traceability. No remote learning, deletion, arbitrary IR timings, GPIO writes, command shell, permission changes or persistent rule activation. `sensors.read` is the existing recommended upstream command for environmental sensors; use it for optional Grove instead of a board-specific duplicate. Use upstream `device.health` for Link health; do not overload it with environmental sensor values. No device-to-Muse event push is assumed: local event engine works offline, on-demand reads are the first integration. Future proposals may use a local confirmation view, not arbitrary AI code execution.
+
+```mermaid
+sequenceDiagram
+    actor Owner
+    participant M as Muse App / Agent
+    participant L as Official Link session
+    participant B as Action broker
+    participant I as IR service
+    Owner->>M: Request saved appliance action
+    M->>L: ir.list / ir.send(id)
+    L->>B: Validated session context + request
+    B->>B: Opt-in, per-record permission, dedup, lease
+    alt Denied/busy/stale
+        B-->>L: Stable error, no TX
+    else Admitted
+        B->>I: Execute saved NEC record
+        I-->>B: sent or hardware error
+        B-->>L: One terminal result
+    end
+    L-->>M: Result (appliance state unknown)
+    M-->>Owner: Signal sent, not confirmed TV state
+```
+
+### 6. Profiles, rules, scenes (after G2 acceptance)
+
+Keep a tiny typed rule table, not a general interpreter. Proposed maximums: 8 rules total, 4 profiles in first version, 4 named scenes of at most 4 actions, event queue depth 16, bounded execution <=5 seconds per scene unless separately reviewed, cooldown >=1 second for physical actions. Local rules may contain trigger enum, profile, enabled bit, typed condition, action enum/argument, cooldown, schema version and integrity metadata. Store only validated configurations via the same bounded NVS discipline. UI/physical confirmation commits policy changes; Muse may propose or request a named action, cannot grant authority. Default profile Companion on boot; remote physical controls remain disabled until explicit local enablement. No activation action while restoring settings. Rules dispatch asynchronously; ignore rule-generated events for further rules in v2, coalesce repetitive sensor updates and log queue drops without executing stale actions. Provide emergency local disable for rules and remote action policy. Scene execution stops on error with partial results; no physical rollback or automatic retry. Keep physical actions deliberate (a confirmed named IR button action), no shake-triggered appliance activation by default.
+
+| Profile | Active modules / examples |
+|---|---|
+| Companion | Muse PTT, local pet; optional gesture reactions |
+| Home | IR tool, selected saved scenes, explicit remote arm |
+| Office | Timer, local timer gestures, optional future paired presentation HID |
+| Developer | Read-only health/heap diagnostics, bounded wired bench tests |
+| Sleep / Outdoor | Optional presets only; power and motion tests first |
+
+### 7. Existing patch disposition
+
+Do not mechanically apply all v1 patches to newer upstream. Retain stable v1 unchanged; record port decisions and A/B sizes.
+
+| Existing patch | Candidate decision, subject to evidence |
+|---|---|
+| `sticks3-lazy-ble.patch` | Compare candidate #447 against old patch; retire only if pairing, reconnect, Link, PTT and DMA/contiguous heap are equivalent or acceptable. Otherwise rework minimal lazy-init. |
+| `sticks3-noto-tc.patch` | Preserve Traditional Chinese captions; port selectable font with pinned source/license, check actual glyphs, pagination, screen clipping and Flash cost. |
+| `sticks3-hedgehog-animation.patch` | Preserve recognizable identity and states; adapt to new upstream avatar lifecycle, not a second competing UI. |
+| `sticks3-elevenlabs.patch` | Preserve existing working voice-note reply behavior or explicitly accept alternative. Keep optional, bounded PSRAM buffers, no embedded keys. Do not assume realtime voice admission is fixed. |
+| `sticks3-integration-lifecycle.patch` | Re-evaluate against current state machine; keep accurate listening/working/speaking/error transitions, remove only redundant code. |
+
+Upstream #310/404 realtime admission is server-dependent, not G0–G3 a blocker. Do not spoof identity or change server admission. Preserve tested voice-note path. Upstream #575/#686 affect stored node IDs/owner setup; verify migration/re-pair and owner-data behavior on actual hardware with owner consent. Fixed revision may have known open follow-ups: document, don't cherry-pick without approval.
+
+## Data Models
+
+This section only indexes data models already defined above; the referenced subsections are authoritative.
+
+- **Broker request/reply** — see "### 1. Action broker / policy / leases": enums `action_source_t`, `action_kind_t`, `action_status_t`. Request owns validated typed arguments, monotonic expiry, origin, request ID and session generation. Reply owns typed result; never contains secrets or unverifiable physical state.
+- **IR store record** — see "### 2. IR service and bounded store": schema version, stable short ID (not a household identifier), display label (bounded UTF-8, initially <=24 bytes; validate UI truncation), protocol enum, validated NEC address/command representation, local remote-allowed bit (default false), integrity checksum/version.
+- **Local rule** — see "### 6. Profiles, rules, scenes (after G2 acceptance)": trigger enum, profile, enabled bit, typed condition, action enum/argument, cooldown, schema version and integrity metadata. Profiles and scenes are defined in the same subsection.
+- **Muse command arguments and payloads** — see the command table in "### 5. Official Muse command adapter".
+
+## Resource Budget and Gates
+
+| Resource | Working target | Test / response |
+|---|---|---|
+| App slot | 3968 KiB; >=512 KiB free (signed binary <=3456 KiB) | `check_sizes` and actual signed bin; if target missed, stop and identify delta; never change partition to pass |
+| Feature delta planning | IR 64 KiB, BMI270 96 KiB, UI 96 KiB, resource management 32 KiB (288 KiB total initial planning envelope) | Targets, not measurements. Build feature-off / feature-on same SHA. Record other modules separately; review overage before proceeding. |
+| DMA | Preserve exact upstream send reserve (historically 16 KiB); target >=32 KiB stable connected idle | Verify actual check and cap flags; sample minima during operations. Don't admit feature if it starves Link; do not conflate total and largest DMA. |
+| Internal heap | Free/largest and low-water marks; no unexplained leaks/reboots | Use `heap_caps_get_free_size`, `heap_caps_get_largest_free_block`, minimum free as applicable; compare same config/phase. |
+| PSRAM | Measure free/largest and peak, not just installed 8 MiB | Allocate large non-DMA buffers only with correct caps. Separate actual DMA/ISR restrictions. |
+| Link register | <=8192 bytes hard limit, aim <=7168 bytes | Serialize real enabled config; host test and hardware ack. Include guide <=4096 bytes separate. |
+| NVS | Bounded records, actual `nvs_get_stats`/entry overhead, protect upstream settings | Validate schema and restore; no flash writes per motion sample. |
+| Power | No unused module active; proposed <=10% repeatable idle-current increase | Comparable runs; USB versus battery distinct; report missing meter as NOT RUN. |
+
+For A/B metrics use ESP-IDF size tooling and redacted serial measurements. Sample boot, paired/reconnecting, steady idle (after 60s settling), PTT recording, playback, local tool, remote invocation, exit; run 30 enter/exit cycles and 10 reconnect/PTT cycles where feasible. Record min free/largest separately per capability, not a single total heap. If measurement method perturbs resources (e.g., logging), note it. A no-reset run doesn't prove no leak. Report baseline variance and quantify trend; owner accepts tradeoffs. A compile success is a compile success, not hardware acceptance.
+
+## Correctness Properties
+
+> Property-style host tests/fuzz loops are appropriate for pure validation, storage and state machines; use deterministic seeds, bounded iterations (e.g. 200 cases/property), no special framework if current tests suffice. Tests that need real peripherals are manual/bench and not marked by fakes.
+
+### Property 1: No unauthorized side effects
+
+for any request lacking current valid scope, record approval, valid session or lease, transmission/physical action counter remains unchanged. Validates 3.1, 6.2–6.4, 9.3–9.4, 10.3.
+### Property 2: Bounded cleanup
+
+every failure injected at each acquisition point releases only acquired leases exactly once, never restores stale audio/rail state or deletes board-owned bus. Validates 2.4–2.5, 3.2–3.4, 4.5, 5.6.
+### Property 3: Record round trip / fail-closed
+
+valid bounded records encode/decode identically; mutated version/checksum/length or full store does not corrupt prior committed records and never transmits invalid data. Validates 4.2–4.4, 9.5, 10.2.
+### Property 4: At-most-once within dedup window
+
+duplicate in-flight/completed session request IDs never trigger a second TX; stale generations cannot start queued actions or return result to new session. Validates 3.4, 6.3–6.4.
+### Property 5: Local operation independent of cloud
+
+mocked disconnected Muse/Wi-Fi does not affect approved local tool state or timer completion. Validates 5.4, 8.3–8.4, 9.1.
+### Property 6: Input and UI ownership
+
+consumed press/release cannot leak into PTT or confirmation; preemption tears down only tool-owned UI; security prompt priority unchanged. Validates 3.3, 5.1–5.3, 5.6.
+### Property 7: Finite rule execution
+
+event queue overflow never expands memory; rule-generated events do not recurse, cooldown/disabled profile suppress action, scene stops at first error. Validates 9.1–9.6.
+### Property 8: Monotonic timer
+
+time advances with valid monotonic source, pause/resume preserves remaining duration, expiry emitted once, reset does not replay. Validates 8.3–8.4.
+### Property 9: Configuration isolation
+
+feature-off builds do not link optional drivers/runtime or advertise disabled operations; registration/guide limits checked. Validates 1.3, 2.7, 3.5, 6.1, 11.4.
+
+## Testing Strategy
+
+| Layer | Required evidence |
+|---|---|
+| Static | Verify pins, driver licensing, build graph, ownership, exact SDK contracts, no credentials, patch checks |
+| Host | Validators, NEC parser/codec with synthetic fixtures, malformed inputs, NVS fake, failure injection, broker dedup, timer/rules, input state |
+| Simulator | If applicable layout and UI navigation; clearly distinguish simulation from real 135×240 hardware |
+| Local compile | ESP-IDF pinned toolchain, feature-off/on matrix, size/sections and registration serialization, no CI usage |
+| Hardware | Owner-approved flash and bench; boot/recovery, real power rail, audio/RX arbitration, NEC replay, IMU calibration, two-button navigation, resource soak, BLE/Wi-Fi/Link, PTT/captions/replies |
+| Muse integration | Owner-issued commands through existing paired Muse App; authorization off/on, missing ID, busy/timeout, disconnect; verify real IR behavior separately |
+| Independent review | Different model/agent preferred; separate session acceptable, not implementer's self-review; review findings resolved or accepted by owner |
+
+Gate status per acceptance criterion = PASS / FAIL / BLOCKED / NOT RUN. Keep redacted evidence in `docs/v2/` or agreed local evidence directory, never credentials or flash backups. A gate report contains SHA, config hash, toolchain, test commands, measurements with units, outcomes, diff summary, risks, rollback, reviewer identity/session type, and owner decision. Mark Kiro implementation tasks complete only for delivered artifacts; physical validation and review tasks remain unchecked until evidence exists. Do not make the calendar deadline override any gate.
+
+## Expansion notes (G4 only)
+
+- BLE HID: candidate upstream offers `CONFIG_MUSE_GADGET_BLE_HID`/`MUSE_HID=1`; verify exact profile, controller support, pairing and coexistence memory; allow only approved presentation/media controls and explicit local mode. Do not implement arbitrary keystroke injection.
+- Grove: select one real sensor after owner provides hardware; verify power/pins/address and rail sharing, use upstream environmental sensor command if applicable. No generic blind scanning.
+- WASM: candidate apps API 1.3 / WAMR 2.4.5 (verify pin); existing `MUSE_WASM_APPS` excludes `HOMEHUB_BLE_COMMANDS` because registration can exceed 8 KB. App budget is dynamically capped at 2 MiB PSRAM, reserves 1 MiB, refuses below its minimum per upstream; docs report fonts/decoders add ~320 KB Flash but total StickS3 incremental size is unknown. Existing 8 MiB table lacks apps/files storage. Test feature-on compilation and temporary benign app (e.g. hello/timer) only if admission and resources permit; no persistent install promise, no repartitioning. Do not disable BLE features silently to fit. If native tools already solve the use case, keep WASM deferred.
+
+## References (verified starting points)
+
+- Kiro Requirements-first Feature Spec: https://kiro.dev/docs/specs/feature-specs/requirements-first/
+- Kiro Specs: https://kiro.dev/docs/specs/
+- M5Stack StickS3 hardware: https://docs.m5stack.com/en/core/StickS3
+- Vendor NEC example: https://docs.m5stack.com/en/arduino/m5sticks3/ir_nec
+- Project: https://github.com/smallgun01/Muse-Amusant
+- v1 actual integrated build: https://github.com/smallgun01/Muse-Amusant/actions/runs/43618181509/job/132517793115
+- Candidate actual StickS3 build: https://github.com/facebookincubator/muse-gadget-sdk/actions/runs/48711134372/job/149734561222
+- Pinned upstream: https://github.com/facebookincubator/muse-gadget-sdk/tree/6649734181e019e242607db6569e344e70c6f59a
+- Board overlay: https://github.com/facebookincubator/muse-gadget-sdk/blob/66497341/esp32/devices/sdkconfig.muse-m5stack-sticks3
+- Partition layout: https://github.com/facebookincubator/muse-gadget-sdk/blob/66497341/esp32/partitions_muse_8mb.csv
+- SDK instructions: https://github.com/facebookincubator/muse-gadget-sdk/blob/66497341/esp32/AGENTS.md
+- Device description contract: https://github.com/facebookincubator/muse-gadget-sdk/blob/66497341/protocols/DEVICE.md
+- BMI270 adapter: https://github.com/facebookincubator/muse-gadget-sdk/blob/66497341/esp32/components/muse/boards/bmi270_device.md
+- Native App View: https://github.com/facebookincubator/muse-gadget-sdk/blob/66497341/esp32/components/muse/muse_app_view.h
+- WASM constraints: https://github.com/facebookincubator/muse-gadget-sdk/blob/66497341/esp32/components/muse_apps/AGENTS.md
+- Upstream historical issues/PRs: #447 (memory), #575/#686 (identity), #661 (agent status), #310 (realtime admission). Re-check exact applicability, not just PR title.
