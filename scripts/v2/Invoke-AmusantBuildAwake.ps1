@@ -37,6 +37,7 @@ try {
     Push-Location $repo
     try {
         $log = Join-Path $repo ".cache\v2\evidence\build-g1-$Variant.log"
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $log) | Out-Null   # fresh clone: no .cache yet
         $ErrorActionPreference = "Continue"
         & (Join-Path $repo "scripts\v2\Build-AmusantV2.ps1") -Variant $Variant *>&1 | Tee-Object -FilePath $log
         $ok = $?
