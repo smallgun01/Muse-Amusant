@@ -16,10 +16,16 @@ assignments with a non-placeholder value.
 Private values: one per line in a git-ignored list (default
 .cache/v2/private-identifiers.txt; '#' starts a comment), matched
 case-insensitively. Findings print file:line and the check name only; a private
-value is never printed. A line containing "scan-secrets: allow" is skipped (use
-for documented public examples and say why on that line).
-
-Exit 0: clean; 1: findings; 2: usage or git error. Never talks to a network.
+value is never printed. The list is REQUIRED: without it the scan exits 2 (it never
+reports a green result with private identifiers unchecked). --generic-only runs the
+generic checks alone and says so ("private list NOT RUN"); use it in CI, where the
+list does not exist.
+A line with a comment ending in "scan-secrets: allow <reason>" is skipped (use for documented public
+examples). The reason is required; an allow marker without one is itself a finding.
+--list-allows prints every allow marker with its reason so a log shows what was waived.
+Files skipped as binary or larger than 2 MiB are listed by name.
+Exit 0: clean; 1: findings; 2: usage or git error, or the private list is missing.
+Never talks to a network.
 """
 
 from __future__ import annotations
@@ -34,7 +40,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_PRIVATE = ROOT / ".cache" / "v2" / "private-identifiers.txt"
-ALLOW_MARK = "scan-secrets: allow"
+# A marker is "scan-secrets: allow <reason>" right after a comment opener (# // <!-- /* ;), so prose that merely
+# mentions the marker is not mistaken for one.
+ALLOW_RE = re.compile(r"(?:#|//|<!--|/\*|;)\s*scan-secrets: allow(?P<rest>.*)$")
+PEM_HEADER = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----")
+IPV6_CAND = re.compile(r"(?<![\w:.])[0-9A-Fa-f:]{3,39}(?![\w:.])")
+IPV6_ALLOWED = [ipaddress.ip_network(n) for n in ("2001:db8::/32", "::1/128", "::/128")]  # documentation, loopback, unspecified
 MAX_BYTES = 2 * 1024 * 1024
 
 MAC = re.compile(r"(?<![0-9A-Fa-f:-])[0-9A-Fa-f]{2}(?:([:-])[0-9A-Fa-f]{2})(?:\1[0-9A-Fa-f]{2}){4}(?![0-9A-Fa-f:-])")
@@ -59,7 +70,7 @@ TOKEN_PREFIX = re.compile(r"\b(mgst_[A-Za-z0-9_-]{12,}|ghp_[A-Za-z0-9]{20,}|gith
 ASSIGN = re.compile(r"(?i)\b(ssid|wifi[_-]?pass(?:word)?|password|passwd|passphrase|psk)\b[\"']?\s*[:=]\s*"
                     r"(\"[^\"]*\"|'[^']*'|[^\s,;)]+)")
 PLACEHOLDER = re.compile(r"(?i)^(|<[^>]*>|\{[^}]*\}|\$\{?\w+\}?|%\w|x+|\*+|\.\.\.|-|none|null|nil|true|false|redacted\w*"
-                         r"|example\w*|your[\w-]*|changeme|placeholder|secret|password|pass|ssid|test\w*|dummy\w*"
+                         r"|examples?|your[\w-]*|changeme|placeholder|secret|password|pass|ssid|test|dummy"
                          r"|os\.environ.*|env.*|getenv.*|input.*|args?\.\w+|self\.\w+|\w+\(.*|s\.\w+|cfg\.\w+)$")
 
 
@@ -76,6 +87,22 @@ def ip_allowed(text: str) -> bool:
     return any(ip in net for net in IPV4_ALLOWED)
 
 
+def ipv6_flagged(text: str) -> bool:
+    if text.count(":") < 2:
+        return False
+    try:
+        ip = ipaddress.IPv6Address(text)
+    except ValueError:
+        return False
+    if ip.ipv4_mapped is not None:
+        return False
+    return not any(ip in net for net in IPV6_ALLOWED)
+def allow_reason(line: str) -> str | None:
+    """None: no marker. '': marker without a reason. Otherwise the reason text."""
+    m = ALLOW_RE.search(line)
+    if not m:
+        return None
+    return re.sub(r"(-->|\*/).*$", "", m.group("rest")).strip(" \t:-()")
 def token_like(s: str) -> bool:
     core = s.rstrip("=")
     if re.fullmatch(r"[0-9A-Fa-f]+", core):
@@ -90,6 +117,7 @@ def token_like(s: str) -> bool:
 
 
 def load_private(path: Path | None) -> list[str]:
+    """Values from the list; [] if the file does not exist (main() refuses that case)."""
     if not path or not path.exists():
         return []
     out = []
@@ -105,7 +133,10 @@ def scan_text(path: str, text: str, private: list[str]) -> list[tuple[str, int, 
     findings = []
     uuid_ok = any(fnmatch.fnmatch(path, pat) for pat in UUID_ALLOWED_PATHS)
     for no, line in enumerate(text.splitlines(), 1):
-        if ALLOW_MARK in line:
+        reason = allow_reason(line)
+        if reason is not None:
+            if not reason:
+                findings.append((path, no, "allow marker without a reason"))
             continue
         low = line.lower()
         for i, v in enumerate(private, 1):
@@ -114,6 +145,11 @@ def scan_text(path: str, text: str, private: list[str]) -> list[tuple[str, int, 
         for m in MAC.finditer(line):
             if m.group(0).lower().replace("-", ":") not in MAC_PLACEHOLDERS:
                 findings.append((path, no, "MAC address"))
+        if PEM_HEADER.search(line):
+            findings.append((path, no, "PEM private key header"))
+        for m in IPV6_CAND.finditer(line):
+            if ipv6_flagged(m.group(0)):
+                findings.append((path, no, "IPv6 address"))
         for m in IPV4.finditer(line):
             if not ip_allowed(m.group(0)):
                 findings.append((path, no, "IPv4 address"))
@@ -176,10 +212,23 @@ def rev_files(rev: str) -> list[tuple[str, bytes]]:
     return out
 
 
-def scan(files: list[tuple[str, bytes]], private: list[str]) -> tuple[list[tuple[str, int, str]], int]:
+def list_allows(files: list[tuple[str, bytes]]) -> list[tuple[str, int, str]]:
+    out = []
+    for name, data in files:
+        if len(data) > MAX_BYTES or b"\0" in data[:8192]:
+            continue
+        for no, line in enumerate(data.decode("utf-8", errors="replace").splitlines(), 1):
+            r = allow_reason(line)
+            if r is not None:
+                out.append((name.replace("\\", "/"), no, r or "(NO REASON)"))
+    return out
+def scan(files: list[tuple[str, bytes]], private: list[str],
+         skipped: list[str] | None = None) -> tuple[list[tuple[str, int, str]], int]:
     findings, scanned = [], 0
     for name, data in files:
         if len(data) > MAX_BYTES or b"\0" in data[:8192]:
+            if skipped is not None:
+                skipped.append(name.replace("\\", "/"))
             continue  # binary or very large: not text this scan understands
         scanned += 1
         findings += scan_text(name.replace("\\", "/"), data.decode("utf-8", errors="replace"), private)
@@ -192,8 +241,19 @@ def main(argv=None) -> int:
     ap.add_argument("--all", action="store_true", help="scan the whole working tree (tracked + untracked, not ignored)")
     ap.add_argument("--rev", help="scan the files one commit changed, as of that commit")
     ap.add_argument("--private", type=Path, default=DEFAULT_PRIVATE, help="git-ignored private value list")
+    ap.add_argument("--generic-only", action="store_true",
+                    help="run the generic checks only; private identifiers are NOT checked (for CI)")
+    ap.add_argument("--list-allows", action="store_true", help="also print every 'scan-secrets: allow' marker and its reason")
     args = ap.parse_args(argv)
-    private = load_private(args.private)
+    if args.generic_only:
+        private = []
+    elif not args.private.exists():
+        print("scan_secrets: FAIL: private identifier list not found (default .cache/v2/private-identifiers.txt, "
+              "or --private PATH). Without it private identifiers are unchecked. Create the list, "
+              "or pass --generic-only to run the generic checks alone.", file=sys.stderr)
+        return 2
+    else:
+        private = load_private(args.private)
     try:
         if args.paths:
             files = [(Path(p).resolve().relative_to(ROOT).as_posix() if Path(p).resolve().is_relative_to(ROOT)
@@ -207,13 +267,21 @@ def main(argv=None) -> int:
     except (OSError, RuntimeError) as e:
         print(f"scan_secrets: {e}", file=sys.stderr)
         return 2
-    findings, scanned = scan(files, private)
+    skipped: list[str] = []
+    findings, scanned = scan(files, private, skipped)
     for path, line, check in findings:
         print(f"{path}:{line}: {check}")
+    for name in skipped:
+        print(f"skipped (binary or > 2 MiB, not scanned): {name}")
+    if args.list_allows:
+        for path, line, reason in list_allows(files):
+            print(f"allow {path}:{line}: {reason}")
     where = f"--rev {args.rev}" if args.rev else ("paths" if args.paths else "all" if args.all else "staged")
-    print(f"scan_secrets: {scanned} text file(s) ({where}), {len(private)} private value(s) loaded"
-          f"{'' if args.private.exists() else ' (private list not found)'}: "
-          f"{'FAIL, ' + str(len(findings)) + ' finding(s)' if findings else 'PASS'}")
+    mode = ("generic only; private list NOT RUN" if args.generic_only
+            else f"{len(private)} private value(s) loaded")
+    result = f"FAIL, {len(findings)} finding(s)" if findings else (
+        "PASS (generic only; private list NOT RUN)" if args.generic_only else "PASS")
+    print(f"scan_secrets: {scanned} text file(s) ({where}), {len(skipped)} skipped, {mode}: {result}")
     return 1 if findings else 0
 
 

@@ -89,6 +89,33 @@ class DetectorTests(unittest.TestCase):
     def test_allow_marker(self):
         self.assertEqual(checks(f"host {IP_PRIVATE}  <!-- scan-secrets: allow (upstream doc example) -->"), [])
 
+    def test_placeholder_is_not_a_loophole(self):
+        self.assertEqual(checks("password = " + "test" + "123"), ["password assignment"])
+        self.assertEqual(checks("password = " + "dummy" + "value9"), ["password assignment"])
+        self.assertEqual(checks("password = test"), [])
+
+    def test_pem_header_and_ipv6(self):
+        self.assertEqual(checks("-----BEGIN " + "RSA PRIVATE KEY-----"), ["PEM private key header"])
+        self.assertEqual(checks("-----BEGIN " + "PRIVATE KEY-----"), ["PEM private key header"])
+        self.assertEqual(checks("-----BEGIN " + "CERTIFICATE-----"), [])
+        self.assertEqual(checks("peer " + ":".join(["fd12", "3456", "789a", "1", "0", "0", "0", "7"])), ["IPv6 address"])
+        self.assertEqual(checks("peer " + ":".join(["2a02", "1234"]) + "::" + "5"), ["IPv6 address"])
+        self.assertEqual(checks("doc 2001:db8::1 loopback ::1 any ::"), [])
+        self.assertEqual(checks("std::string and ns::name and 12:30:45"), [])
+
+    def test_allow_requires_a_reason(self):
+        mark = "scan-secrets" + ": allow"
+        self.assertEqual(checks(f"host {IP_PRIVATE}  # {mark}"), ["allow marker without a reason"])
+        self.assertEqual(checks(f"host {IP_PRIVATE}  <!-- {mark} -->"), ["allow marker without a reason"])
+        self.assertEqual(checks(f"host {IP_PRIVATE}  # {mark} upstream example"), [])
+        self.assertEqual(ss.list_allows([("a.md", f"x # {mark} why not\ny # {mark}\n".encode())]),
+                         [("a.md", 1, "why not"), ("a.md", 2, "(NO REASON)")])
+
+    def test_skipped_files_are_listed(self):
+        skipped = []
+        ss.scan([("a.bin", b"\0\1"), ("big.txt", b"x" * (ss.MAX_BYTES + 1)), ("ok.txt", b"hi")], [], skipped)
+        self.assertEqual(skipped, ["a.bin", "big.txt"])
+
     def test_load_private_list(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "list.txt"
@@ -119,6 +146,52 @@ class StagedModeTests(unittest.TestCase):
                 ss.ROOT = old
             self.assertEqual(scanned, 2)
             self.assertEqual([(p, c) for p, _, c in findings], [("leak.md", "MAC address")])
+
+
+class PrivateListRequiredTests(unittest.TestCase):
+    """R1-1: a missing private list must never produce a green result."""
+
+    def run_main(self, *argv):
+        import contextlib
+        import io
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = ss.main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def test_missing_list_fails_for_every_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = str(Path(tmp) / "none.txt")
+            clean = Path(tmp) / "c.md"
+            clean.write_text("nothing\n", encoding="utf-8")
+            for argv in (["--all"], ["--rev", "HEAD"], [str(clean)], []):
+                code, out, err = self.run_main(*argv, "--private", missing)
+                self.assertEqual(code, 2, argv)
+                self.assertNotIn("PASS", out + err)
+                self.assertIn("private identifier list not found", err)
+
+    def test_generic_only_is_explicit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = str(Path(tmp) / "none.txt")
+            clean, dirty = Path(tmp) / "c.md", Path(tmp) / "d.md"
+            clean.write_text("nothing\n", encoding="utf-8")
+            dirty.write_text(f"addr {MAC}\n", encoding="utf-8")
+            code, out, _ = self.run_main("--generic-only", "--private", missing, str(clean))
+            self.assertEqual(code, 0)
+            self.assertIn("PASS (generic only; private list NOT RUN)", out)
+            code, out, _ = self.run_main("--generic-only", str(dirty))
+            self.assertEqual(code, 1)
+            self.assertNotIn("PASS", out)
+
+    def test_present_list_is_used_and_values_are_not_printed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lst, f = Path(tmp) / "l.txt", Path(tmp) / "f.md"
+            lst.write_text("SomeLongValue\n", encoding="utf-8")
+            f.write_text("has somelongvalue inside\n", encoding="utf-8")
+            code, out, _ = self.run_main("--private", str(lst), str(f))
+            self.assertEqual(code, 1)
+            self.assertIn("private identifier #1", out)
+            self.assertNotIn("somelongvalue", out.lower())
 
 
 class RepositoryIsCleanTests(unittest.TestCase):
