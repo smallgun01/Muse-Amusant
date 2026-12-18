@@ -188,6 +188,48 @@ static void run_send(amusant_broker_t *b, const amusant_request_t *r)
     reply(b, r, st, NULL);
 }
 
+/* A release the IR service could not finish (rail switch-off failed, lease lock timed out) is retried by the
+ * worker: at most AMUSANT_BROKER_RELEASE_RETRIES times, AMUSANT_BROKER_RELEASE_RETRY_MS apart, while the broker is
+ * otherwise idle. After that the release stays pending and the next learn or send retries it first (admit). */
+static bool release_retry_wanted(const amusant_broker_t *b)
+{
+    return amusant_ir_release_pending(b->ir) && b->release_retries < AMUSANT_BROKER_RELEASE_RETRIES;
+}
+
+static bool release_retry(amusant_broker_t *b, uint32_t *wait_ms)
+{
+    if (!amusant_ir_release_pending(b->ir)) {
+        b->release_retries = 0;
+        return false;
+    }
+    if (b->release_retries >= AMUSANT_BROKER_RELEASE_RETRIES) {
+        return false;
+    }
+    b->release_retries++;
+    if (amusant_ir_retry_release(b->ir) == AMUSANT_OK) {
+        b->release_retries = 0;
+        return false;
+    }
+    *wait_ms = AMUSANT_BROKER_RELEASE_RETRY_MS;
+    return release_retry_wanted(b);
+}
+
+/* End of a step that did work: more work if a request is queued or running, or a release retry is due. */
+static bool step_more(amusant_broker_t *b, uint32_t *wait_ms)
+{
+    if (b->count > 0 || b->has_active) {
+        return true;
+    }
+    if (!amusant_ir_release_pending(b->ir)) {
+        b->release_retries = 0; /* a release finished (here or by the next admit): the budget starts over */
+    }
+    if (release_retry_wanted(b)) {
+        *wait_ms = AMUSANT_BROKER_RELEASE_RETRY_MS;
+        return true;
+    }
+    return false;
+}
+
 bool amusant_broker_step(amusant_broker_t *b, uint32_t *wait_ms)
 {
     uint32_t scratch;
@@ -196,26 +238,34 @@ bool amusant_broker_step(amusant_broker_t *b, uint32_t *wait_ms)
     }
     *wait_ms = 0;
     if (b->has_active) {
-        amusant_ir_learn_result_t res;
-        amusant_status_t st = amusant_ir_learn_poll(b->ir, &res);
-        if (st == AMUSANT_PENDING) {
+        if (!b->fin_pending) {
+            amusant_ir_learn_result_t res;
+            amusant_status_t st = amusant_ir_learn_poll(b->ir, &res);
+            if (st == AMUSANT_PENDING) {
+                *wait_ms = AMUSANT_BROKER_POLL_MS;
+                return true;
+            }
+            b->fin_st = st; /* the learn is over and released; only the active slot is still to be cleared */
+            b->fin_res = res;
+            b->fin_pending = true;
+        }
+        /* Only the worker writes the active slot, and always under the lock, which orders it against
+         * amusant_broker_cancel() readers. If the lock cannot be taken the finished result is kept
+         * (fin_*) and the clear is retried at the next step: never an unlocked write. */
+        if (!take(b)) {
             *wait_ms = AMUSANT_BROKER_POLL_MS;
             return true;
         }
-        amusant_request_t done = b->active;
-        /* Only the worker writes the active slot; the lock orders it against
-         * amusant_broker_cancel() readers. A lock timeout must not leave a
-         * finished learn marked active, so it is cleared either way. */
-        bool locked = take(b);
         b->has_active = false;
-        if (locked) {
-            give(b);
-        }
+        give(b);
+        b->fin_pending = false;
+        amusant_request_t done = b->active;
+        amusant_status_t st = b->fin_st;
         if (st == AMUSANT_CANCELLED) {
             b->stats.cancelled++;
         }
-        reply(b, &done, st, &res);
-        return b->count > 0;
+        reply(b, &done, st, &b->fin_res);
+        return step_more(b, wait_ms);
     }
     if (!take(b)) {
         *wait_ms = AMUSANT_BROKER_POLL_MS;
@@ -223,7 +273,7 @@ bool amusant_broker_step(amusant_broker_t *b, uint32_t *wait_ms)
     }
     if (b->count == 0) {
         give(b);
-        return false;
+        return release_retry(b, wait_ms);
     }
     uint8_t slot = b->head;
     amusant_request_t r = b->q[slot];
@@ -259,7 +309,7 @@ bool amusant_broker_step(amusant_broker_t *b, uint32_t *wait_ms)
     } else {
         run_send(b, &r);
     }
-    return b->count > 0 || b->has_active;
+    return step_more(b, wait_ms);
 }
 
 amusant_status_t amusant_broker_cancel(amusant_broker_t *b, uint32_t request_id)
@@ -306,7 +356,7 @@ bool amusant_broker_busy(amusant_broker_t *b)
     if (!take(b)) {
         return true;
     }
-    bool busy = b->count > 0 || b->has_active;
+    bool busy = b->count > 0 || b->has_active || release_retry_wanted(b);
     give(b);
     return busy;
 }

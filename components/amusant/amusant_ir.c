@@ -38,7 +38,15 @@ const char *amusant_ir_state_name(amusant_ir_state_t s)
 }
 
 /* Undo what was acquired, newest first, each step exactly once. Never touches
- * a resource this transaction did not acquire. */
+ * a resource this transaction did not acquire.
+ *
+ * A step that can fail clears its HAVE_* bit only when it succeeded: the rail
+ * release (the board keeps the claim and the rail may still be on) and the
+ * lease release (the lock could not be taken). A failed step stays pending
+ * with the service in OFF: the next admit() or amusant_ir_retry_release()
+ * runs it again, so a transient failure is never turned into a permanent
+ * BUSY or a lost rail claim, and a step that succeeded never runs twice.
+ * While the rail release is pending its RAIL_5V lease stays held too. */
 static void cleanup(amusant_ir_t *ir)
 {
     ir->state = AMUSANT_IR_CLEANUP;
@@ -51,20 +59,43 @@ static void cleanup(amusant_ir_t *ir)
         ir->port.tx_close(ir->port.ctx);
     }
     if (ir->have & AMUSANT_IR_HAVE_RAIL) {
-        ir->have &= ~(uint32_t)AMUSANT_IR_HAVE_RAIL;
-        ir->port.rail_release(ir->port.ctx);
+        if (ir->port.rail_release(ir->port.ctx) == AMUSANT_OK) {
+            ir->have &= ~(uint32_t)AMUSANT_IR_HAVE_RAIL;
+        }
     }
     if (ir->have & AMUSANT_IR_HAVE_AUDIO) {
         ir->have &= ~(uint32_t)AMUSANT_IR_HAVE_AUDIO;
         ir->port.audio_excl_end(ir->port.ctx);
     }
     if (ir->have & AMUSANT_IR_HAVE_LEASES) {
-        ir->have &= ~(uint32_t)AMUSANT_IR_HAVE_LEASES;
-        amusant_lease_release(ir->leases, ir->lease_mask, AMUSANT_OWNER_IR);
-        ir->lease_mask = 0;
+        uint32_t want = ir->lease_mask;
+        if (ir->have & AMUSANT_IR_HAVE_RAIL) {
+            want &= ~(uint32_t)AMUSANT_LEASE_RAIL_5V; /* the rail may still be on: nobody else may take it */
+        }
+        uint32_t released = want ? amusant_lease_release(ir->leases, want, AMUSANT_OWNER_IR) : 0;
+        ir->lease_mask &= ~released;
+        if (ir->lease_mask == 0) {
+            ir->have &= ~(uint32_t)AMUSANT_IR_HAVE_LEASES;
+        }
     }
     ir->cancel = false;
     ir->state = AMUSANT_IR_OFF;
+}
+
+bool amusant_ir_release_pending(const amusant_ir_t *ir)
+{
+    return ir->state == AMUSANT_IR_OFF && ir->have != 0;
+}
+
+amusant_status_t amusant_ir_retry_release(amusant_ir_t *ir)
+{
+    if (ir->state != AMUSANT_IR_OFF) {
+        return AMUSANT_BUSY;
+    }
+    if (ir->have) {
+        cleanup(ir);
+    }
+    return ir->have ? AMUSANT_BUSY : AMUSANT_OK;
 }
 
 /* Gates that need no hardware: checked before any port call. */
@@ -78,6 +109,9 @@ static amusant_status_t admit(amusant_ir_t *ir, uint32_t lease_mask)
     }
     if (ir->state != AMUSANT_IR_OFF) {
         return AMUSANT_BUSY;
+    }
+    if (ir->have && amusant_ir_retry_release(ir) != AMUSANT_OK) {
+        return AMUSANT_BUSY; /* a release of the previous transaction is still pending: retried, never forgotten */
     }
     if (!amusant_lease_try(ir->leases, lease_mask, AMUSANT_OWNER_IR)) {
         return AMUSANT_BUSY;

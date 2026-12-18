@@ -201,7 +201,8 @@ def variant_symbols(manifest: dict, variant: str, root: Path = ROOT) -> list[str
     return sorted(k for k, v in state.items() if k.startswith("CONFIG_AMUSANT") and v == "y")
 
 
-MANIFEST_VARIANTS = tuple(load_manifest()["variants"])
+MANIFEST_SPECS = load_manifest()["variants"]
+MANIFEST_VARIANTS = tuple(MANIFEST_SPECS)
 # Amusant symbols that must be on, per overlay variant (every other CONFIG_AMUSANT* off). Derived, not typed.
 V2_VARIANT_SYMBOLS = {name: variant_symbols(load_manifest(), name) for name in MANIFEST_VARIANTS
                       if load_manifest()["variants"][name]["overlay_component"]}
@@ -215,13 +216,25 @@ def variants_with(symbol: str) -> tuple[str, ...]:
 
 
 IR_VARIANTS = variants_with(IR_SYMBOL)
-# IR images are measurement images: the 5 V rail stays refused and RMT code stays out of IRAM.
-IR_ON_MUST_BE_OFF = [
-    "CONFIG_AMUSANT_IR_RAIL_ALLOWED",
-    "CONFIG_RMT_ENCODER_FUNC_IN_IRAM",
-    "CONFIG_RMT_TX_ISR_HANDLER_IN_IRAM",
-    "CONFIG_RMT_RX_ISR_HANDLER_IN_IRAM",
-]
+
+
+def pinned_off_by(symbol: str, manifest: dict = None, root: Path = ROOT) -> list[str]:
+    """Symbols that an overlay turning `symbol` on pins to off explicitly ("# CONFIG_X is not set"), derived from the
+    manifest's overlay files. For the IR overlay these are the measurement-image rules: the 5 V rail stays refused and
+    RMT code stays out of IRAM. The overlay is the one place they are written; this tool and the tests read them."""
+    manifest = manifest or load_manifest()
+    keys: set[str] = set()
+    for spec in manifest["variants"].values():
+        for rel in spec["extra_defaults"]:
+            cfg = parse_sdkconfig((root / rel).read_text(encoding="utf-8"))
+            if cfg.get(symbol) == "y":
+                keys |= {k for k, v in cfg.items() if v == "n"}
+    return sorted(keys)
+
+
+# Scope: the variants whose overlay turns CONFIG_AMUSANT_IR on (IR_VARIANTS). Every other variant rejects the same
+# symbols through the exact Amusant symbol set it must have (check_config).
+IR_ON_MUST_BE_OFF = pinned_off_by(IR_SYMBOL)
 
 
 def check_config(cfg: dict[str, str], variant: str) -> list[str]:
@@ -237,9 +250,10 @@ def check_config(cfg: dict[str, str], variant: str) -> list[str]:
     if token not in (None, '""'):
         problems.append("CONFIG_GADGET_SDK_TOKEN must be empty (tokens are provisioned at runtime)")
     amusant_keys = sorted(k for k in cfg if k.startswith("CONFIG_AMUSANT"))
-    if variant == "Upstream":
+    spec = MANIFEST_SPECS.get(variant)
+    if spec is not None and not spec["overlay_component"]:   # the pristine candidate: no overlay, no Amusant symbol
         if amusant_keys:
-            problems.append(f"Upstream build has Amusant symbols: {amusant_keys}")
+            problems.append(f"{variant} build has Amusant symbols: {amusant_keys}")
     elif variant in V2_VARIANT_SYMBOLS:
         if "CONFIG_AMUSANT" not in cfg:
             problems.append("Amusant Kconfig not loaded (component missing?)")

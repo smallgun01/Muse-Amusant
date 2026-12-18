@@ -27,8 +27,12 @@ v2 work ("Jellii Unleashed", experimental, in progress). Details and evidence:
    `scripts/v2/v2_tools.py report` checks this after each build.
 4. **ADR-6:** every PMIC read-modify-write runs under the board lock. The EXT_5V rail is off by default
    (`CONFIG_AMUSANT_IR_RAIL_ALLOWED` stays `n`) and is released on every path (success, error, timeout, cancel).
-   (The board lock and the rail code arrive in PR 2: `amusant_ir_esp.c` and seam 0002. No variant in PR 2 allows the rail,
-   and `v2_tools.py` rejects `CONFIG_AMUSANT_IR_RAIL_ALLOWED=y` in every IR variant.)
+   A release that fails keeps the claim (the rail may still be on), latches the rail fault (no new claim until reboot) and
+   is retried; the claim is dropped only after the boost is confirmed off (`tests/v2/board_rail_test.c`).
+   (The board lock and the rail code arrive in PR 2: `amusant_ir_esp.c` and seam 0002. No variant in PR 2 allows the rail.
+   `v2_tools.py check_config` rejects `CONFIG_AMUSANT_IR_RAIL_ALLOWED=y` in every declared variant: in a variant whose overlay
+   turns `CONFIG_AMUSANT_IR` on, also through the must-stay-off list it derives from that overlay (the rail and the IRAM RMT
+   options); in every other variant through its exact Amusant symbol set. `test_rail_allowed_is_rejected_in_every_variant`.)
 5. **IR safety:** no raw IR timings accepted from a remote party, and no address sweep or brute force.
    Muse may only send signals the user allowed on the device.
 6. **No secrets or private identifiers** in the repo: Wi-Fi names or BSSIDs, device or account identifiers,
@@ -43,15 +47,21 @@ v2 work ("Jellii Unleashed", experimental, in progress). Details and evidence:
 8. **No new toolchains or installs.** Use only the tools approved in `docs/v2/toolchain.md`. If another is needed, stop and report.
 9. **Any new console word** needs a wired-only check and a `BleAllowListTests` case. The `amusant.diag` word (PR 1) and the
    `amusant.ir` bench word (PR 2) have the wired-only check, host tests and a `BleAllowListTests` case
-   (`tests/v2/test_v2_tooling.py`). That case reads the pinned SDK, so it is skipped with a reason when `.cache/v2/sdk` is absent
-   (fresh clone, CI).
+   (`tests/v2/test_v2_tooling.py`). `BleAllowListTests` reads the pinned SDK, so it is skipped with a reason when `.cache/v2/sdk`
+   is absent (fresh clone, CI). The other IR tests (`IrRxPullUpAndSummaryTests`) read repo files only and always run.
 10. **Review flow:** findings from a review go back to the maintainer (Kiro) for fixes. Do not auto-fix
     other people's findings or push to someone else's branch.
-11. **One variant contract.** `config/v2/sources.json` declares the build variants and is the only place a variant
-    is named. `Build-AmusantV2.ps1` and `Invoke-AmusantBuildAwake.ps1` read the set from it at run time, and
-    `scripts/v2/v2_tools.py` derives each variant's feature symbols from the manifest's overlay files. This PR supports
-    `Upstream`, `FeatureOff`, `Diag` and `IrOn`. A later PR adds its variants, patches, overlays, symbol rules and tests together,
-    never earlier (`tests/v2/test_v2_tooling.py`, `VariantContractTests`).
+11. **One variant contract.** `config/v2/sources.json` declares the build variants and the seam patches, and is the only
+    place the variant set is written. `Build-AmusantV2.ps1` and `Invoke-AmusantBuildAwake.ps1` read the set from it at run
+    time (the build script's help text does not list variants; a refused name is answered with the manifest's variants and
+    descriptions), and `scripts/v2/v2_tools.py` derives each variant's feature symbols, the pristine variant (no overlay
+    component) and the IR must-stay-off list (`IR_ON_MUST_BE_OFF`) from the manifest and its overlay files. The tests derive
+    the variant and patch sets the same way (every patch file is declared, every overlay file is used, every `-Variant` argument shown
+    example in scripts and docs is declared); they never list them. Three places still write a variant name, and none of them
+    decides the set: the build script's default and example `-Variant FeatureOff` (checked against the manifest at run time),
+    tests that exercise one named variant (they fail with a KeyError if the manifest drops it), and the absence guards for
+    variants a later PR declares (`LATER_STAGE_VARIANTS`, which the manifest cannot list yet). A later PR adds its variants,
+    patches, overlays, symbol rules and tests together, never earlier (`tests/v2/test_v2_tooling.py`, `VariantContractTests`).
 12. **One build at a time.** `.cache/v2/sdk` is a single checkout that every variant patches, reverses and rebuilds.
     `Build-AmusantV2.ps1` holds an exclusive lock (`.cache/v2/build.lock`) for the whole run and keeps a
     `.cache/v2/prepare.marker` while it changes the tree; do not run two builds at once.

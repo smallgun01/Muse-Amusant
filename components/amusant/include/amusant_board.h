@@ -43,8 +43,10 @@ extern "C" {
  */
 esp_err_t amusant_board_rail_claim(void);
 
-/* Drops one claim; the last one switches the boost off. A failed switch-off
- * latches the fault. ESP_ERR_INVALID_STATE without a claim. */
+/* Drops one claim; the last one switches the boost off and is dropped only once that succeeded. A failed
+ * switch-off (I2C error) or a PMIC lock timeout KEEPS the claim, because the rail may still be on, and latches the
+ * fault (no new claim until reboot). The caller retries the release; the retry that succeeds drops the claim and
+ * clears bit 3. ESP_ERR_INVALID_STATE without a claim (nothing to retry); ESP_ERR_TIMEOUT: PMIC lock; other: I2C. */
 esp_err_t amusant_board_rail_release(void);
 
 /*

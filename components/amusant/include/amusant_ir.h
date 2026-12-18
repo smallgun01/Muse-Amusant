@@ -40,7 +40,9 @@ struct amusant_ir_learn_result; /* amusant_ir_learn_result_t, below */
 typedef struct {
     /* Board seam: EXT_5V rail (powers IR TX and RX) and speaker-amp exclusion. */
     amusant_status_t (*rail_claim)(void *ctx);
-    void (*rail_release)(void *ctx);
+    /* AMUSANT_OK only once the rail is confirmed off (or was not claimed). Any other value: the claim is kept
+     * by the board and the service keeps the transaction's HAVE_RAIL (and RAIL_5V lease) for a retry. */
+    amusant_status_t (*rail_release)(void *ctx);
     amusant_status_t (*audio_excl_begin)(void *ctx, uint32_t *epoch);
     void (*audio_excl_end)(void *ctx);
     bool (*audio_preempted)(void *ctx, uint32_t epoch);
@@ -145,6 +147,16 @@ void amusant_ir_cancel(amusant_ir_t *ir);
  */
 amusant_status_t amusant_ir_send(amusant_ir_t *ir, const amusant_nec_frame_t *frame, unsigned repeats);
 
+/*
+ * Release retry. cleanup() clears each HAVE_* bit only after that release succeeded: a rail release that fails, or
+ * a lease release that could not take its lock, leaves the bit (and the lease bits) held, the service back in OFF,
+ * and amusant_ir_release_pending() true. The next learn or send retries first and answers AMUSANT_BUSY until it
+ * succeeds; amusant_ir_retry_release() is the explicit retry (the broker's bounded idle retry). Nothing is ever
+ * released twice. Worker task only, like every other call here.
+ */
+bool amusant_ir_release_pending(const amusant_ir_t *ir);
+/* AMUSANT_OK: nothing (left) to release. AMUSANT_BUSY: still pending, or a transaction is running. */
+amusant_status_t amusant_ir_retry_release(amusant_ir_t *ir);
 amusant_ir_state_t amusant_ir_state(const amusant_ir_t *ir);
 const char *amusant_ir_state_name(amusant_ir_state_t s);
 

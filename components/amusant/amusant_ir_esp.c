@@ -17,6 +17,7 @@
 #include <string.h>
 
 #include "amusant_board.h"
+#include "amusant_records.h"
 #if CONFIG_AMUSANT_IR_BENCH
 #include "amusant_ir_bench.h"
 #endif
@@ -65,7 +66,21 @@ static SemaphoreHandle_t s_lease_lock, s_broker_lock, s_worker_lock;
 static TaskHandle_t s_worker;
 static portMUX_TYPE s_init_mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile int s_init; /* 0 none, 1 in progress, 2 done, -1 failed */
-static amusant_record_port_t s_records[AMUSANT_IR_RECORD_PORTS];
+/* Record resolvers (amusant_records.h has the concurrency intent): registered from any task, possibly before the IR
+ * state exists, so the table is static and guarded by a spinlock (a copy of three pairs, never held across a call). */
+static portMUX_TYPE s_rec_mux = portMUX_INITIALIZER_UNLOCKED;
+static bool rec_lock(void *ctx)
+{
+    (void)ctx;
+    portENTER_CRITICAL(&s_rec_mux);
+    return true;
+}
+static void rec_unlock(void *ctx)
+{
+    (void)ctx;
+    portEXIT_CRITICAL(&s_rec_mux);
+}
+static amusant_records_t s_records = {.lk = {rec_lock, rec_unlock, NULL}};
 
 /* RMT: valid only between a port_*_open and its port_*_close. */
 static rmt_channel_handle_t s_rx_ch, s_tx_ch;
@@ -196,14 +211,23 @@ static void wait_after_rail(uint32_t ms)
     }
 }
 
-static void port_rail_release(void *ctx)
+static amusant_status_t port_rail_release(void *ctx)
 {
     (void)ctx;
-    s_rail_on_us = 0;
     esp_err_t e = amusant_board_rail_release();
-    if (e != ESP_OK) {
-        ESP_LOGE(TAG, "EXT_5V release failed: %s (rail fault latched)", esp_err_to_name(e));
+    if (e == ESP_ERR_INVALID_STATE) {
+        s_rail_on_us = 0; /* no claim was held: nothing to retry */
+        return AMUSANT_OK;
     }
+    if (e != ESP_OK) {
+        /* The board kept the claim (the rail may still be on) and latched the fault; the service keeps the
+         * transaction's rail bit and retries (amusant_ir.c cleanup, amusant_broker.c release_retry). */
+        ESP_LOGE(TAG, "EXT_5V release failed: %s (claim kept, rail fault latched, will retry)", esp_err_to_name(e));
+        amusant_status_t st = map_board(e);
+        return st == AMUSANT_OK ? AMUSANT_IO_ERROR : st;
+    }
+    s_rail_on_us = 0;
+    return AMUSANT_OK;
 }
 
 static amusant_status_t port_audio_begin(void *ctx, uint32_t *epoch)
@@ -513,43 +537,12 @@ static const amusant_ir_port_t k_port = {
 
 /* ------------------------------------------------------------ records */
 
-/* Each resolver owns its own IDs ("bench", "preview", "ir<N>"); the first
- * answer other than NOT_FOUND wins. */
-static amusant_status_t resolve(void *ctx, const char *id, amusant_source_t source, amusant_nec_frame_t *out)
-{
-    (void)ctx;
-    amusant_record_port_t r[AMUSANT_IR_RECORD_PORTS];
-    portENTER_CRITICAL(&s_init_mux);
-    memcpy(r, s_records, sizeof(r));
-    portEXIT_CRITICAL(&s_init_mux);
-    for (size_t i = 0; i < AMUSANT_IR_RECORD_PORTS; i++) {
-        if (r[i].resolve) {
-            amusant_status_t st = r[i].resolve(r[i].ctx, id, source, out);
-            if (st != AMUSANT_NOT_FOUND) {
-                return st;
-            }
-        }
-    }
-    return AMUSANT_NOT_FOUND;
-}
-
+/* The broker's resolver is the shared table (amusant_records.h): each resolver owns its own IDs ("bench",
+ * "preview", "ir<N>"); the first answer other than NOT_FOUND wins. Lookups use a copy of the table taken under
+ * the table lock, so a function is never paired with another registration's context. */
 bool amusant_ir_esp_set_records(amusant_record_port_t records)
 {
-    bool ok = false;
-    portENTER_CRITICAL(&s_init_mux);
-    for (size_t i = 0; i < AMUSANT_IR_RECORD_PORTS && !ok; i++) {
-        if (s_records[i].resolve == records.resolve && s_records[i].ctx == records.ctx) {
-            ok = true; /* already registered */
-        }
-    }
-    for (size_t i = 0; i < AMUSANT_IR_RECORD_PORTS && !ok; i++) {
-        if (!s_records[i].resolve) {
-            s_records[i] = records;
-            ok = true;
-        }
-    }
-    portEXIT_CRITICAL(&s_init_mux);
-    return ok;
+    return amusant_records_add(&s_records, records);
 }
 
 /* ------------------------------------------------------------ state + worker */
@@ -588,7 +581,7 @@ static bool init_once(void)
     amusant_ir_init(&p->ir, &k_port, &p->leases, policy);
     const amusant_broker_policy_t bpol = {.remote_enabled = false}; /* off at every boot (amusant_ir_esp_set_remote) */
     amusant_broker_init(&p->broker, (amusant_lock_port_t){mtx_lock, mtx_unlock, s_broker_lock}, &p->ir,
-                        (amusant_record_port_t){resolve, NULL}, bpol);
+                        (amusant_record_port_t){amusant_records_resolve, &s_records}, bpol);
     s_st = p;
     s_init = 2;
     return true;

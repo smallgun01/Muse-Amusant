@@ -16,6 +16,7 @@
 
 #include "amusant_board.h"
 #include "amusant_broker.h"
+#include "amusant_records.h"
 #include "amusant_ir.h"
 
 #ifdef __cplusplus
@@ -52,7 +53,7 @@ bool amusant_ir_esp_session_changed(uint32_t session_gen);
  * the bench's "bench", the Tools preview "preview", the store's "ir<N>").
  * Each resolver answers NOT_FOUND for IDs it does not own. Default: every ID
  * is NOT_FOUND. false: no free slot. */
-#define AMUSANT_IR_RECORD_PORTS 3u
+#define AMUSANT_IR_RECORD_PORTS AMUSANT_RECORD_PORTS /* amusant_records.h */
 bool amusant_ir_esp_set_records(amusant_record_port_t records);
 
 /* Held lease bits for the diagnostic snapshot; 0 before first use. */

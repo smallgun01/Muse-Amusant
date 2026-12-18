@@ -13,6 +13,7 @@
 #include "amusant_broker.h"
 #include "amusant_ir.h"
 #include "amusant_lease.h"
+#include "amusant_records.h"
 #include "amusant_nec.h"
 
 #include <stdint.h>
@@ -287,12 +288,15 @@ static void test_fingerprint(void)
 
 typedef struct {
     int locks, unlocks, fail_next;
+    int skip; /* the next `skip` lock calls succeed before fail_next applies (fail the Nth call) */
 } fake_lock_t;
 
 static bool fl_lock(void *ctx)
 {
     fake_lock_t *l = ctx;
-    if (l->fail_next > 0) {
+    if (l->skip > 0) {
+        l->skip--;
+    } else if (l->fail_next > 0) {
         l->fail_next--;
         return false;
     }
@@ -312,6 +316,8 @@ typedef struct {
     amusant_status_t fail_status;
     /* counters */
     int physical;              /* every port call except now_ms */
+    int rail_release_fail;     /* the next N rail releases fail and leave the rail on (board keeps the claim) */
+    int rail_release_calls;    /* every rail_release call, failed or not */
     int audio_begin, audio_end, rail_claim, rail_release, rx_open, rx_close, rx_arm, tx_open, tx_close, tx_sends;
     bool amp_excluded, rail_on, rx_is_open, tx_is_open;
     uint32_t epoch;
@@ -345,13 +351,19 @@ static amusant_status_t fh_rail_claim(void *ctx)
     h->rail_on = true;
     return AMUSANT_OK;
 }
-static void fh_rail_release(void *ctx)
+static amusant_status_t fh_rail_release(void *ctx)
 {
     fake_hw_t *h = ctx;
     h->physical++;
-    CHECK(h->rail_on); /* never released without a claim */
+    h->rail_release_calls++;
+    CHECK(h->rail_on); /* never released without a claim, never again after a successful release */
+    if (h->rail_release_fail > 0) {
+        h->rail_release_fail--;
+        return AMUSANT_IO_ERROR; /* the claim is kept and the rail stays on */
+    }
     h->rail_release++;
     h->rail_on = false;
+    return AMUSANT_OK;
 }
 static amusant_status_t fh_audio_begin(void *ctx, uint32_t *epoch)
 {
@@ -1136,6 +1148,260 @@ static void test_broker_random_property(void)
     }
 }
 
+/* ======================================================================= release failures (round 1: R1-1, R1-2) */
+
+/* R1-1 (service side): a rail release that fails keeps the transaction's rail bit and its RAIL_5V lease, never
+ * clears the claim early, and is retried (next admit, or the explicit retry) without a second release. */
+static void test_rail_release_failure_is_retried(void)
+{
+    amusant_nec_frame_t f = {0xE8, 0x3D, AMUSANT_NEC_STANDARD};
+    rig_t r;
+    rig_init(&r, true, true);
+    r.hw.rail_release_fail = 3;
+    CHECK(amusant_ir_send(&r.ir, &f, 0) == AMUSANT_SENT); /* the send itself was fine */
+    CHECK(r.hw.rail_on && r.hw.rail_release_calls == 1 && r.hw.rail_release == 0);
+    CHECK(amusant_ir_release_pending(&r.ir) && r.ir.have == (AMUSANT_IR_HAVE_RAIL | AMUSANT_IR_HAVE_LEASES));
+    CHECK(r.leases.held == AMUSANT_LEASE_RAIL_5V); /* TX lease released, the rail lease stays with the live rail */
+    CHECK(r.hw.tx_close == 1 && !r.hw.tx_is_open);
+    int claims = r.hw.rail_claim, sends = r.hw.tx_sends;
+    /* the next operation retries first; it fails again: BUSY, no new claim, no transmission */
+    CHECK(amusant_ir_send(&r.ir, &f, 0) == AMUSANT_BUSY);
+    CHECK(r.hw.rail_release_calls == 2 && r.hw.rail_claim == claims && r.hw.tx_sends == sends && r.hw.rail_on);
+    CHECK(amusant_ir_learn_begin(&r.ir, 5000) == AMUSANT_BUSY && r.hw.rail_release_calls == 3);
+    /* the third attempt succeeds, then the operation itself goes through */
+    CHECK(amusant_ir_send(&r.ir, &f, 0) == AMUSANT_SENT);
+    CHECK(r.hw.rail_release_calls == 5 && r.hw.rail_release == 2 && r.hw.rail_claim == 2 && r.hw.tx_sends == 2);
+    check_released(&r);
+    /* explicit retry: one release, then nothing is left to do (no double release) */
+    rig_init(&r, true, true);
+    r.hw.rail_release_fail = 1;
+    CHECK(amusant_ir_send(&r.ir, &f, 0) == AMUSANT_SENT && amusant_ir_release_pending(&r.ir));
+    CHECK(amusant_ir_retry_release(&r.ir) == AMUSANT_OK);
+    CHECK(!amusant_ir_release_pending(&r.ir) && !r.hw.rail_on && r.hw.rail_release_calls == 2);
+    CHECK(amusant_ir_retry_release(&r.ir) == AMUSANT_OK && r.hw.rail_release_calls == 2);
+    check_released(&r);
+    /* a learn that ends with a failing rail release: closed channel, amp restored, rail kept for the retry */
+    rig_init(&r, true, true);
+    CHECK(amusant_ir_learn_begin(&r.ir, 5000) == AMUSANT_PENDING);
+    r.hw.rail_release_fail = 1;
+    amusant_ir_cancel(&r.ir);
+    CHECK(amusant_ir_learn_poll(&r.ir, NULL) == AMUSANT_CANCELLED);
+    CHECK(r.hw.rx_close == 1 && r.hw.audio_end == 1 && r.hw.rail_on && amusant_ir_release_pending(&r.ir));
+    CHECK(r.leases.held == AMUSANT_LEASE_RAIL_5V && amusant_ir_state(&r.ir) == AMUSANT_IR_OFF);
+    amusant_ir_cancel(&r.ir); /* idle: no effect on the pending release */
+    CHECK(amusant_ir_retry_release(&r.ir) == AMUSANT_OK);
+    CHECK(r.hw.rx_close == 1 && r.hw.audio_end == 1 && r.hw.rail_release == 1);
+    check_released(&r);
+}
+
+/* R1-2: a lease release whose lock times out keeps the lease marked (no permanent BUSY, no loss, no double free):
+ * the next cleanup/admit releases it by the return value. */
+static void test_lease_release_lock_failure_recovers(void)
+{
+    amusant_nec_frame_t f = {0xE8, 0x3D, AMUSANT_NEC_STANDARD};
+    rig_t r;
+    rig_init(&r, true, true);
+    r.lease_lock.skip = 1; /* admit's lease_try takes the lock; the release is the next lock call and fails */
+    r.lease_lock.fail_next = 1;
+    CHECK(amusant_ir_send(&r.ir, &f, 0) == AMUSANT_SENT);
+    CHECK(r.hw.rail_release == 1 && !r.hw.rail_on); /* the physical side was released */
+    CHECK(r.leases.held == (AMUSANT_LEASE_IR_TX | AMUSANT_LEASE_RAIL_5V)); /* the lease is still ours, marked */
+    CHECK(amusant_ir_release_pending(&r.ir) && r.ir.have == AMUSANT_IR_HAVE_LEASES);
+    CHECK(r.ir.lease_mask == (AMUSANT_LEASE_IR_TX | AMUSANT_LEASE_RAIL_5V));
+    /* not BUSY forever: the next operation first releases it (lock available again), then runs */
+    CHECK(amusant_ir_send(&r.ir, &f, 0) == AMUSANT_SENT);
+    CHECK(r.hw.tx_sends == 2 && r.hw.rail_claim == 2 && r.hw.rail_release == 2);
+    check_released(&r);
+    /* the lock keeps failing: still BUSY, no hardware touched, nothing double-freed; then it recovers */
+    rig_init(&r, true, true);
+    r.lease_lock.skip = 1;
+    r.lease_lock.fail_next = 3;
+    CHECK(amusant_ir_send(&r.ir, &f, 0) == AMUSANT_SENT && amusant_ir_release_pending(&r.ir));
+    int physical = r.hw.physical;
+    CHECK(amusant_ir_send(&r.ir, &f, 0) == AMUSANT_BUSY && amusant_ir_learn_begin(&r.ir, 5000) == AMUSANT_BUSY);
+    CHECK(r.hw.physical == physical && r.leases.held == (AMUSANT_LEASE_IR_TX | AMUSANT_LEASE_RAIL_5V));
+    CHECK(amusant_ir_retry_release(&r.ir) == AMUSANT_OK && r.leases.held == 0);
+    CHECK(amusant_ir_retry_release(&r.ir) == AMUSANT_OK && r.hw.physical == physical);
+    check_released(&r);
+    /* a learn: same, through the explicit retry */
+    rig_init(&r, true, true);
+    CHECK(amusant_ir_learn_begin(&r.ir, 5000) == AMUSANT_PENDING);
+    r.lease_lock.fail_next = 1;
+    amusant_ir_cancel(&r.ir);
+    CHECK(amusant_ir_learn_poll(&r.ir, NULL) == AMUSANT_CANCELLED);
+    CHECK(amusant_ir_release_pending(&r.ir) && r.leases.held != 0 && r.hw.rail_release == 1 && r.hw.audio_end == 1);
+    CHECK(amusant_ir_retry_release(&r.ir) == AMUSANT_OK);
+    check_released(&r);
+    /* both fail at once: the rail lease stays until the rail is off, the others go; then everything clears */
+    rig_init(&r, true, true);
+    r.lease_lock.skip = 1;
+    r.lease_lock.fail_next = 1;
+    r.hw.rail_release_fail = 1;
+    CHECK(amusant_ir_send(&r.ir, &f, 0) == AMUSANT_SENT);
+    CHECK(r.hw.rail_on && r.leases.held == (AMUSANT_LEASE_IR_TX | AMUSANT_LEASE_RAIL_5V));
+    CHECK(amusant_ir_retry_release(&r.ir) == AMUSANT_OK);
+    check_released(&r);
+}
+
+/* The broker's bounded idle retry of a release the IR service left pending (R1-1, R1-2), and its locked clear of the
+ * active slot (should-fix: no unlocked write when the lock cannot be taken). */
+static void test_broker_release_retry_and_locked_active_clear(void)
+{
+    brig_t t;
+    brig_init(&t, true);
+    amusant_request_t a = req_send(&t, 1, AMUSANT_SRC_LOCAL_UI);
+    t.rig.hw.rail_release_fail = 2;
+    CHECK(amusant_broker_submit(&t.b, &a) == AMUSANT_PENDING);
+    uint32_t wait = 0;
+    CHECK(amusant_broker_step(&t.b, &wait));                          /* the send ran; its release failed */
+    CHECK(t.log.last[1] == AMUSANT_SENT && amusant_ir_release_pending(&t.rig.ir));
+    CHECK(wait == AMUSANT_BROKER_RELEASE_RETRY_MS && amusant_broker_busy(&t.b)); /* a retry is scheduled */
+    drain(&t);                                                        /* retries 1 (fails) and 2 (succeeds) */
+    CHECK(!amusant_ir_release_pending(&t.rig.ir) && t.rig.hw.rail_release_calls == 3 && t.log.replies[1] == 1);
+    check_released(&t.rig);
+    CHECK(!amusant_broker_busy(&t.b) && t.b.release_retries == 0);
+    /* a release that never succeeds: the retries are bounded, the worker is not kept awake, the next send retries */
+    t.rig.hw.now += AMUSANT_IR_MIN_INTERVAL_MS;
+    t.rig.hw.rail_release_fail = 1000;
+    amusant_request_t b2 = req_send(&t, 2, AMUSANT_SRC_LOCAL_UI);
+    CHECK(amusant_broker_submit(&t.b, &b2) == AMUSANT_PENDING);
+    int calls = t.rig.hw.rail_release_calls;
+    drain(&t);
+    CHECK(t.rig.hw.rail_release_calls == calls + 1 + (int)AMUSANT_BROKER_RELEASE_RETRIES);
+    CHECK(amusant_ir_release_pending(&t.rig.ir) && !amusant_broker_busy(&t.b) && !amusant_broker_step(&t.b, NULL));
+    CHECK(t.rig.hw.rail_release_calls == calls + 1 + (int)AMUSANT_BROKER_RELEASE_RETRIES); /* no further attempts */
+    t.rig.hw.rail_release_fail = 0;
+    t.rig.hw.now += AMUSANT_IR_MIN_INTERVAL_MS;
+    amusant_request_t c = req_send(&t, 3, AMUSANT_SRC_LOCAL_UI);
+    CHECK(amusant_broker_submit(&t.b, &c) == AMUSANT_PENDING);
+    drain(&t);
+    CHECK(t.log.last[3] == AMUSANT_SENT && t.log.replies[3] == 1 && !amusant_ir_release_pending(&t.rig.ir));
+    check_released(&t.rig);
+    CHECK(t.rig.broker_lock.locks == t.rig.broker_lock.unlocks);
+
+    /* active clear: the broker lock fails when the finished learn is to be cleared */
+    brig_t u;
+    brig_init(&u, true);
+    amusant_request_t l = req_learn(&u, 9);
+    CHECK(amusant_broker_submit(&u.b, &l) == AMUSANT_PENDING);
+    CHECK(amusant_broker_step(&u.b, NULL) && u.b.has_active);
+    script(&u.rig.hw, g_vendor_words, 34);
+    u.rig.hw.now += 100;
+    u.rig.broker_lock.fail_next = 2;
+    CHECK(amusant_broker_step(&u.b, &wait) && wait == AMUSANT_BROKER_POLL_MS);
+    CHECK(u.b.has_active && u.b.fin_pending && u.log.replies[9] == 0); /* kept, not cleared without the lock */
+    check_released(&u.rig);                                           /* the learn itself is finished and released */
+    CHECK(amusant_broker_cancel(&u.b, 9) == AMUSANT_BUSY);            /* second failing lock: cancel gets BUSY */
+    CHECK(amusant_broker_cancel(&u.b, 9) == AMUSANT_OK);              /* a cancel racing the finish is harmless */
+    CHECK(!amusant_broker_step(&u.b, NULL));                          /* lock back: cleared under it, one reply */
+    CHECK(!u.b.has_active && !u.b.fin_pending && u.log.replies[9] == 1 && u.log.last[9] == AMUSANT_OK);
+    CHECK(u.rig.broker_lock.locks == u.rig.broker_lock.unlocks);
+    check_released(&u.rig);
+}
+
+/* ======================================================================= record resolvers (round 1: R1-3) */
+
+typedef struct {
+    int id, calls;
+    amusant_records_t *t;
+    amusant_record_port_t add_on_call; /* registered from inside the resolver, when set */
+} rec_ctx_t;
+
+typedef struct {
+    int held, locks, fail_next;
+} rec_lock_t;
+
+static bool rl_lock(void *ctx)
+{
+    rec_lock_t *l = ctx;
+    if (l->fail_next > 0) {
+        l->fail_next--;
+        return false;
+    }
+    CHECK(!l->held); /* never taken twice: not re-entered, not held across a resolver call */
+    l->held = 1;
+    l->locks++;
+    return true;
+}
+static void rl_unlock(void *ctx)
+{
+    rec_lock_t *l = ctx;
+    CHECK(l->held);
+    l->held = 0;
+}
+
+/* Every resolver answers only for the context it was registered with: a torn (function, context) pair would show. */
+static amusant_status_t rec_answer(int want_id, void *ctx, const char *id, amusant_nec_frame_t *out)
+{
+    rec_ctx_t *c = ctx;
+    CHECK(c != NULL && c->id == want_id);
+    c->calls++;
+    if (c->t && c->t->lk.ctx) {
+        CHECK(!((rec_lock_t *)c->t->lk.ctx)->held); /* called without the table lock */
+    }
+    if (c->add_on_call.resolve) {
+        CHECK(amusant_records_add(c->t, c->add_on_call)); /* a resolver may register another one */
+        c->add_on_call.resolve = NULL;
+    }
+    if (strcmp(id, c->id == 1 ? "one" : c->id == 2 ? "two" : "three") != 0) {
+        return AMUSANT_NOT_FOUND;
+    }
+    *out = (amusant_nec_frame_t){(uint16_t)c->id, 1, AMUSANT_NEC_STANDARD};
+    return AMUSANT_OK;
+}
+static amusant_status_t rec_one(void *ctx, const char *id, amusant_source_t s, amusant_nec_frame_t *out)
+{
+    (void)s;
+    return rec_answer(1, ctx, id, out);
+}
+static amusant_status_t rec_two(void *ctx, const char *id, amusant_source_t s, amusant_nec_frame_t *out)
+{
+    (void)s;
+    return rec_answer(2, ctx, id, out);
+}
+static amusant_status_t rec_three(void *ctx, const char *id, amusant_source_t s, amusant_nec_frame_t *out)
+{
+    (void)s;
+    return rec_answer(3, ctx, id, out);
+}
+
+static void test_record_table_pairs_function_and_context(void)
+{
+    rec_lock_t lk = {0};
+    amusant_records_t t;
+    amusant_records_init(&t, (amusant_lock_port_t){rl_lock, rl_unlock, &lk});
+    rec_ctx_t c1 = {1, 0, &t, {0}}, c2 = {2, 0, &t, {0}}, c3 = {3, 0, &t, {0}}, c3b = {3, 0, &t, {0}};
+    amusant_nec_frame_t f;
+    CHECK(amusant_records_resolve(&t, "one", AMUSANT_SRC_LOCAL_UI, &f) == AMUSANT_NOT_FOUND); /* empty table */
+    CHECK(amusant_records_add(&t, (amusant_record_port_t){rec_one, &c1}));
+    CHECK(amusant_records_add(&t, (amusant_record_port_t){rec_one, &c1})); /* idempotent: still one slot */
+    CHECK(amusant_records_add(&t, (amusant_record_port_t){rec_two, &c2}));
+    CHECK(amusant_records_add(&t, (amusant_record_port_t){rec_three, &c3}));
+    CHECK(!amusant_records_add(&t, (amusant_record_port_t){rec_three, &c3b})); /* full: same function, other context */
+    CHECK(!amusant_records_add(&t, (amusant_record_port_t){NULL, NULL}));
+    CHECK(amusant_records_resolve(&t, "two", AMUSANT_SRC_LOCAL_UI, &f) == AMUSANT_OK && f.address == 2);
+    CHECK(amusant_records_resolve(&t, "three", AMUSANT_SRC_LOCAL_UI, &f) == AMUSANT_OK && f.address == 3);
+    CHECK(amusant_records_resolve(&t, "none", AMUSANT_SRC_LOCAL_UI, &f) == AMUSANT_NOT_FOUND);
+    CHECK(c1.calls == 3 && c2.calls == 3 && c3.calls == 2 && c3b.calls == 0); /* in registration order, first answer wins */
+    CHECK(lk.held == 0 && lk.locks > 0);
+    /* a registration made from inside a lookup: no deadlock, the lookup in flight uses its snapshot, the next sees it */
+    amusant_records_init(&t, (amusant_lock_port_t){rl_lock, rl_unlock, &lk});
+    rec_ctx_t d1 = {1, 0, &t, {rec_three, &c3}};
+    CHECK(amusant_records_add(&t, (amusant_record_port_t){rec_one, &d1}));
+    c3.calls = 0;
+    CHECK(amusant_records_resolve(&t, "three", AMUSANT_SRC_LOCAL_UI, &f) == AMUSANT_NOT_FOUND && c3.calls == 0);
+    CHECK(amusant_records_resolve(&t, "three", AMUSANT_SRC_LOCAL_UI, &f) == AMUSANT_OK && f.address == 3);
+    /* the broker sees one resolver (the table) */
+    amusant_record_port_t as_port = {amusant_records_resolve, &t};
+    CHECK(as_port.resolve(as_port.ctx, "three", AMUSANT_SRC_BENCH, &f) == AMUSANT_OK);
+    /* a lock that cannot be taken: nothing is registered or resolved */
+    lk.fail_next = 1;
+    CHECK(!amusant_records_add(&t, (amusant_record_port_t){rec_two, &c2}));
+    lk.fail_next = 1;
+    CHECK(amusant_records_resolve(&t, "three", AMUSANT_SRC_BENCH, &f) == AMUSANT_BUSY);
+    CHECK(lk.held == 0);
+}
+
 static void test_sizes_are_bounded(void)
 {
     /* Fixed-size state, no allocation anywhere in the pure core. */
@@ -1149,27 +1415,39 @@ static void test_sizes_are_bounded(void)
     CHECK(amusant_time_reached(5, 0xFFFFFFF0u) && !amusant_time_reached(0xFFFFFFF0u, 5));
 }
 
+static int g_tests;
+#define RUN(fn)  \
+    do {         \
+        g_tests++; \
+        fn();    \
+    } while (0)
+
 int main(void)
 {
     init_fixtures();
-    test_vendor_capture();
-    test_round_trip_property();
-    test_tx_words_property();
-    test_malformed();
-    test_noise_property();
-    test_fingerprint();
-    test_leases();
-    test_rx_hardware_shapes();
-    test_rx_diag_hook();
-    test_learn_happy_path();
-    test_learn_terminal_paths();
-    test_failure_injection();
-    test_denied_paths_make_no_physical_call();
-    test_contention();
-    test_broker_admission();
-    test_broker_execution();
-    test_broker_random_property();
-    test_sizes_are_bounded();
-    printf("amusant_ir_test: 16 test functions, %d checks, %d failures\n", g_checks, g_failures);
+    RUN(test_vendor_capture);
+    RUN(test_round_trip_property);
+    RUN(test_tx_words_property);
+    RUN(test_malformed);
+    RUN(test_noise_property);
+    RUN(test_fingerprint);
+    RUN(test_leases);
+    RUN(test_rx_hardware_shapes);
+    RUN(test_rx_diag_hook);
+    RUN(test_learn_happy_path);
+    RUN(test_learn_terminal_paths);
+    RUN(test_failure_injection);
+    RUN(test_denied_paths_make_no_physical_call);
+    RUN(test_contention);
+    RUN(test_broker_admission);
+    RUN(test_broker_execution);
+    RUN(test_broker_random_property);
+    RUN(test_rail_release_failure_is_retried);
+    RUN(test_lease_release_lock_failure_recovers);
+    RUN(test_broker_release_retry_and_locked_active_clear);
+    RUN(test_record_table_pairs_function_and_context);
+    RUN(test_sizes_are_bounded);
+    /* the count is counted, not typed: 18 at c913362, 22 with the round 1 tests */
+    printf("amusant_ir_test: %d test functions, %d checks, %d failures\n", g_tests, g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

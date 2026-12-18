@@ -45,13 +45,10 @@ SEAM_ALLOWED_FILES = {
     "esp32/components/muse/CMakeLists.txt", "esp32/components/muse/boards/board_m5stack_sticks3.c",
     "esp32/components/muse/muse_audio.c",
 }
-STAGE_VARIANTS = {"Upstream", "FeatureOff", "Diag", "IrOn"}
-STAGE_PATCHES = [
-    "patches/v2/0001-amusant-diag-console-seam.patch",
-    "patches/v2/0002-amusant-board-pmic-lock-ir-seam.patch",
-    "patches/v2/0003-amusant-ir-bench-console-seam.patch",
-]
-LATER_STAGE_VARIANTS = ("IrTools", "IrMuse", "Beta", "BetaRail")  # declared by a later stacked PR, never here
+# Absence guards only (the manifest cannot list what a later stacked PR has not declared yet): names of variants that a
+# LATER PR declares. They must appear nowhere in this tree. The variants and patches this tree has are never listed in
+# the tests: they are read from config/v2/sources.json (AGENTS.md invariant 11).
+LATER_STAGE_VARIANTS = ("IrTools", "IrMuse", "Beta", "BetaRail")
 SCRIPTS = {name: (ROOT / "scripts" / "v2" / name).read_text(encoding="utf-8")
            for name in ("Build-AmusantV2.ps1", "Invoke-AmusantBuildAwake.ps1")}
 
@@ -84,10 +81,16 @@ class ManifestTests(unittest.TestCase):
         self.assertFalse(MANIFEST["variants"]["Upstream"]["seam_patches"])
         self.assertFalse(MANIFEST["variants"]["Upstream"]["overlay_component"])
 
-    def test_variant_set_and_patches_match_this_stage(self):
-        """Each stacked PR changes this set together with its code (sources.json, overlays, v2_tools rules, tests)."""
-        self.assertEqual(set(MANIFEST["variants"]), STAGE_VARIANTS)
-        self.assertEqual([e["file"] for e in ALL_PATCHES], STAGE_PATCHES)
+    def test_manifest_matches_the_files_in_the_tree(self):
+        """Derived, not typed (R1-5): each stacked PR changes the manifest together with its files, and this stays true.
+        Every patch on disk is declared, in file order; every v2 overlay file is used by a variant."""
+        on_disk = sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "patches" / "v2").glob("*.patch"))
+        self.assertEqual([e["file"] for e in ALL_PATCHES], on_disk)
+        overlays = {p.relative_to(ROOT).as_posix() for p in (ROOT / "config").glob("sdkconfig.muse-amusant-v2*")}
+        used = {rel for spec_ in MANIFEST["variants"].values() for rel in spec_["extra_defaults"]}
+        self.assertEqual(used, overlays)
+        self.assertEqual(len({e["file"][len("patches/v2/"):len("patches/v2/") + 4] for e in ALL_PATCHES}), len(ALL_PATCHES),
+                         "patch numbers are unique")
 
 
 class VariantContractTests(unittest.TestCase):
@@ -109,10 +112,23 @@ class VariantContractTests(unittest.TestCase):
             for gone in LATER_STAGE_VARIANTS:
                 self.assertFalse(re.search(rf"\b{gone}\b", text), f"{name}: variant {gone!r} is not part of this PR")
 
-    def test_build_script_documents_exactly_the_manifest_variants(self):
-        doc = SCRIPTS["Build-AmusantV2.ps1"].split("#>")[0]
-        documented = set(re.findall(r"^\s{9}(\w+)\s+- ", doc, flags=re.M))
-        self.assertEqual(documented, set(MANIFEST["variants"]))
+    def test_every_documented_variant_example_is_declared(self):
+        """Derived (R1-5): a '-Variant X' in a script, AGENTS.md or docs/v2 names a variant the manifest declares."""
+        texts = {**{f"scripts/v2/{n}": t_ for n, t_ in SCRIPTS.items()}, "AGENTS.md": (ROOT / "AGENTS.md").read_text(encoding="utf-8")}
+        for doc in sorted((ROOT / "docs" / "v2").glob("*.md")):
+            texts[doc.relative_to(ROOT).as_posix()] = doc.read_text(encoding="utf-8")
+        for name, text in texts.items():
+            for used_name in re.findall(r"-Variant\s+(\w+)", text):
+                self.assertIn(used_name, MANIFEST["variants"], f"{name}: -Variant {used_name}")
+
+    def test_build_script_help_does_not_repeat_the_variant_list(self):
+        """R1-5: the help text names no variant; the refusal message lists the manifest's variants and descriptions."""
+        script = SCRIPTS["Build-AmusantV2.ps1"]
+        doc = script.split("#>")[0]
+        for name in MANIFEST["variants"]:
+            self.assertFalse(re.search(rf"^\s+{name}\s+- ", doc, flags=re.M), f"help lists {name}")
+        self.assertIn("$manifest.variants.PSObject.Properties", script.split("#>", 1)[1])
+        self.assertIn("$($_.Value.description)", script)
 
     def test_manifest_schema_is_checked_by_both_entry_points(self):
         self.assertEqual(MANIFEST["schema"], v2.SUPPORTED_MANIFEST_SCHEMA)
@@ -131,12 +147,17 @@ class VariantContractTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "win32" and shutil.which("powershell"), "Windows PowerShell 5.1 only (NOT RUN elsewhere)")
     def test_scripts_refuse_a_variant_not_in_the_manifest(self):
         for name in SCRIPTS:
-            for bad in ("NoSuchVariant",) + LATER_STAGE_VARIANTS:
+            for bad in ("NoSuchVariant", "x" + next(iter(MANIFEST["variants"]))) + LATER_STAGE_VARIANTS:
                 r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
                                     str(ROOT / "scripts" / "v2" / name), "-Variant", bad],
                                    capture_output=True, text=True, timeout=120)
                 self.assertNotEqual(r.returncode, 0, f"{name} -Variant {bad}")
                 self.assertTrue("not declared in config/v2/sources.json" in r.stdout + r.stderr, f"{name} -Variant {bad}")
+                if name == "Build-AmusantV2.ps1":  # the refusal lists what the manifest declares, with descriptions
+                    shown = re.sub(r"\s+", " ", r.stdout + r.stderr)
+                    for vname, vspec in MANIFEST["variants"].items():
+                        self.assertIn(vname, shown)
+                        self.assertIn(re.sub(r"\s+", " ", vspec["description"])[:40], shown)
 
     def test_build_script_serializes_builds_on_the_shared_sdk_cache(self):
         text = SCRIPTS["Build-AmusantV2.ps1"]
@@ -251,9 +272,22 @@ class FeatureOffSeamTests(unittest.TestCase):
                 sources += 1
                 self.assertGreater(depth, 0, f"{src} is compiled with every Amusant feature off")
         self.assertEqual(depth, 0)
-        self.assertEqual(sources, 9)  # diag 2, IR 5, bench console 1 and its diag_format fallback 1
+        self.assertEqual(sources, 10)  # diag 2, IR 6, bench console 1 and its diag_format fallback 1
         on_disk = {p.name for p in (ROOT / "components" / "amusant").glob("*.c")}
         self.assertEqual(on_disk, set(re.findall(r'"([^"]+\.c)"', cmake)))
+
+    def test_ir_only_drivers_are_linked_only_when_ir_is_on(self):
+        """Should-fix: PRIV_REQUIRES names no IR-only driver (an off build must not pull them); they are linked after the
+        registration, inside if(CONFIG_AMUSANT_IR), where the Kconfig value is known."""
+        cmake = "\n".join(l.split("#")[0] for l in (ROOT / "components" / "amusant" / "CMakeLists.txt")
+                          .read_text(encoding="utf-8").splitlines())
+        reg = cmake[cmake.index("idf_component_register("):]
+        reg = reg[:reg.index("\n)")]
+        self.assertNotRegex(reg, r"esp_driver_(rmt|gpio)")
+        tail = cmake[cmake.index(reg) + len(reg):]
+        self.assertRegex(tail, r"if\(CONFIG_AMUSANT_IR\)[\s\S]*esp_driver_rmt[\s\S]*esp_driver_gpio[\s\S]*target_link_libraries"
+                               r"\(\$\{COMPONENT_LIB\} PRIVATE[\s\S]*endif\(\)")
+        self.assertEqual(len(re.findall(r"esp_driver_rmt", cmake)), 1)
 
     def test_overlays(self):
         base = v2.parse_sdkconfig((ROOT / "config" / "sdkconfig.muse-amusant-v2").read_text(encoding="utf-8"))
@@ -264,8 +298,10 @@ class FeatureOffSeamTests(unittest.TestCase):
         ir = v2.parse_sdkconfig((ROOT / "config" / "sdkconfig.muse-amusant-v2-ir").read_text(encoding="utf-8"))
         self.assertEqual(sorted(k for k, val in ir.items() if k.startswith("CONFIG_AMUSANT") and val == "y"),
                          sorted(v2.V2_VARIANT_SYMBOLS["IrOn"]))
-        for key in v2.IR_ON_MUST_BE_OFF:
-            self.assertEqual(ir.get(key), "n", f"{key} must be explicitly off in the IR overlay")
+        # The must-stay-off list is derived from this overlay (R1-5); what must never be dropped from it is the rail.
+        self.assertEqual(v2.IR_ON_MUST_BE_OFF, v2.pinned_off_by(v2.IR_SYMBOL))
+        self.assertIn("CONFIG_AMUSANT_IR_RAIL_ALLOWED", v2.IR_ON_MUST_BE_OFF)
+        self.assertEqual(sorted(k for k, val in ir.items() if val == "n"), v2.IR_ON_MUST_BE_OFF)
         merged = {**base, **diag, **ir}
         self.assertEqual(sorted(k for k, val in merged.items() if k.startswith("CONFIG_AMUSANT") and val == "y"),
                          sorted(v2.V2_VARIANT_SYMBOLS["IrOn"]))
@@ -310,13 +346,32 @@ class ConfigCheckTests(unittest.TestCase):
 
     def test_ir_on_variant(self):
         on = {k: "y" for k in v2.V2_VARIANT_SYMBOLS["IrOn"]}
-        off = {"CONFIG_AMUSANT_IR_RAIL_ALLOWED": "n", "CONFIG_RMT_ENCODER_FUNC_IN_IRAM": "n",
-               "CONFIG_RMT_TX_ISR_HANDLER_IN_IRAM": "n", "CONFIG_RMT_RX_ISR_HANDLER_IN_IRAM": "n"}
+        off = {k: "n" for k in v2.IR_ON_MUST_BE_OFF}
         self.assertEqual(v2.check_config(base_cfg(**on, **off), "IrOn"), [])
         for key in v2.IR_ON_MUST_BE_OFF:  # the measurement image never allows the rail or IRAM RMT code
             self.assertTrue(v2.check_config(base_cfg(**on, **dict(off, **{key: "y"})), "IrOn"), key)
         self.assertTrue(v2.check_config(base_cfg(**on, **off), "Diag"))  # IR symbols on in Diag
         self.assertTrue(v2.check_config(base_cfg(CONFIG_AMUSANT="y", CONFIG_AMUSANT_DIAG="y"), "IrOn"))
+
+    def test_rail_allowed_is_rejected_in_every_variant(self):
+        """R1-6: AGENTS.md invariant 4. Variants whose overlay turns CONFIG_AMUSANT_IR on reject it by the pinned-off list
+        (IR_VARIANTS); every other variant rejects it through its exact Amusant symbol set (and the pristine one for
+        having any Amusant symbol), so no declared variant accepts CONFIG_AMUSANT_IR_RAIL_ALLOWED=y."""
+        rail = "CONFIG_AMUSANT_IR_RAIL_ALLOWED"
+        self.assertEqual(set(v2.IR_VARIANTS), {n for n, s in v2.V2_VARIANT_SYMBOLS.items() if v2.IR_SYMBOL in s})
+        for name in MANIFEST["variants"]:
+            on = {k: "y" for k in v2.V2_VARIANT_SYMBOLS.get(name, [])}
+            ok = {k: "n" for k in v2.IR_ON_MUST_BE_OFF} if name in v2.IR_VARIANTS else {}
+            pristine = not MANIFEST["variants"][name]["overlay_component"]
+            good = base_cfg(**on, **ok) if not pristine else {k: v for k, v in base_cfg().items() if not k.startswith("CONFIG_AMUSANT")}
+            if not pristine:
+                self.assertEqual(v2.check_config(good, name), [], name)
+            bad = dict(good, **{rail: "y"})
+            self.assertTrue(v2.check_config(bad, name), f"{name} accepts {rail}=y")
+        # the explicit list applies only to IR variants: it is what stops the IRAM RMT options there
+        for name in set(MANIFEST["variants"]) - set(v2.IR_VARIANTS) - {n for n, s in MANIFEST["variants"].items() if not s["overlay_component"]}:
+            for key in v2.IR_ON_MUST_BE_OFF:
+                self.assertFalse(any("is not allowed in the" in p for p in v2.check_config(base_cfg(**{key: "y"}), name)))
 
     def test_upstream_has_no_amusant_symbols(self):
         cfg = {k: v for k, v in base_cfg().items() if not k.startswith("CONFIG_AMUSANT")}
@@ -752,9 +807,9 @@ class AmusantConsoleWordTests(unittest.TestCase):
                     self.assertEqual(gate, "CONFIG_AMUSANT_DIAG")
 
 
-@unittest.skipUnless((SDK_PROJECT / "main" / "mg_glue.c").exists(), "pinned SDK not fetched (.cache/v2/sdk)")
 class IrRxPullUpAndSummaryTests(unittest.TestCase):
-    """rx2 fix: internal pull-up on the IR RX pin only, applied after the channel exists, restored on close;
+    """Repo files only (R1-7): no SDK cache needed, so these run in a clean checkout and in CI.
+    rx2 fix: internal pull-up on the IR RX pin only, applied after the channel exists, restored on close;
     one bounded wired-only summary per learn; the PMIC peek is read-only and under the board lock."""
 
     comp = ROOT / "components" / "amusant"

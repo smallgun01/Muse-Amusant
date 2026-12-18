@@ -37,6 +37,8 @@ extern "C" {
 #define AMUSANT_IR_MIN_INTERVAL_MS 1000u   /* at most one IR transmission per second */
 #define AMUSANT_REQUEST_MAX_WINDOW_MS 60000u
 #define AMUSANT_BROKER_POLL_MS 20u         /* worker poll interval while a learn runs */
+#define AMUSANT_BROKER_RELEASE_RETRY_MS 500u /* back-off between retries of a release the IR service left pending */
+#define AMUSANT_BROKER_RELEASE_RETRIES 5u    /* retries while idle; then the next learn or send retries first */
 
 typedef enum {
     AMUSANT_SRC_LOCAL_UI = 0,
@@ -115,6 +117,10 @@ typedef struct {
     uint8_t count;
     bool has_active;
     amusant_request_t active; /* the running learn */
+    bool fin_pending;         /* the learn finished; its active slot is not cleared yet (lock timeout), worker only */
+    amusant_status_t fin_st;
+    amusant_ir_learn_result_t fin_res;
+    uint8_t release_retries;  /* idle retries of a pending release (worker only) */
     uint32_t session_gen;
     bool tx_seen;
     uint32_t last_tx_ms;

@@ -131,7 +131,8 @@ reserve 16 KiB total free DMA + 2 KiB largest block.
 
 | Test | Command | Result |
 |---|---|---|
-| Host C tests (diag formatter, NEC codec, leases, IR service, broker) | `$env:PATH = "C:\tools\winlibs-mingw64\mingw64\bin;" + $env:PATH; python tests/v2/run_host_c_tests.py` | PASS: gcc 16.2.0, `-std=c11 -Wall -Wextra -Werror -Wformat=2 -O1`; `amusant_diag_test` 10 functions, 59,835 checks, 0 failures (worst-case snapshot 440 B of 448, asserted exactly); `amusant_ir_test` 16 functions, 90,013 checks, 0 failures |
+| Host C tests (diag formatter, NEC codec, leases, IR service, broker) | `$env:PATH = "C:\tools\winlibs-mingw64\mingw64\bin;" + $env:PATH; python tests/v2/run_host_c_tests.py` | PASS: gcc 16.2.0, `-std=c11 -Wall -Wextra -Werror -Wformat=2 -O1`; `amusant_diag_test` 10 functions, 59,835 checks, 0 failures (worst-case snapshot 440 B of 448, asserted exactly); `amusant_ir_test` 18 functions, 90,013 checks, 0 failures (this row is the earlier local run on `e9271ab`, the same tree as `c913362`; it said 16 functions, a miscount: `main()` called 18) |
+| Host C tests after round 1 (R1-1..R1-3 tests) | same command | PASS, local run on the round 1 head: gcc 16.2.0, same flags; `amusant_diag_test` 10 functions; `amusant_ir_test` 22 functions (the 18 above plus release-retry, lease-lock recovery, broker retry/active clear, record table), 93,264 checks, 0 failures; `board_rail_test` 4 functions, 108 checks, 0 failures (new; the real seam 0002 claim/release code against a fake PMIC) |
 | Python tooling, seam, board-seam, BLE allow-list and build-evidence tests | `python -m unittest discover -s tests/v2 -p "test_*.py" -v` | PASS: 65 tests, 2 skipped (Upstream and FeatureOff signature CRC/digest: evidence predates report schema 2, not rebuilt) |
 | Firmware builds | section 1 | PASS (Diag, IrOn) |
 

@@ -4,7 +4,8 @@ ADR-6: with CONFIG_AMUSANT_IR every PMIC read-modify-write in
 board_m5stack_sticks3.c runs under one board-owned mutex (PWR_CFG 0x06 holds
 charge enable, 3.3 V DCDC, EXT_5V boost and LED; GPIO_OUT 0x11 the amp and
 LCD/audio power). The board implements amusant_board.h: a reference-counted
-EXT_5V claim with a 5VINOUT topology check and read-back, and a speaker-amp
+EXT_5V claim with a 5VINOUT topology check and read-back (a failed switch-off keeps the
+claim for a retry and latches a fault), and a speaker-amp
 exclusion for IR RX that speaker audio ends at once (hook in
 muse_audio_write_chained). muse PRIV_REQUIRES the amusant overlay for that
 header (requirements cannot depend on Kconfig). Feature off: no code change.
@@ -22,7 +23,7 @@ index 67a4947..6974c4d 100644
  idf_component_register(
      SRCS ${srcs}
 diff --git a/esp32/components/muse/boards/board_m5stack_sticks3.c b/esp32/components/muse/boards/board_m5stack_sticks3.c
-index c9d482a..543c70f 100644
+index c9d482a..2498000 100644
 --- a/esp32/components/muse/boards/board_m5stack_sticks3.c
 +++ b/esp32/components/muse/boards/board_m5stack_sticks3.c
 @@ -108,6 +108,39 @@ static esp_err_t pmic_write(uint8_t reg, uint8_t val)
@@ -65,7 +66,7 @@ index c9d482a..543c70f 100644
  static esp_err_t pmic_update(uint8_t reg, uint8_t mask, bool on)
  {
      uint8_t v;
-@@ -115,6 +148,209 @@ static esp_err_t pmic_update(uint8_t reg, uint8_t mask, bool on)
+@@ -115,6 +148,215 @@ static esp_err_t pmic_update(uint8_t reg, uint8_t mask, bool on)
      uint8_t want = on ? v | mask : v & ~mask;
      return want == v ? ESP_OK : pmic_write(reg, want);
  }
@@ -212,16 +213,22 @@ index c9d482a..543c70f 100644
 +        esp_err_t err = ESP_OK;
 +        if (s_rail_claims == 0) {
 +            err = ESP_ERR_INVALID_STATE;
-+        } else if (--s_rail_claims == 0) {
++        } else if (s_rail_claims > 1) {
++            s_rail_claims--;
++        } else {
++            /* The last claim is dropped only once the boost is confirmed off. A failed switch-off keeps it (the
++             * rail may still be on) so the caller can retry, and latches the fault: no new claim until reboot. */
 +            err = pmic_update_raw(PMIC_PWR_CFG, PMIC_PWR_5V_OUT, false);
-+            if (err != ESP_OK) {
++            if (err == ESP_OK) {
++                s_rail_claims = 0;
++            } else {
 +                s_rail_fault = true;
 +            }
 +        }
 +        pmic_unlock();
 +        return err;
 +    }
-+    s_rail_fault = true;   /* the claim could not be dropped: refuse new ones */
++    s_rail_fault = true;   /* no lock: the claim is kept and nothing was switched; the caller can retry */
 +    return ESP_ERR_TIMEOUT;
 +}
 +
@@ -275,7 +282,7 @@ index c9d482a..543c70f 100644
  
  static int pmic_mv(uint8_t reg)
  {
-@@ -134,6 +370,9 @@ static int pmic_gpio_setup(int16_t gpio, audio_gpio_dir_t dir, audio_gpio_mode_t
+@@ -134,6 +376,9 @@ static int pmic_gpio_setup(int16_t gpio, audio_gpio_dir_t dir, audio_gpio_mode_t
  static int pmic_gpio_set(int16_t gpio, bool high)
  {
      (void)gpio;
@@ -285,7 +292,7 @@ index c9d482a..543c70f 100644
      return pmic_update(PMIC_GPIO_OUT, PMIC_SPK, high) == ESP_OK ? ESP_CODEC_DEV_OK : ESP_CODEC_DEV_WRITE_FAIL;
  }
  
-@@ -153,6 +392,9 @@ static const audio_codec_gpio_if_t s_pmic_gpio = {
+@@ -153,6 +398,9 @@ static const audio_codec_gpio_if_t s_pmic_gpio = {
  
  static esp_err_t init(void)
  {
