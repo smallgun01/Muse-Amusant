@@ -232,7 +232,7 @@ because it calls `esptool version` and the close-out allowed no esptool use.
 Current owner command (same behaviour as section 6):
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\v2\restore\Restore-Image.ps1 -Image <backup.bin> -ExpectedSha256 <sha256>
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\v2\restore\Restore-Image.ps1 -Image <backup.bin> -ExpectedSha256 <sha256> -IdentityFile <BACKUP_DIR>\device-identity.json
 ```
 
 ## 6. Owner commands
@@ -508,3 +508,11 @@ apart from file paths and chip type lines (sections 7.1 and 8.1).
 | R3 default Muse avatar | OWNER-REPORTED (section 8.3) |
 | Restore of a full backup (requirement 1.5) | PASS for the round trip v1 ⇄ Diag paired (R2 and R3, section 8.4) |
 | Restore tools preserved in the repository (`scripts/v2/restore/`) | DONE (G0 close-out, section 5.1); parse, `check_image.py` and missing-export checks VERIFIED; full dry run from the new path NOT RUN (needs esptool) |
+## Device identity check (added in PR 1 review round 1)
+Since PR 1 review round 1 (R1-2) the script also needs `-IdentityFile <BACKUP_DIR>\device-identity.json`: a local record,
+outside the repository, of the chip the backup came from. Before any write the script reads the identity of the chip on the
+port with the read-only `esptool read-mac` and `esptool flash-id`, compares MAC, chip type and revision, flash id and size, and
+refuses on any difference or unreadable field. `-Yes` does not skip it; `-DryRun` validates the record and prints what it would
+compare without touching the device. Create the record with `scripts\v2\restore\Get-DeviceIdentity.ps1 -Out <BACKUP_DIR>\device-identity.json`
+(read-only, device connected); a later PR's `Backup-Flash.ps1` writes it next to each backup. The G0 restores below ran
+before this check existed. The new gate is host-tested only (record comparison and the refusal paths); it has NOT RUN against a device.

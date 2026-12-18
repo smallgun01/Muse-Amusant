@@ -8,10 +8,19 @@
   for the G0 R2/R3 restores (docs/v2/restore-test.md). Only the ESP-IDF export path
   and the log directory became parameters.
 
+  0. Device identity record (R1-2): -IdentityFile must point to a LOCAL JSON record, kept outside the
+     repository, that was written when the backup was taken (Get-DeviceIdentity.ps1 in this directory, or
+     Backup-Flash.ps1 of the session tools in a later PR). A missing, unreadable or incomplete record stops
+     the script before anything else. -Yes does not skip this step.
   1. Unsets PYTHONPATH and dot-sources the ESP-IDF v6.0.3 export.ps1 (-IdfExport).
   2. Checks the image: SHA-256 equals -ExpectedSha256, size is exactly 8,388,608 bytes,
      and check_image.py passes (bootloader header, partition table, ota_0 app, otadata).
   3. Refuses to run if a listen*.py / esptool process may hold the port.
+  3b. Reads the identity of the chip on -Port with two read-only esptool commands (`esptool read-mac`
+     and `esptool flash-id`, esptool 5.7; no write, no erase) and compares MAC, chip type and revision,
+     flash manufacturer/device id and flash size with the record. Any difference, or any field that cannot
+     be read, refuses the write. The output names the fields only, never their values, and the raw esptool
+     text goes to a temp file that is deleted. Not skippable (-Yes does not skip it).
   4. Asks you to type WRITE (skip with -Yes).
   5. esptool write-flash 0x0 <image> with --flash-mode/--flash-freq/--flash-size keep,
      --before default-reset --after no-reset (chip stays in the ROM loader;
@@ -24,22 +33,26 @@
      (default: the git-ignored .cache/v2/evidence/restore/ of this repository; never
      inside scripts/). esptool's MAC lines are not written to the log.
 
-  -DryRun runs steps 1-4 (without the WRITE prompt) and prints the two esptool commands,
-  but runs no esptool command and does not touch the device.
+  -DryRun runs steps 0-3 (record validated; no WRITE prompt), prints the identity fields it would
+  compare and the esptool commands (identity reads and the two flash commands), but runs no esptool
+  command and does not touch the device.
 
   Parameters and defaults:
     -Image, -ExpectedSha256  required; the backup and its recorded SHA-256
+    -IdentityFile  required; local device-identity.json of the device the backup came from (outside the
+                the repository). If the record also holds image_sha256 it must equal -ExpectedSha256
     -Port       serial port of the StickS3 (default COM5, the G0 bench port)
     -IdfExport  ESP-IDF v6.0.3 export.ps1 (default C:\esp\v6.0.3\esp-idf\export.ps1,
                 the pinned install of docs/v2/toolchain.md)
     -LogDir     log directory (default <repo>\.cache\v2\evidence\restore)
 
 .EXAMPLE
-  powershell -NoProfile -ExecutionPolicy Bypass -File scripts\v2\restore\Restore-Image.ps1 -Image C:\path\img.bin -ExpectedSha256 <hex> -DryRun
+  powershell -NoProfile -ExecutionPolicy Bypass -File scripts\v2\restore\Restore-Image.ps1 -Image C:\path\img.bin -ExpectedSha256 <hex> -IdentityFile <BACKUP_DIR>\device-identity.json -DryRun
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Image,
     [Parameter(Mandatory = $true)][string]$ExpectedSha256,
+    [Parameter(Mandatory = $true)][string]$IdentityFile,
     [string]$Port = 'COM5',
     [string]$IdfExport = 'C:\esp\v6.0.3\esp-idf\export.ps1',
     [string]$LogDir,
@@ -61,6 +74,20 @@ function Fail([string]$m) {
 
 Say "### Restore-Image $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') dryrun=$([bool]$DryRun) port=$Port"
 Say "image=$Image"
+# 0. Device identity record: validated before anything else; -Yes cannot skip it.
+$identityPy = Join-Path $here 'device_identity.py'
+if (-not (Test-Path -LiteralPath $IdentityFile -PathType Leaf)) {
+    Fail 'identity record not found. Without it the target device cannot be checked, so nothing is written. Create it with Get-DeviceIdentity.ps1 while the device the backup came from is connected.'
+}
+$repoRootFull = (Resolve-Path (Join-Path $here '..\..\..')).Path
+if ((Resolve-Path -LiteralPath $IdentityFile).Path.StartsWith($repoRootFull, [StringComparison]::OrdinalIgnoreCase)) {
+    Fail 'the identity record is inside the repository; it holds the chip MAC address and must live outside it'
+}
+$recOut = & python $identityPy validate --record $IdentityFile 2>&1
+$recCode = $LASTEXITCODE
+$recOut | ForEach-Object { Say "  $_" }
+if ($recCode -ne 0) { Fail 'identity record is not valid' }
+Say 'PASS: identity record present and valid (values not shown)'
 
 # 1. Environment
 Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue
@@ -98,15 +125,36 @@ $writeArgs = @('--chip', 'esp32s3', '--port', $Port, '-b', '921600', '--before',
                'write-flash', '--flash-mode', 'keep', '--flash-freq', 'keep', '--flash-size', 'keep', '0x0', $Image)
 $verifyArgs = @('--chip', 'esp32s3', '--port', $Port, '-b', '921600', '--before', 'default-reset', '--after', 'watchdog-reset',
                 'verify-flash', '--flash-mode', 'keep', '--flash-freq', 'keep', '--flash-size', 'keep', '0x0', $Image)
+$macArgs = @('--chip', 'esp32s3', '--port', $Port, '--before', 'default-reset', '--after', 'no-reset', 'read-mac')
+$flashIdArgs = @('--chip', 'esp32s3', '--port', $Port, '--before', 'default-reset', '--after', 'no-reset', 'flash-id')
+Say "identity (read-only): esptool $($macArgs -join ' ')"
+Say "identity (read-only): esptool $($flashIdArgs -join ' ')"
 Say "write : esptool $($writeArgs -join ' ')"
 Say "verify: esptool $($verifyArgs -join ' ')"
 
 if ($DryRun) {
+    Say 'DRY RUN: would read the device identity (the two read-only commands above) and refuse the write on any difference from the record.'
     Say 'DRY RUN: no esptool command was run; the device was not touched.'
-    Say 'RESULT: DRY-RUN PASS (image checks only)'
+    Say 'RESULT: DRY-RUN PASS (image checks and identity record validation only; the device identity was NOT compared)'
     exit 0
 }
 
+# 3b. Identity of the chip on the port, read-only, compared with the record. Not skippable.
+$macTmp = [IO.Path]::GetTempFileName()
+$flashTmp = [IO.Path]::GetTempFileName()
+try {
+    foreach ($job in @(@{ Args = $macArgs; Out = $macTmp; Name = 'read-mac' }, @{ Args = $flashIdArgs; Out = $flashTmp; Name = 'flash-id' })) {
+        & esptool @($job.Args) *> $job.Out
+        if ($LASTEXITCODE -ne 0) { Fail "esptool $($job.Name) exit code $LASTEXITCODE; cannot verify which device is on $Port, so nothing is written" }
+    }
+    $idOut = & python $identityPy check --record $IdentityFile --read-mac-output $macTmp --flash-id-output $flashTmp --expect-sha256 $ExpectedSha256 2>&1
+    $idCode = $LASTEXITCODE
+    $idOut | ForEach-Object { Say "  $_" }
+    if ($idCode -ne 0) { Fail "the device on $Port is not the one in the identity record; nothing was written" }
+} finally {
+    Remove-Item -LiteralPath $macTmp, $flashTmp -Force -ErrorAction SilentlyContinue
+}
+Say 'PASS: device identity equals the record'
 # 4. Confirmation
 if (-not $Yes) {
     Write-Host ''
