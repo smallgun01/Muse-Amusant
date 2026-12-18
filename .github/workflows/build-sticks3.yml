@@ -2,8 +2,16 @@ name: Build Muse StickS3 firmware (no flash)
 
 on:
   workflow_dispatch:
+  # INVARIANT (AGENTS.md, invariants 1-2): this v1 build must not consume any path listed in
+  # paths-ignore below. Today it does not: it builds from the v1 SDK pin with the v1 patches
+  # (patches/*.patch), config/sdkconfig.muse-amusant-poc and scripts/Build-StickS3.ps1, and reads
+  # nothing under patches/v2, config/v2, scripts/v2, components/amusant, tests/v2 or tools/v2.
+  # EXPIRY: remove or narrow the matching paths-ignore entry in the SAME change that makes the v1
+  # build read (or copy, patch or test against) any of those paths; otherwise a change to that path
+  # could break the v1 build with no run to show it.
   # A run is skipped only when EVERY changed file matches paths-ignore (v2-only work);
   # a change to any other path still triggers the workflow, unchanged from before.
+  # v2 tests run in v2-host-tests.yml instead.
   pull_request:
     paths-ignore:
       - "patches/v2/**"
@@ -15,6 +23,7 @@ on:
       - "docs/v2/**"
       - "tools/v2/**"
       - "AGENTS.md"
+      - ".github/workflows/v2-host-tests.yml"
       - ".kiro/**"
   push:
     branches: [main]
@@ -28,6 +37,7 @@ on:
       - "docs/v2/**"
       - "tools/v2/**"
       - "AGENTS.md"
+      - ".github/workflows/v2-host-tests.yml"
       - ".kiro/**"
 
 concurrency:
