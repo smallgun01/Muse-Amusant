@@ -36,7 +36,7 @@ SIG_VERSION_RSA = 0x02
 # 2 reserved, image_digest[32], RSA-3072 key (776), signature[384], block_crc, 16 padding = 1216 B.
 SIG_DIGEST_OFF = 4
 SIG_CRC_OFF = 1196
-REPORT_SCHEMA = 2  # 2: signature CRC/digest checks. A later stacked PR that adds report fields bumps this with its own checks.
+REPORT_SCHEMA = 3  # 2: signature CRC/digest checks; 3: rmt / amusant_ir symbol counts and the amusant.ir word (IR core)
 
 
 # --------------------------------------------------------------------------- patches
@@ -206,6 +206,22 @@ MANIFEST_VARIANTS = tuple(load_manifest()["variants"])
 V2_VARIANT_SYMBOLS = {name: variant_symbols(load_manifest(), name) for name in MANIFEST_VARIANTS
                       if load_manifest()["variants"][name]["overlay_component"]}
 DIAG_SYMBOL = "CONFIG_AMUSANT_DIAG"
+IR_SYMBOL = "CONFIG_AMUSANT_IR"
+
+
+def variants_with(symbol: str) -> tuple[str, ...]:
+    """The variants whose overlay files turn `symbol` on (derived from the manifest, never typed)."""
+    return tuple(name for name, symbols in V2_VARIANT_SYMBOLS.items() if symbol in symbols)
+
+
+IR_VARIANTS = variants_with(IR_SYMBOL)
+# IR images are measurement images: the 5 V rail stays refused and RMT code stays out of IRAM.
+IR_ON_MUST_BE_OFF = [
+    "CONFIG_AMUSANT_IR_RAIL_ALLOWED",
+    "CONFIG_RMT_ENCODER_FUNC_IN_IRAM",
+    "CONFIG_RMT_TX_ISR_HANDLER_IN_IRAM",
+    "CONFIG_RMT_RX_ISR_HANDLER_IN_IRAM",
+]
 
 
 def check_config(cfg: dict[str, str], variant: str) -> list[str]:
@@ -233,6 +249,10 @@ def check_config(cfg: dict[str, str], variant: str) -> list[str]:
         want_on = V2_VARIANT_SYMBOLS[variant]
         if sorted(on) != sorted(want_on):
             problems.append(f"Amusant symbols on: {on}, want {want_on}")
+        if IR_SYMBOL in want_on:
+            for key in IR_ON_MUST_BE_OFF:
+                if is_on(cfg, key):
+                    problems.append(f"{key}=y is not allowed in the {variant} variant")
     else:
         problems.append(f"unknown variant {variant}")
     return problems
@@ -314,6 +334,9 @@ SYMBOL_PATTERNS = {
     "amusant": re.compile(r"^amusant_"),
     "wamr": re.compile(r"^(wasm_runtime_|wasm_|aot_|wamr_)"),
     "hid": re.compile(r"(^|_)(hid|hogp)(_|$)", re.IGNORECASE),
+    # The IR service, its board seam and the RMT driver must link only with CONFIG_AMUSANT_IR.
+    "amusant_ir": re.compile(r"^amusant_(ir|nec|lease|broker|board|record)_"),
+    "rmt": re.compile(r"^rmt_"),
 }
 
 
@@ -322,21 +345,25 @@ def symbol_counts(nm_output: str) -> dict[str, int]:
     return {k: sum(1 for n in names if p.search(n)) for k, p in SYMBOL_PATTERNS.items()}
 
 
-def link_problems(variant: str, counts: dict[str, int] | None, has_diag_word: bool) -> list[str]:
+def link_problems(variant: str, counts: dict[str, int] | None, has_diag_word: bool,
+                  has_ir_word: bool = False) -> list[str]:
     """Link-level rules (all fail the build): no WAMR and no BLE HID symbols in any variant (R7: G4 only);
     Amusant code only in a variant that turns an Amusant feature on, and the amusant.diag console word
-    only in a variant that turns CONFIG_AMUSANT_DIAG on."""
+    only in a variant that turns CONFIG_AMUSANT_DIAG on; IR service, board seam and RMT driver code and the
+    amusant.ir word only in a variant that turns CONFIG_AMUSANT_IR on. The rmt/amusant_ir counts are required
+    for such a variant and checked whenever present (reports before schema 3 lack them)."""
     if counts is None:
         return ["symbol counts missing (nm output required)"]
     problems = []
-    for key in ("amusant", "wamr", "hid"):
+    symbols = V2_VARIANT_SYMBOLS.get(variant, [])
+    ir_on = IR_SYMBOL in symbols
+    for key in ("amusant", "wamr", "hid") + (("amusant_ir", "rmt") if ir_on else ()):
         if key not in counts:
             problems.append(f"symbol count {key!r} missing")
     if counts.get("wamr", 0):
         problems.append(f"{counts['wamr']} WAMR symbols linked (MUSE_WASM_APPS is G4 only)")
     if counts.get("hid", 0):
         problems.append(f"{counts['hid']} BLE HID symbols linked (MUSE_GADGET_BLE_HID is G4 only)")
-    symbols = V2_VARIANT_SYMBOLS.get(variant, [])
     if DIAG_SYMBOL in symbols:
         if not counts.get("amusant", 0):
             problems.append(f"{variant} build links no amusant_* symbol")
@@ -347,6 +374,19 @@ def link_problems(variant: str, counts: dict[str, int] | None, has_diag_word: bo
             problems.append(f"{variant} build links {counts['amusant']} amusant_* symbols (feature off must link none)")
         if has_diag_word:
             problems.append(f"{variant} image contains the amusant.diag console word")
+    if ir_on:
+        if not counts.get("amusant_ir", 0):
+            problems.append(f"{variant} build links no IR service symbol")
+        if not counts.get("rmt", 0):
+            problems.append(f"{variant} build links no RMT driver symbol")
+        if not has_ir_word:
+            problems.append(f"{variant} image lacks the amusant.ir bench word")
+    else:
+        for key, what in (("amusant_ir", "IR service/board seam"), ("rmt", "RMT driver")):
+            if counts.get(key, 0):
+                problems.append(f"{variant} build links {counts[key]} {what} symbols (IR off must link none)")
+        if has_ir_word:
+            problems.append(f"{variant} image contains the amusant.ir bench word")
     return problems
 
 
@@ -407,10 +447,13 @@ def cmd_report(args) -> int:
         "config": {k: cfg.get(k) for k in [
             "CONFIG_HOMEHUB_OTA_ENABLED", "CONFIG_CAPABILITIES_REGISTRY",
             "CONFIG_MUSE_WASM_APPS", "CONFIG_MUSE_GADGET_BLE_HID", "CONFIG_MUSE_BMI270_DRIVER",
-            "CONFIG_AMUSANT", "CONFIG_AMUSANT_DIAG", "CONFIG_SECURE_BOOT",
+"CONFIG_AMUSANT", "CONFIG_AMUSANT_DIAG", "CONFIG_AMUSANT_IR", "CONFIG_AMUSANT_IR_BENCH",
+            "CONFIG_AMUSANT_IR_RAIL_ALLOWED", "CONFIG_RMT_ENCODER_FUNC_IN_IRAM", "CONFIG_RMT_TX_ISR_HANDLER_IN_IRAM",
+            "CONFIG_RMT_RX_ISR_HANDLER_IN_IRAM", "CONFIG_SECURE_BOOT",
             "CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT", "CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES",
             "CONFIG_APP_REPRODUCIBLE_BUILD"]},
         "bin_contains_amusant_diag_word": b"amusant.diag" in image,
+        "bin_contains_amusant_ir_word": b"amusant.ir" in image,
     }
     unsigned = app_bin.with_name(app_bin.stem + "-unsigned.bin")
     if unsigned.exists():
@@ -422,7 +465,8 @@ def cmd_report(args) -> int:
     report["symbol_counts"] = symbol_counts(out)
     report["signature_problems"] = signature_problems(report["signature_block"])
     report["link_problems"] = link_problems(args.variant, report["symbol_counts"],
-                                            report["bin_contains_amusant_diag_word"])
+                                            report["bin_contains_amusant_diag_word"],
+                                            report["bin_contains_amusant_ir_word"])
     Path(args.out).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report, indent=2))
     failed = [*report["config_problems"], *report["signature_problems"], *report["link_problems"]]

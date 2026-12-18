@@ -13,7 +13,8 @@
          Upstream   - pristine candidate (v2 seam patches reversed, overlay removed);
          FeatureOff - overlay component + seam patches, every Amusant feature off;
          Diag       - FeatureOff + CONFIG_AMUSANT_DIAG=y;
-       The variant set is whatever config/v2/sources.json declares (PR 1: exactly the three above); the
+         IrOn       - Diag + the G1 IR service and the wired bench word (EXT_5V rail NOT allowed);
+       The variant set is whatever config/v2/sources.json declares (this PR: the ones above); the
        script reads it at run time and refuses any other -Variant. A later stacked PR adds its variants to
        the manifest, the overlay files and the checks in one change.
        Seam patches are LF-normalized into a temp copy and checked against their

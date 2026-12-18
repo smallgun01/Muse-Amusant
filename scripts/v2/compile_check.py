@@ -29,8 +29,9 @@ CC_JSON = SDK / "build-amusant-v2" / "compile_commands.json"
 IDF = Path(os.environ.get("IDF_PATH", r"C:\esp\v6.0.3\esp-idf"))
 INC = (ROOT / "components" / "amusant" / "include").as_posix()
 NVS_INC = (IDF / "components" / "nvs_flash" / "include").as_posix()
-ALL_ON = "-DCONFIG_AMUSANT=1 -DCONFIG_AMUSANT_DIAG=1"
-COMPONENT_SOURCES = ("amusant_diag_format.c", "amusant_diag.c")
+ALL_ON = "-DCONFIG_AMUSANT=1 -DCONFIG_AMUSANT_DIAG=1 -DCONFIG_AMUSANT_IR=1 -DCONFIG_AMUSANT_IR_BENCH=1"
+COMPONENT_SOURCES = ("amusant_diag_format.c", "amusant_diag.c", "amusant_ir_esp.c", "amusant_ir_console.c",
+                     "amusant_nec.c", "amusant_lease.c", "amusant_ir.c", "amusant_broker.c")
 # (compile-command template, path under the SDK project) of the upstream files the seam patches touch.
 SEAM_FILES = (("main/muse_glue.c", "main/muse_glue.c"),)
 

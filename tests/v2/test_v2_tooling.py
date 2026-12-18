@@ -20,8 +20,8 @@ import json
 import re
 import shutil
 import struct
-import sys
 import subprocess
+import sys
 import tempfile
 import unittest
 import zlib
@@ -35,16 +35,28 @@ spec.loader.exec_module(v2)
 MANIFEST = json.loads((ROOT / "config" / "v2" / "sources.json").read_text(encoding="utf-8"))
 EVIDENCE = ROOT / ".cache" / "v2" / "evidence"
 SDK_PROJECT = ROOT / ".cache" / "v2" / "sdk" / "esp32"
-# PR 1 ships exactly one seam patch (0001, the Diag console word). Later stacked PRs add their patches,
-# variants, symbols and checks atomically; nothing for them is pre-declared here.
+# The v2 patch series at this stage: seams 0001-0003 (rules below). Each stacked PR adds its patches, variants,
+# symbols and checks together; nothing for a later PR is declared here.
 ALL_PATCHES = MANIFEST["seam_patches"]
 SEAM_PATCHES = ALL_PATCHES
 SEAM_ALLOWED_FILES = {
-    "esp32/main/CMakeLists.txt", "esp32/main/muse_glue.c",  # 0001: the amusant.diag console word
+    "esp32/main/CMakeLists.txt", "esp32/main/muse_glue.c",  # 0001, 0003: console words
+    # 0002: PMIC lock and the IR rail/amp seam, the speaker-write hook, the header requirement
+    "esp32/components/muse/CMakeLists.txt", "esp32/components/muse/boards/board_m5stack_sticks3.c",
+    "esp32/components/muse/muse_audio.c",
 }
-PR1_VARIANTS = {"Upstream", "FeatureOff", "Diag"}
+STAGE_VARIANTS = {"Upstream", "FeatureOff", "Diag", "IrOn"}
+STAGE_PATCHES = [
+    "patches/v2/0001-amusant-diag-console-seam.patch",
+    "patches/v2/0002-amusant-board-pmic-lock-ir-seam.patch",
+    "patches/v2/0003-amusant-ir-bench-console-seam.patch",
+]
+LATER_STAGE_VARIANTS = ("IrTools", "IrMuse", "Beta", "BetaRail")  # declared by a later stacked PR, never here
 SCRIPTS = {name: (ROOT / "scripts" / "v2" / name).read_text(encoding="utf-8")
            for name in ("Build-AmusantV2.ps1", "Invoke-AmusantBuildAwake.ps1")}
+
+
+KCONFIG_NAMES = set(re.findall(r"(?m)^    config (\w+)", (ROOT / "components" / "amusant" / "Kconfig").read_text(encoding="utf-8")))
 
 
 def patch_text(entry) -> str:
@@ -72,10 +84,10 @@ class ManifestTests(unittest.TestCase):
         self.assertFalse(MANIFEST["variants"]["Upstream"]["seam_patches"])
         self.assertFalse(MANIFEST["variants"]["Upstream"]["overlay_component"])
 
-    def test_pr1_variant_set(self):
-        """PR 1 supports exactly Upstream, FeatureOff and Diag; a later PR changes this set together with its code."""
-        self.assertEqual(set(MANIFEST["variants"]), PR1_VARIANTS)
-        self.assertEqual([e["file"] for e in ALL_PATCHES], ["patches/v2/0001-amusant-diag-console-seam.patch"])
+    def test_variant_set_and_patches_match_this_stage(self):
+        """Each stacked PR changes this set together with its code (sources.json, overlays, v2_tools rules, tests)."""
+        self.assertEqual(set(MANIFEST["variants"]), STAGE_VARIANTS)
+        self.assertEqual([e["file"] for e in ALL_PATCHES], STAGE_PATCHES)
 
 
 class VariantContractTests(unittest.TestCase):
@@ -86,13 +98,16 @@ class VariantContractTests(unittest.TestCase):
         self.assertEqual(set(v2.V2_VARIANT_SYMBOLS), set(MANIFEST["variants"]) - {"Upstream"})
         self.assertEqual(v2.V2_VARIANT_SYMBOLS["FeatureOff"], [])
         self.assertEqual(v2.V2_VARIANT_SYMBOLS["Diag"], ["CONFIG_AMUSANT", "CONFIG_AMUSANT_DIAG"])
+        for name, symbols in v2.V2_VARIANT_SYMBOLS.items():  # no symbol outside the Kconfig of this tree
+            for symbol in symbols:
+                self.assertIn(symbol[len("CONFIG_"):], KCONFIG_NAMES, f"{name}: {symbol}")
 
     def test_scripts_hard_code_no_variant_list(self):
         for name, text in SCRIPTS.items():
             self.assertFalse("ValidateSet" in text, f"{name}: the variant set must come from sources.json")
             self.assertTrue("sources.json" in text, name)
-            for gone in ("IrOn", "IrTools", "IrMuse", "BetaRail", "Beta "):
-                self.assertFalse(gone in text, f"{name}: variant {gone!r} is not part of this PR")
+            for gone in LATER_STAGE_VARIANTS:
+                self.assertFalse(re.search(rf"\b{gone}\b", text), f"{name}: variant {gone!r} is not part of this PR")
 
     def test_build_script_documents_exactly_the_manifest_variants(self):
         doc = SCRIPTS["Build-AmusantV2.ps1"].split("#>")[0]
@@ -109,14 +124,14 @@ class VariantContractTests(unittest.TestCase):
         self.assertTrue("$manifest.schema -ne 1" in SCRIPTS["Build-AmusantV2.ps1"])
 
     def test_unknown_variant_is_refused_by_the_tooling(self):
-        problems = v2.check_config(base_cfg(), "IrOn")
-        self.assertEqual(problems[-1], "unknown variant IrOn")
-        self.assertNotIn("IrOn", v2.MANIFEST_VARIANTS)
+        problems = v2.check_config(base_cfg(), "NoSuchVariant")
+        self.assertEqual(problems[-1], "unknown variant NoSuchVariant")
+        self.assertNotIn("NoSuchVariant", v2.MANIFEST_VARIANTS)
 
     @unittest.skipUnless(sys.platform == "win32" and shutil.which("powershell"), "Windows PowerShell 5.1 only (NOT RUN elsewhere)")
     def test_scripts_refuse_a_variant_not_in_the_manifest(self):
         for name in SCRIPTS:
-            for bad in ("IrOn", "BetaRail"):
+            for bad in ("NoSuchVariant",) + LATER_STAGE_VARIANTS:
                 r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
                                     str(ROOT / "scripts" / "v2" / name), "-Variant", bad],
                                    capture_output=True, text=True, timeout=120)
@@ -130,12 +145,16 @@ class VariantContractTests(unittest.TestCase):
         self.assertTrue(text.index("build.lock") < text.index("applied-prefix"), "lock must precede any tree change")
 
     def test_no_later_stage_contract_in_the_tooling(self):
+        """A stacked PR adds its own symbols, rules and sources together; nothing of a later PR is pre-declared."""
         tools = (ROOT / "scripts" / "v2" / "v2_tools.py").read_text(encoding="utf-8")
-        for gone in ("RAIL_ALLOWED", "BetaRail", "IR_VARIANTS", "0002", "0011", "AMUSANT_IR"):
+        for gone in ('STORE', 'AMUSANT_TOOLS', 'IR_MUSE', 'COMPANION', 'IrTools', 'IrMuse', 'Beta', '0004', '0005', '0006', '0007', '0011', 'amusant_store', 'amusant_tools', 'amusant_muse', 'muse_eleven', 'BETA_REQUIRED', 'CJK'):
             self.assertFalse(gone in tools, gone)
         text = (ROOT / "scripts" / "v2" / "compile_check.py").read_text(encoding="utf-8")
-        for gone in ("amusant_ir", "amusant_muse", "amusant_tools", "amusant_store", "amusant_broker", "AMUSANT_IR"):
+        for gone in ('amusant_muse', 'amusant_tools', 'amusant_store', 'AMUSANT_IR_STORE', 'AMUSANT_TOOLS', 'AMUSANT_IR_MUSE'):
             self.assertFalse(gone in text, f"compile_check.py: {gone}")
+        for entry in MANIFEST["variants"].values():
+            for later in LATER_STAGE_VARIANTS:
+                self.assertNotIn(later, entry["description"])
 
 
 class LineEndingTests(unittest.TestCase):
@@ -165,7 +184,6 @@ class FeatureOffSeamTests(unittest.TestCase):
             self.assertTrue(files)
             self.assertLessEqual(files, SEAM_ALLOWED_FILES, entry["file"])
 
-
     def test_registration_and_command_code_untouched(self):
         for entry in SEAM_PATCHES:
             text = patch_text(entry)
@@ -192,6 +210,20 @@ class FeatureOffSeamTests(unittest.TestCase):
                         self.fail(f"{path}: ungated added line: {line!r}")
                 self.assertEqual(depth, 0, path)
 
+    def test_cmake_seams_only_add_the_component(self):
+        """Requirements cannot depend on Kconfig, so CMake seams are unconditional: they may only
+        name the amusant component (headers only when every feature is off)."""
+        seen = set()
+        for entry in SEAM_PATCHES:
+            text = patch_text(entry)
+            for path in v2.patch_files(text):
+                if not path.endswith("CMakeLists.txt"):
+                    continue
+                seen.add(path)
+                added = [l.split("#")[0].strip() for l in v2.added_lines(text, path)]
+                for a in (a for a in added if a):
+                    self.assertRegex(a, r"^(amusant|list\(APPEND \w+ amusant\))$", f"{path}: {a!r}")
+        self.assertEqual(seen, {"esp32/main/CMakeLists.txt", "esp32/components/muse/CMakeLists.txt"})
 
     def test_kconfig_defaults_off(self):
         kconfig = (ROOT / "components" / "amusant" / "Kconfig").read_text(encoding="utf-8")
@@ -202,17 +234,7 @@ class FeatureOffSeamTests(unittest.TestCase):
             self.assertTrue(name.startswith("AMUSANT"), name)
             self.assertRegex(block, r"\n\s*default n\b", name)
             self.assertNotRegex(block, r"\n\s*select\s", f"{name} must not select other features yet")
-        self.assertEqual([b.split()[0] for b in blocks], ["AMUSANT", "AMUSANT_DIAG"])
-
-    def test_overlays(self):
-        base = v2.parse_sdkconfig((ROOT / "config" / "sdkconfig.muse-amusant-v2").read_text(encoding="utf-8"))
-        self.assertEqual([k for k, val in base.items() if k.startswith("CONFIG_AMUSANT") and val == "y"], [])
-        self.assertEqual(base.get("CONFIG_HOMEHUB_OTA_ENABLED"), "n")
-        diag = v2.parse_sdkconfig((ROOT / "config" / "sdkconfig.muse-amusant-v2-diag").read_text(encoding="utf-8"))
-        self.assertEqual(diag, {"CONFIG_AMUSANT": "y", "CONFIG_AMUSANT_DIAG": "y"})
-        merged = {**base, **diag}
-        self.assertEqual(sorted(k for k, val in merged.items() if k.startswith("CONFIG_AMUSANT") and val == "y"),
-                         sorted(v2.V2_VARIANT_SYMBOLS["Diag"]))
+        self.assertEqual([b.split()[0] for b in blocks], ['AMUSANT', 'AMUSANT_DIAG', 'AMUSANT_IR', 'AMUSANT_IR_RAIL_ALLOWED', 'AMUSANT_IR_BENCH'])
 
     def test_component_compiles_nothing_when_off(self):
         """Every source is added only inside an if(CONFIG_AMUSANT_...) block."""
@@ -229,9 +251,25 @@ class FeatureOffSeamTests(unittest.TestCase):
                 sources += 1
                 self.assertGreater(depth, 0, f"{src} is compiled with every Amusant feature off")
         self.assertEqual(depth, 0)
-        self.assertEqual(sources, 2)  # amusant_diag_format.c, amusant_diag.c
+        self.assertEqual(sources, 9)  # diag 2, IR 5, bench console 1 and its diag_format fallback 1
         on_disk = {p.name for p in (ROOT / "components" / "amusant").glob("*.c")}
         self.assertEqual(on_disk, set(re.findall(r'"([^"]+\.c)"', cmake)))
+
+    def test_overlays(self):
+        base = v2.parse_sdkconfig((ROOT / "config" / "sdkconfig.muse-amusant-v2").read_text(encoding="utf-8"))
+        self.assertEqual([k for k, val in base.items() if k.startswith("CONFIG_AMUSANT") and val == "y"], [])
+        self.assertEqual(base.get("CONFIG_HOMEHUB_OTA_ENABLED"), "n")
+        diag = v2.parse_sdkconfig((ROOT / "config" / "sdkconfig.muse-amusant-v2-diag").read_text(encoding="utf-8"))
+        self.assertEqual(diag, {"CONFIG_AMUSANT": "y", "CONFIG_AMUSANT_DIAG": "y"})
+        ir = v2.parse_sdkconfig((ROOT / "config" / "sdkconfig.muse-amusant-v2-ir").read_text(encoding="utf-8"))
+        self.assertEqual(sorted(k for k, val in ir.items() if k.startswith("CONFIG_AMUSANT") and val == "y"),
+                         sorted(v2.V2_VARIANT_SYMBOLS["IrOn"]))
+        for key in v2.IR_ON_MUST_BE_OFF:
+            self.assertEqual(ir.get(key), "n", f"{key} must be explicitly off in the IR overlay")
+        merged = {**base, **diag, **ir}
+        self.assertEqual(sorted(k for k, val in merged.items() if k.startswith("CONFIG_AMUSANT") and val == "y"),
+                         sorted(v2.V2_VARIANT_SYMBOLS["IrOn"]))
+        self.assertEqual(MANIFEST["variants"]["IrOn"]["extra_defaults"][-1], "config/sdkconfig.muse-amusant-v2-ir")
 
 
 def base_cfg(**extra) -> dict:
@@ -270,6 +308,15 @@ class ConfigCheckTests(unittest.TestCase):
     def test_token_must_be_empty(self):
         self.assertTrue(v2.check_config(base_cfg(CONFIG_GADGET_SDK_TOKEN='"mgst_x"'), "FeatureOff"))
 
+    def test_ir_on_variant(self):
+        on = {k: "y" for k in v2.V2_VARIANT_SYMBOLS["IrOn"]}
+        off = {"CONFIG_AMUSANT_IR_RAIL_ALLOWED": "n", "CONFIG_RMT_ENCODER_FUNC_IN_IRAM": "n",
+               "CONFIG_RMT_TX_ISR_HANDLER_IN_IRAM": "n", "CONFIG_RMT_RX_ISR_HANDLER_IN_IRAM": "n"}
+        self.assertEqual(v2.check_config(base_cfg(**on, **off), "IrOn"), [])
+        for key in v2.IR_ON_MUST_BE_OFF:  # the measurement image never allows the rail or IRAM RMT code
+            self.assertTrue(v2.check_config(base_cfg(**on, **dict(off, **{key: "y"})), "IrOn"), key)
+        self.assertTrue(v2.check_config(base_cfg(**on, **off), "Diag"))  # IR symbols on in Diag
+        self.assertTrue(v2.check_config(base_cfg(CONFIG_AMUSANT="y", CONFIG_AMUSANT_DIAG="y"), "IrOn"))
 
     def test_upstream_has_no_amusant_symbols(self):
         cfg = {k: v for k, v in base_cfg().items() if not k.startswith("CONFIG_AMUSANT")}
@@ -309,11 +356,6 @@ class ImageReportTests(unittest.TestCase):
         self.assertFalse(v2.signature_block(body + bytes(4096))["present"])
         self.assertFalse(v2.signature_block(body + b"\x00")["aligned_4k"])
 
-    def test_symbol_counts(self):
-        nm = ("4200a000 T amusant_diag_console\n4200b000 T wasm_runtime_init\n3fc90000 B s_hid_state\n"
-              "4200c000 T amusant_diag_format\n         U printf\n")
-        self.assertEqual(v2.symbol_counts(nm), {"amusant": 2, "wamr": 1, "hid": 1})
-
     def test_compare_components(self):
         a = {"x": {"abbrev_name": "liba.a", "size": 10, "memory_types": {"DIRAM": {"size": 4}}},
              "y": {"abbrev_name": "libb.a", "size": 5, "memory_types": {}}}
@@ -322,6 +364,14 @@ class ImageReportTests(unittest.TestCase):
         rows = v2.compare_components(v2.component_sizes(a), v2.component_sizes(b))
         self.assertEqual(rows, [("libc.a", 0, 7, 7), ("libb.a", 5, 0, -5)])
 
+    def test_symbol_counts(self):
+        nm = ("4200a000 T amusant_diag_console\n4200b000 T wasm_runtime_init\n3fc90000 B s_hid_state\n"
+              "4200c000 T amusant_ir_send\n4200d000 T amusant_board_rail_claim\n4200e000 T rmt_transmit\n"
+              "4200f000 T amusant_nec_decode\n         U printf\n")
+        self.assertEqual(v2.symbol_counts(nm), {"amusant": 4, "wamr": 1, "hid": 1, "amusant_ir": 3, "rmt": 1})
+        nm2 = "1 T amusant_ir_esp_submit\n2 T rmt_new_tx_channel\n3 T amusant_diag_format\n"
+        c = v2.symbol_counts(nm2)
+        self.assertEqual((c["amusant_ir"], c["rmt"], c["amusant"]), (1, 1, 2))
 
 def signed_image(body_len: int = 8192) -> bytearray:
     """A synthetic signed app: 4 KiB-aligned body + a sector whose first block has
@@ -365,6 +415,25 @@ class SignatureAndLinkCheckTests(unittest.TestCase):
             self.assertTrue(v2.link_problems(variant, dict(clean, amusant=3, wamr=1), True), variant)
             self.assertTrue(v2.link_problems(variant, dict(clean, amusant=3, hid=2), True), variant)
 
+    def test_ir_link_rules(self):
+        """With IR off no IR service, board seam or RMT code and no amusant.ir word; IrOn needs all."""
+        clean = {"amusant": 0, "wamr": 0, "hid": 0, "amusant_ir": 0, "rmt": 0}
+        ir_on = dict(clean, amusant=40, amusant_ir=30, rmt=12)
+        self.assertEqual(v2.link_problems("IrOn", ir_on, True, True), [])
+        self.assertEqual(v2.link_problems("Diag", dict(clean, amusant=5), True, False), [])
+        for variant in ("Upstream", "FeatureOff", "Diag"):
+            base = dict(clean, amusant=5) if variant == "Diag" else clean
+            self.assertTrue(v2.link_problems(variant, dict(base, rmt=1), variant == "Diag"), variant)
+            self.assertTrue(v2.link_problems(variant, dict(base, amusant_ir=1, amusant=base["amusant"] + 1),
+                                             variant == "Diag"), variant)
+            self.assertTrue(v2.link_problems(variant, base, variant == "Diag", True), variant)
+        self.assertTrue(v2.link_problems("IrOn", dict(ir_on, rmt=0), True, True))
+        self.assertTrue(v2.link_problems("IrOn", dict(ir_on, amusant_ir=0), True, True))
+        self.assertTrue(v2.link_problems("IrOn", ir_on, True, False))
+        self.assertTrue(v2.link_problems("IrOn", ir_on, False, True))
+        self.assertTrue(v2.link_problems("IrOn", {"amusant": 40, "wamr": 0, "hid": 0}, True, True))  # counts required
+        # A schema-2 summary (no rmt/amusant_ir keys) of an IR-off variant still passes.
+        self.assertEqual(v2.link_problems("FeatureOff", {"amusant": 0, "wamr": 0, "hid": 0}, False), [])
 
     def test_symbol_counts_are_required(self):
         self.assertEqual(v2.link_problems("FeatureOff", None, False), ["symbol counts missing (nm output required)"])
@@ -468,7 +537,7 @@ class SdkTreeGuardTests(unittest.TestCase):
         self.assertEqual(git(self.root, "diff", "--cached", "--name-only"), "")
 
     def test_applied_prefix_of_stacked_patches(self):
-        """Two patches touching adjacent lines of one file (as a later stacked seam can in
+        """Two patches touching adjacent lines of one file (like seams 0001 and 0003 in
         muse_glue.c): `git apply --reverse --check` of the first alone fails once the second
         is on, so the build entry counts the applied prefix by content instead."""
         self.apply_seam()
@@ -512,13 +581,95 @@ class PinnedSdkTreeTests(unittest.TestCase):
                 lf = Path(tmp) / (Path(entry["file"]).name + ".lf")
                 lf.write_bytes(v2.to_lf((ROOT / entry["file"]).read_bytes()))
                 lfs.append(lf)
-            prefix = v2.applied_prefix(sdk, lfs, [overlay])   # any leading run of the series
+            prefix = v2.applied_prefix(sdk, lfs, [overlay])   # any leading run of the seam series
             pristine = v2.sdk_tree_problems(sdk, [], [])
         self.assertTrue(prefix >= 0 or pristine == [],
                         f"SDK cache is neither the Upstream nor a patch-series state (prefix {prefix}): {pristine}")
 
 
+# --------------------------------------------------------------------------- ADR-6 board seam
+
+BOARD_FILE = SDK_PROJECT / "components" / "muse" / "boards" / "board_m5stack_sticks3.c"
+
+
+def c_functions(source: str) -> dict[str, str]:
+    """Top-level C function bodies by name (enough for the board file's plain style)."""
+    out = {}
+    for m in re.finditer(r"^(?:static\s+)?[\w\s\*]+?\b(\w+)\(([^;{)]*)\)\s*\{", source, flags=re.M):
+        out.setdefault(m.group(1), c_function_body(source, m.group(0)))  # first definition wins
+    return out
+
+
+class BoardSeamPatchTests(unittest.TestCase):
+    """Static evidence for ADR-6 in seam 0002 (no hardware): everything is gated on
+    CONFIG_AMUSANT_IR, the upstream RMW body becomes the raw variant only through the
+    gated macro, and the speaker hook sits in the shared write path."""
+
+    @classmethod
+    def setUpClass(cls):
+        entry = next(e for e in SEAM_PATCHES if "0002" in e["file"])
+        cls.text = patch_text(entry)
+        cls.board_added = v2.added_lines(cls.text, "esp32/components/muse/boards/board_m5stack_sticks3.c")
+
+    def test_lock_wraps_the_upstream_rmw(self):
+        added = "\n".join(self.board_added)
+        self.assertIn("#define pmic_update pmic_update_raw", added)
+        self.assertIn("#undef pmic_update", added)
+        self.assertLess(added.index("#define pmic_update pmic_update_raw"), added.index("#undef pmic_update"))
+        self.assertIn("xSemaphoreCreateMutexStatic(&s_pmic_lock_buf)", added)
+        self.assertNotIn("pmic_write(", added, "the seam never writes PMIC registers except through the RMW")
+
+    def test_audio_hook_in_the_shared_write_path(self):
+        added = v2.added_lines(self.text, "esp32/components/muse/muse_audio.c")
+        self.assertIn("    amusant_board_speaker_activity();   /* audio wins over an IR receive: the amp comes back on */",
+                      added)
+        self.assertEqual(sum("amusant_board_speaker_activity" in l for l in added), 1)
+
+
+@unittest.skipUnless(BOARD_FILE.exists() and "CONFIG_AMUSANT_IR" in BOARD_FILE.read_text(encoding="utf-8"),
+                     "pinned SDK not fetched or seam 0002 not applied in .cache/v2/sdk")
+class PatchedBoardFileTests(unittest.TestCase):
+    """The patched board file as built (IR on): every PMIC RMW is under the lock."""
+
+    @classmethod
+    def setUpClass(cls):
+        src = BOARD_FILE.read_text(encoding="utf-8")
+        # As compiled with CONFIG_AMUSANT_IR: the upstream body is named pmic_update_raw.
+        cls.src = src.replace("#define pmic_update pmic_update_raw", "")
+        cls.funcs = c_functions(cls.src)
+
+    def test_raw_rmw_only_under_the_lock(self):
+        raw_users = [n for n, b in self.funcs.items() if "pmic_update_raw(" in b]
+        self.assertIn("amusant_board_rail_claim", raw_users)
+        for name in raw_users:
+            body = self.funcs[name]
+            if name == "pmic_update":  # the locked wrapper itself
+                self.assertLess(body.index("pmic_lock()"), body.index("pmic_update_raw("))
+                continue
+            self.assertIn("pmic_lock()", body, f"{name} calls the raw RMW without the board lock")
+            self.assertLess(body.index("pmic_lock()"), body.index("pmic_update_raw("), name)
+            self.assertIn("pmic_unlock()", body, name)
+
+    def test_lock_exists_before_the_first_pmic_write_in_init(self):
+        body = self.funcs["init"]
+        self.assertLess(body.index("xSemaphoreCreateMutexStatic"), body.index("pmic_update("))
+
+    def test_boost_on_only_in_the_claim_after_the_topology_check(self):
+        on_users = [n for n, b in self.funcs.items() if "PMIC_PWR_5V_OUT, true" in b]
+        self.assertEqual(on_users, ["amusant_board_rail_claim"])
+        body = self.funcs["amusant_board_rail_claim"]
+        self.assertLess(body.index("PMIC_SRC_5VINOUT"), body.index("PMIC_PWR_5V_OUT, true"))
+        self.assertLess(body.index("cfg & PMIC_PWR_5V_OUT"), body.index("PMIC_PWR_5V_OUT, true"))
+        self.assertIn("ESP_ERR_NOT_ALLOWED", body)
+        self.assertIn("s_rail_fault = true", body)
+
+    def test_codec_amp_goes_through_the_arbiter(self):
+        self.assertIn("amp_from_codec(high)", self.funcs["pmic_gpio_set"])
+
+
 # --------------------------------------------------------------------------- wired-only console words
+
+C_STRING = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
 
 
 def c_function_body(source: str, signature: str) -> str:
@@ -547,20 +698,254 @@ def amusant_console_words() -> set[str]:
 class AmusantConsoleWordTests(unittest.TestCase):
     def test_words_are_declared_centrally(self):
         words = amusant_console_words()
-        self.assertEqual(words, {"amusant.diag"})
+        self.assertEqual(words, {"amusant.diag", "amusant.ir"})
         for path in (ROOT / "components" / "amusant").rglob("*.c"):
             text = re.sub(r'#define\s+AMUSANT_\w*_WORD\s+"[^"]+"', "", path.read_text(encoding="utf-8"))
             self.assertNotIn('"amusant.', text, f"{path.name}: console word literal outside an AMUSANT_*_WORD define")
 
     def test_every_console_handler_checks_the_wired_source(self):
         """Review condition 4: each Amusant console handler refuses lines that are not from the wired console task."""
-        handlers = {"amusant_diag.c": "bool amusant_diag_console("}
+        handlers = {"amusant_diag.c": "bool amusant_diag_console(", "amusant_ir_console.c": "bool amusant_ir_bench_console("}
         for name, sig in handlers.items():
             body = c_function_body((ROOT / "components" / "amusant" / name).read_text(encoding="utf-8"), sig)
             self.assertIn("amusant_diag_wired_source(", body, name)
             self.assertIn("pcTaskGetName(NULL)", body, name)
             self.assertIn("error wired-only", body, name)
             self.assertLess(body.index("amusant_diag_wired_source("), body.index("return true;"), name)
+
+    def test_rx_diag_is_wired_bench_only_and_prints_no_decoded_values(self):
+        """The rejected-capture diagnostic: bench gate, console-only output, raw levels and durations only."""
+        comp = ROOT / "components" / "amusant"
+        console = (comp / "amusant_ir_console.c").read_text(encoding="utf-8")
+        body = c_function_body(console, "void amusant_ir_bench_rx_diag(")
+        for bad in ("amusant_nec_decode", "->address", "->command", ".address", ".command", "fingerprint"):
+            self.assertNotIn(bad, body)
+        self.assertIn("RX_DIAG_SYMBOLS 12u", console)
+        self.assertIn("char buf[352]", body)
+        for name in ("amusant_ir_esp.c",):
+            text = (comp / name).read_text(encoding="utf-8")
+            hook = text.index(".rx_diag")
+            self.assertIn("#if CONFIG_AMUSANT_IR_BENCH", text[max(0, hook - 80):hook])
+        # only the bench console is built with the console file, and nothing sends the line anywhere else
+        self.assertIn('if(CONFIG_AMUSANT_IR_BENCH)\n    list(APPEND amusant_srcs "amusant_ir_console.c")',
+                      (comp / "CMakeLists.txt").read_text(encoding="utf-8").replace("\r\n", "\n"))
+        for other in ("amusant_broker.c",):
+            self.assertNotIn("rx_diag", (comp / other).read_text(encoding="utf-8"), other)
+
+    def test_seam_hooks_are_gated_per_feature(self):
+        glue = "\n".join(l for e in SEAM_PATCHES for l in v2.added_lines(patch_text(e), "esp32/main/muse_glue.c"))
+        self.assertIn("amusant_ir_bench_console(", glue)
+        self.assertIn("amusant_diag_console(", glue)
+        for entry in SEAM_PATCHES:
+            text = patch_text(entry)
+            lines = v2.added_lines(text, "esp32/main/muse_glue.c")
+            gate = None
+            for line in lines:
+                s = line.strip()
+                if s.startswith("#if CONFIG_AMUSANT_"):
+                    gate = s.split()[1]
+                elif s.startswith("#endif"):
+                    gate = None
+                elif "amusant_ir_bench_console(" in s:
+                    self.assertEqual(gate, "CONFIG_AMUSANT_IR_BENCH")
+                elif "amusant_diag_console(" in s:
+                    self.assertEqual(gate, "CONFIG_AMUSANT_DIAG")
+
+
+@unittest.skipUnless((SDK_PROJECT / "main" / "mg_glue.c").exists(), "pinned SDK not fetched (.cache/v2/sdk)")
+class IrRxPullUpAndSummaryTests(unittest.TestCase):
+    """rx2 fix: internal pull-up on the IR RX pin only, applied after the channel exists, restored on close;
+    one bounded wired-only summary per learn; the PMIC peek is read-only and under the board lock."""
+
+    comp = ROOT / "components" / "amusant"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.esp = (cls.comp / "amusant_ir_esp.c").read_text(encoding="utf-8")
+        cls.console = (cls.comp / "amusant_ir_console.c").read_text(encoding="utf-8")
+
+    def test_pull_up_on_rx_pin_only_after_channel_creation(self):
+        calls = re.findall(r"gpio_set_pull_mode\(([^,]+),", self.esp)
+        self.assertEqual(len(calls), 2, "one apply (open) and one restore (close)")
+        self.assertEqual(set(calls), {"AMUSANT_IR_RX_GPIO"})
+        self.assertNotIn("AMUSANT_IR_TX_GPIO", "".join(re.findall(r"gpio_(?:set_pull_mode|pullup_en)[^;]*;", self.esp)))
+        self.assertNotIn("gpio_pullup_en", self.esp)
+        body = c_function_body(self.esp, "static amusant_status_t port_rx_open(")
+        self.assertLess(body.index("rmt_new_rx_channel("), body.index("gpio_set_pull_mode(AMUSANT_IR_RX_GPIO, GPIO_PULLUP_ONLY)"))
+        self.assertLess(body.index("gpio_set_pull_mode("), body.index("rmt_enable("))
+
+    def test_pull_restored_in_close_after_channel_delete(self):
+        body = c_function_body(self.esp, "static void port_rx_close(")
+        self.assertLess(body.index("rmt_del_channel("), body.index("gpio_set_pull_mode(AMUSANT_IR_RX_GPIO"))
+        self.assertIn("s_rx_pull_applied = false", body)
+        self.assertIn("GPIO_FLOATING", body)
+        # every failed open goes through the same close
+        self.assertIn("port_rx_close(ctx)", c_function_body(self.esp, "static amusant_status_t port_rx_open("))
+
+    def test_summary_comes_from_the_service_for_every_source(self):
+        """rx3: the summary is the IR service's rx_summary hook (bench word and Tools UI alike), not the bench reply."""
+        reply = c_function_body(self.console, "static void on_reply(")
+        self.assertNotIn("summary(", reply.replace("per-learn summary comes", ""))
+        hook = self.esp.index(".rx_summary = amusant_ir_bench_rx_summary")
+        self.assertGreater(self.esp[:hook].rfind("#if CONFIG_AMUSANT_IR_BENCH"), self.esp[:hook].rfind("#endif"))
+        ir = (self.comp / "amusant_ir.c").read_text(encoding="utf-8")
+        self.assertEqual(ir.count("ir->port.rx_summary("), 1, "one call site (learn_summary)")
+        self.assertIn("learn_summary(ir, &s)", c_function_body(ir, "static amusant_status_t learn_end("))
+        self.assertIn("learn_summary(ir, &res)", c_function_body(ir, "static amusant_status_t learn_fail("))
+        begin = c_function_body(ir, "amusant_status_t amusant_ir_learn_begin(")
+        self.assertNotIn("return fail(", begin, "every failed start of a learn is summarized")
+        # the hook never gets the decoded frame
+        self.assertIn("memset(&s.frame, 0, sizeof(s.frame))", c_function_body(ir, "static amusant_status_t learn_end("))
+        for other in ("amusant_broker.c",):
+            self.assertNotIn("rx_summary", (self.comp / other).read_text(encoding="utf-8"), other)
+
+    def test_summary_is_bounded_and_decode_free(self):
+        body = c_function_body(self.console, "void amusant_ir_bench_rx_summary(")
+        for field in ("captures=", "rejects=", "pin_pre=", "pin_ms=[", "pin_open=", "pin_close=", "toggles=", "rmt_syms=",
+                      "settle_ms=", "settle_discards=", "settle_syms=", "settle_edges=", "pull_up=", "pad_pre=[pu:",
+                      "pad_rx=[pu:", "ext5v_open=", "ext5v_close=", "pwr_src_pre=", "pwr_src_open=", "cfg06_open=",
+                      '"pmic_pre"', '"pmic_open"', '"pmic_close"'):
+            self.assertIn(field, body)
+        self.assertIn("vout5_mv:", self.console)
+        self.assertIn("#define RX_SUMMARY_MAX 1024u", self.console)
+        self.assertIn("MALLOC_CAP_SPIRAM", body)
+        self.assertIn("heap_caps_free(buf)", body)
+        self.assertIn("cap -= 1; /* room for the newline */", body)
+        self.assertEqual(body.count("fputs("), 1, "one write per line")
+        for bad in ("amusant_nec_decode", "address", "command", "fingerprint", "res->frame"):
+            self.assertNotIn(bad, body)
+        # the per-learn reject counts restart for the next learn, whatever its source
+        self.assertLess(body.index("fputs("), body.index("s_rx_rejects = 0"))
+
+    def test_pmic_snapshot_is_read_only_under_the_lock_and_bench_gated(self):
+        entry = next(e for e in SEAM_PATCHES if "0002" in e["file"])
+        added = "\n".join(v2.added_lines(patch_text(entry), "esp32/components/muse/boards/board_m5stack_sticks3.c"))
+        self.assertNotIn("amusant_board_pmic_peek", added)
+        body = c_function_body(added, "esp_err_t amusant_board_pmic_snapshot(")
+        self.assertLess(body.index("pmic_lock()"), body.index("pmic_read("))
+        self.assertNotIn("pmic_update", body)
+        self.assertNotIn("pmic_write", body)
+        self.assertLess(body.rindex("pmic_read("), body.index("pmic_unlock()"))
+        self.assertIn("&& err == ESP_OK", body, "stops at the first failed read")
+        for reg in ("PMIC_PWR_SRC", "PMIC_PWR_CFG", "0x09", "PMIC_GPIO_DIR", "PMIC_GPIO_OUT", "PMIC_GPIO_OD", "0x16",
+                    "PMIC_VIN_MV", "0x26"):
+            self.assertIn(reg, body)
+        calls = list(re.finditer(r"amusant_board_pmic_snapshot\(", self.esp))
+        self.assertEqual(len(calls), 1, "one wrapper (pmic_snap)")
+        for m in [*calls, *re.finditer(r"pmic_snap\(", self.esp)]:
+            before = self.esp[:m.start()]
+            self.assertGreater(before.rfind("#if CONFIG_AMUSANT_IR_BENCH"), before.rfind("#endif"))
+
+    def test_rail_writes_unchanged_and_only_on_the_ir_rail_path(self):
+        """rx3 research: M5Unified's StickS3 setExtOutput() is one RMW of PWR_CFG bit 3, which is what the claim and
+        release already do; rx3 adds no PMIC write. The claim no longer sleeps (the IR binding settles)."""
+        entry = next(e for e in SEAM_PATCHES if "0002" in e["file"])
+        added = "\n".join(v2.added_lines(patch_text(entry), "esp32/components/muse/boards/board_m5stack_sticks3.c"))
+        claim = c_function_body(added, "esp_err_t amusant_board_rail_claim(")
+        self.assertNotIn("vTaskDelay", claim)
+        self.assertEqual(added.count("PMIC_PWR_5V_OUT, true"), 1)
+        release = c_function_body(added, "esp_err_t amusant_board_rail_release(")
+        self.assertLess(release.index("pmic_lock()"), release.index("PMIC_PWR_5V_OUT, false"))
+        self.assertNotIn("pmic_write(", added)
+        writers = [p.name for p in self.comp.rglob("*.c") if "amusant_board_rail_claim(" in p.read_text(encoding="utf-8")]
+        self.assertEqual(writers, ["amusant_ir_esp.c"])
+        self.assertIn("if(CONFIG_AMUSANT_IR)", (self.comp / "CMakeLists.txt").read_text(encoding="utf-8"))
+        # IR images (rail not allowed): the service policy refuses before any port call (host test: denied paths)
+        self.assertIn(".rail_allowed = IR_RAIL_ALLOWED", self.esp)
+        self.assertIn("#if CONFIG_AMUSANT_IR_RAIL_ALLOWED\n#define IR_RAIL_ALLOWED true", self.esp.replace("\r\n", "\n"))
+
+    def test_rx_settle_discards_and_rearms_and_rmt_matches_the_vendor_example(self):
+        self.assertIn("#define AMUSANT_IR_RX_SETTLE_MS 500u", (self.comp / "include" / "amusant_ir_esp.h").read_text(encoding="utf-8"))
+        self.assertIn("#define AMUSANT_IR_TX_SETTLE_MS 50u", (self.comp / "include" / "amusant_ir_esp.h").read_text(encoding="utf-8"))
+        self.assertIn("#define IR_RX_MEM_SYMBOLS 128u", self.esp)
+        self.assertIn("#define IR_RX_MIN_NS 1000u", self.esp)
+        self.assertIn("#define IR_RX_MAX_NS 20000000u", self.esp)
+        self.assertIn(".mem_block_symbols = IR_RX_MEM_SYMBOLS", c_function_body(self.esp, "static amusant_status_t port_rx_open("))
+        settle = c_function_body(self.esp, "static esp_err_t rx_settle(")
+        self.assertIn("AMUSANT_IR_RX_SETTLE_MS", settle)
+        self.assertIn("discarded: keep listening", settle)
+        self.assertNotIn("decode", settle)
+        self.assertLess(settle.index("rmt_disable("), settle.index("rmt_enable("), "a pending receive is stopped first")
+        self.assertIn("s_rx_done = false", settle[settle.index("rmt_enable("):])
+        opened = c_function_body(self.esp, "static amusant_status_t port_rx_open(")
+        self.assertLess(opened.index("rmt_enable("), opened.index("rx_settle()"))
+        self.assertLess(opened.index("gpio_set_pull_mode("), opened.index("rx_settle()"))
+        tx = c_function_body(self.esp, "static amusant_status_t port_tx_open(")
+        self.assertLess(tx.index("wait_after_rail(AMUSANT_IR_TX_SETTLE_MS)"), tx.index("rmt_new_tx_channel("))
+        # the pull-up and the settle are not bench-only; the diagnostics are
+        state = self.esp[self.esp.index("/* RMT: valid only between"):self.esp.index("uint32_t amusant_ir_esp_now_ms(")]
+        pull = state.index("static bool s_rx_pull_applied")
+        self.assertGreater(state.index("#if CONFIG_AMUSANT_IR_BENCH"), pull, "pull-up state is outside the bench gate")
+
+
+@unittest.skipUnless((SDK_PROJECT / "main" / "mg_glue.c").exists(), "pinned SDK not fetched (.cache/v2/sdk)")
+class BleAllowListTests(unittest.TestCase):
+    """Review condition 4: no Amusant console word may be reachable over BLE.
+
+    Upstream's ble_console() (Nordic UART bench lines, run on the NimBLE host with
+    muse_input_line_wireless() false) and ble_bench_input() (!IN words, queued to
+    the input task) pass allow-listed lines to the console hooks. An Amusant word
+    must match none of their exact or prefix entries."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.mg_glue = (SDK_PROJECT / "main" / "mg_glue.c").read_text(encoding="utf-8")
+        cls.muse_input = (SDK_PROJECT / "components" / "muse" / "muse_input.c").read_text(encoding="utf-8")
+
+    def allow_list_literals(self) -> dict[str, list[str]]:
+        out = {}
+        for sig in ("static bool ble_console(char *line)", "static int ble_bench_input(char *line)"):
+            out[sig] = C_STRING.findall(c_function_body(self.mg_glue, sig))
+            self.assertTrue(out[sig], sig)
+        return out
+
+    def test_allow_lists_parsed(self):
+        lits = self.allow_list_literals()
+        self.assertIn("ui.md5=", lits["static bool ble_console(char *line)"])
+        self.assertIn("session.ping", lits["static int ble_bench_input(char *line)"])
+        self.assertIn("tap=", lits["static int ble_bench_input(char *line)"])
+
+    def test_no_amusant_word_is_on_a_ble_allow_list(self):
+        words = amusant_console_words()
+        self.assertTrue(words)
+        # Whole bench lines too: a prefix entry must not admit "amusant.ir learn" either.
+        words |= {f"amusant.ir {sub}" for sub in ("status", "learn", "cancel", "send")}
+        for sig, literals in self.allow_list_literals().items():
+            for word in words:
+                for lit in literals:
+                    self.assertFalse(lit and (word == lit or word.startswith(lit)),
+                                     f"{word!r} matches {lit!r} in {sig}")
+
+    def test_console_line_callers_are_known(self):
+        """A new caller of muse_input_console_line() in a future pin needs review."""
+        callers = set()
+        tops = [p for p in SDK_PROJECT.iterdir() if p.is_dir() and not p.name.startswith(("build", "managed_components", "."))]
+        for top in tops:
+            for path in top.rglob("*.c"):
+                text = path.read_text(encoding="utf-8", errors="replace")
+                if re.search(r"\bmuse_input_console_line\s*\(", text):
+                    callers.add(path.relative_to(SDK_PROJECT).as_posix())
+        self.assertEqual(callers, {"main/mg_glue.c", "components/muse/muse_input.c",
+                                   "components_mosaico/muse_mosaico_iris/muse_mosaico_iris.c"})
+
+    def test_wired_console_task_name(self):
+        """The positive wired check compares the calling task with upstream's serial task."""
+        header = (ROOT / "components" / "amusant" / "include" / "amusant_diag.h").read_text(encoding="utf-8")
+        name = re.search(r'#define\s+AMUSANT_WIRED_CONSOLE_TASK\s+"([^"]+)"', header).group(1)
+        self.assertRegex(self.muse_input, r'xTaskCreate\(\s*serial_task\s*,\s*"' + re.escape(name) + '"')
+        self.assertEqual(len(re.findall(r'xTaskCreate[A-Za-z]*\([^,]+,\s*"' + re.escape(name) + '"', self.muse_input)), 1)
+        body = c_function_body(self.muse_input, "static void serial_task(void *arg)")
+        self.assertIn("console_command(line, whole)", body)
+        self.assertIn("MUSE_LINE_WIRED", body)
+        self.assertLessEqual(len(name), 15, "configMAX_TASK_NAME_LEN is 16 including NUL")
+
+
+# --------------------------------------------------------------------------- task 5: Tools seam, owner wipe, store sources
+
+AMUSANT_DIR = ROOT / "components" / "amusant"
+MENU_FILE = SDK_PROJECT / "components" / "muse" / "muse_menu.c"
+INPUT_FILE = SDK_PROJECT / "components" / "muse" / "muse_input.c"
+OWNER_FILE = SDK_PROJECT / "main" / "owner_data.c"
 
 
 # --------------------------------------------------------------------------- build output
@@ -581,7 +966,8 @@ class BuildEvidenceTests(unittest.TestCase):
         self.assertIn("symbol_counts", rep, "summary without nm symbol counts (nm is required)")
         self.assertEqual(rep["symbol_counts"]["wamr"], 0, "WAMR linked into core")
         self.assertEqual(rep["symbol_counts"]["hid"], 0, "BLE HID linked into core")
-        self.assertEqual(v2.link_problems(variant, rep["symbol_counts"], rep["bin_contains_amusant_diag_word"]), [])
+        self.assertEqual(v2.link_problems(variant, rep["symbol_counts"], rep["bin_contains_amusant_diag_word"],
+                                          rep.get("bin_contains_amusant_ir_word", False)), [])
 
     def check_schema2(self, variant):
         rep = evidence(variant)
@@ -615,6 +1001,30 @@ class BuildEvidenceTests(unittest.TestCase):
         self.assertTrue(rep["bin_contains_amusant_diag_word"])
         self.assertGreater(rep["symbol_counts"]["amusant"], 0)
 
+    @unittest.skipUnless(evidence("IrOn"), "IrOn build NOT RUN")
+    def test_ir_on_links_the_ir_service(self):
+        rep = evidence("IrOn")
+        self.check_common("IrOn", rep)
+        self.assertGreaterEqual(rep["report_schema"], 3)
+        self.assertTrue(rep["bin_contains_amusant_diag_word"] and rep["bin_contains_amusant_ir_word"])
+        self.assertGreater(rep["symbol_counts"]["amusant_ir"], 0)
+        self.assertGreater(rep["symbol_counts"]["rmt"], 0)
+        self.assertTrue(rep["meets_512kib_target"])
+        self.assertNotEqual(rep["config"]["CONFIG_AMUSANT_IR_RAIL_ALLOWED"], "y")
+        self.assertEqual(rep["link_problems"], [])
+
+    def test_ir_off_schema3_evidence_links_no_ir_code(self):
+        """Any IR-off summary written with schema 3 must show 0 IR service and 0 RMT symbols."""
+        checked = 0
+        for variant in ("Upstream", "FeatureOff", "Diag"):
+            rep = evidence(variant)
+            if rep and rep.get("report_schema", 1) >= 3:
+                checked += 1
+                self.assertEqual(rep["symbol_counts"]["amusant_ir"], 0, variant)
+                self.assertEqual(rep["symbol_counts"]["rmt"], 0, variant)
+                self.assertFalse(rep["bin_contains_amusant_ir_word"], variant)
+        if not checked:
+            self.skipTest("no IR-off build with report schema 3 yet")
 
     def test_upstream_signature_sector(self):
         self.check_schema2("Upstream")
@@ -624,6 +1034,7 @@ class BuildEvidenceTests(unittest.TestCase):
 
     def test_diag_signature_sector(self):
         self.check_schema2("Diag")
+
 
 
 if __name__ == "__main__":

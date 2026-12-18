@@ -45,7 +45,7 @@ One canonical strategy: **source overlay plus an ordered seam patch series**.
   that the checkout equals byte for byte (`v2_tools.py applied-prefix`);
   missing patches are applied in order, and the Upstream variant reverses
   them newest first. A checkout matching no prefix stops the script
-  (`build-g1-ir.md` (`build-g1-ir.md`, added in a later PR)).
+  ([`build-g1-ir.md`](build-g1-ir.md)).
 - Tree guard (content-based since the G0 close-out, review issue 3):
   `v2_tools.py check-sdk-tree` builds the expected tree in a throw-away
   index (HEAD, then `git apply --cached` of each applied LF seam patch) and

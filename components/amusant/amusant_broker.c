@@ -1,0 +1,312 @@
+/*
+ * Amusant v2: action broker (host-testable, no ESP-IDF).
+ * Compiled only with CONFIG_AMUSANT_IR (components/amusant/CMakeLists.txt).
+ */
+#include "amusant_broker.h"
+
+#include <string.h>
+
+static bool take(amusant_broker_t *b)
+{
+    return b->lk.lock ? b->lk.lock(b->lk.ctx) : true;
+}
+
+static void give(amusant_broker_t *b)
+{
+    if (b->lk.unlock) {
+        b->lk.unlock(b->lk.ctx);
+    }
+}
+
+static uint32_t now_ms(const amusant_broker_t *b)
+{
+    return b->ir->port.now_ms(b->ir->port.ctx);
+}
+
+void amusant_broker_init(amusant_broker_t *b, amusant_lock_port_t lk, amusant_ir_t *ir, amusant_record_port_t records,
+                         amusant_broker_policy_t policy)
+{
+    memset(b, 0, sizeof(*b));
+    b->lk = lk;
+    b->ir = ir;
+    b->records = records;
+    b->policy = policy;
+}
+
+bool amusant_record_id_valid(const char *id)
+{
+    if (!id) {
+        return false;
+    }
+    size_t n = 0;
+    for (; id[n]; n++) {
+        char c = id[n];
+        bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' ||
+                  c == '-';
+        if (!ok || n >= AMUSANT_RECORD_ID_MAX) {
+            return false;
+        }
+    }
+    return n > 0;
+}
+
+/* Source policy for each action (design: learning is local physical intent
+ * only; Muse needs the local opt-in and the current session; rules are G3). */
+static amusant_status_t source_allowed(const amusant_broker_t *b, const amusant_request_t *r)
+{
+    switch (r->source) {
+    case AMUSANT_SRC_LOCAL_UI:
+    case AMUSANT_SRC_BENCH:
+        return AMUSANT_OK;
+    case AMUSANT_SRC_MUSE:
+        if (r->kind != AMUSANT_ACT_IR_SEND || !b->policy.remote_enabled) {
+            return AMUSANT_DENIED;
+        }
+        return r->session_gen == b->session_gen ? AMUSANT_OK : AMUSANT_DENIED;
+    case AMUSANT_SRC_LOCAL_RULE:
+    default:
+        return AMUSANT_DENIED;
+    }
+}
+
+static bool id_in_use(const amusant_broker_t *b, uint32_t id)
+{
+    if (b->has_active && b->active.id == id) {
+        return true;
+    }
+    for (uint8_t i = 0; i < b->count; i++) {
+        if (b->q[(b->head + i) % AMUSANT_BROKER_QUEUE_CAP].id == id) {
+            return true;
+        }
+    }
+    return false;
+}
+
+amusant_status_t amusant_broker_submit(amusant_broker_t *b, const amusant_request_t *req)
+{
+    if (!b || !req || !req->done || (int)req->kind < 0 || req->kind >= AMUSANT_ACT_COUNT_ || (int)req->source < 0 ||
+        req->source >= AMUSANT_SRC_COUNT_) {
+        if (b) {
+            b->stats.rejected++;
+        }
+        return AMUSANT_INVALID;
+    }
+    amusant_status_t st = AMUSANT_OK;
+    if (!b->ir->policy.enabled) {
+        st = AMUSANT_UNSUPPORTED;
+    } else if (req->kind == AMUSANT_ACT_IR_LEARN &&
+               (req->arg.learn.timeout_ms < AMUSANT_IR_LEARN_TIMEOUT_MIN_MS ||
+                req->arg.learn.timeout_ms > AMUSANT_IR_LEARN_TIMEOUT_MAX_MS)) {
+        st = AMUSANT_INVALID;
+    } else if (req->kind == AMUSANT_ACT_IR_SEND &&
+               (memchr(req->arg.send.record_id, '\0', sizeof(req->arg.send.record_id)) == NULL ||
+                !amusant_record_id_valid(req->arg.send.record_id) || req->arg.send.repeats > AMUSANT_NEC_MAX_REPEATS)) {
+        st = AMUSANT_INVALID;
+    } else {
+        st = source_allowed(b, req);
+    }
+    if (st == AMUSANT_OK) {
+        uint32_t now = now_ms(b);
+        if (amusant_time_reached(now, req->expires_ms)) {
+            st = AMUSANT_TIMEOUT;
+        } else if (req->expires_ms - now > AMUSANT_REQUEST_MAX_WINDOW_MS) {
+            st = AMUSANT_INVALID;
+        }
+    }
+    if (st != AMUSANT_OK) {
+        b->stats.rejected++;
+        return st;
+    }
+    if (!take(b)) {
+        b->stats.rejected++;
+        return AMUSANT_BUSY;
+    }
+    if (b->count >= AMUSANT_BROKER_QUEUE_CAP || id_in_use(b, req->id)) {
+        st = AMUSANT_BUSY;
+    } else {
+        uint8_t slot = (uint8_t)((b->head + b->count) % AMUSANT_BROKER_QUEUE_CAP);
+        b->q[slot] = *req;
+        b->q_cancelled[slot] = false;
+        b->count++;
+        b->stats.accepted++;
+        st = AMUSANT_PENDING;
+    }
+    give(b);
+    if (st != AMUSANT_PENDING) {
+        b->stats.rejected++;
+    }
+    return st;
+}
+
+static void reply(amusant_broker_t *b, const amusant_request_t *r, amusant_status_t st,
+                  const amusant_ir_learn_result_t *learn)
+{
+    amusant_reply_t rep;
+    memset(&rep, 0, sizeof(rep));
+    rep.request_id = r->id;
+    rep.kind = r->kind;
+    rep.source = r->source;
+    rep.status = st;
+    rep.appliance_state_known = false;
+    if (learn) {
+        rep.rejected = learn->rejected;
+        rep.last_reject = learn->last_reject;
+        if (st == AMUSANT_OK) {
+            rep.frame = learn->frame;
+        }
+    }
+    b->stats.completed++;
+    r->done(r->done_ctx, &rep);
+}
+
+static void run_send(amusant_broker_t *b, const amusant_request_t *r)
+{
+    uint32_t now = now_ms(b);
+    if (b->tx_seen && (uint32_t)(now - b->last_tx_ms) < AMUSANT_IR_MIN_INTERVAL_MS) {
+        b->stats.rate_limited++;
+        reply(b, r, AMUSANT_BUSY, NULL);
+        return;
+    }
+    amusant_nec_frame_t frame;
+    memset(&frame, 0, sizeof(frame));
+    amusant_status_t st = AMUSANT_NOT_FOUND;
+    if (b->records.resolve) {
+        st = b->records.resolve(b->records.ctx, r->arg.send.record_id, r->source, &frame);
+    }
+    if (st == AMUSANT_OK && !amusant_nec_frame_valid(&frame)) {
+        st = AMUSANT_INVALID; /* a damaged record never reaches the driver */
+    }
+    if (st != AMUSANT_OK) {
+        reply(b, r, st, NULL);
+        return;
+    }
+    st = amusant_ir_send(b->ir, &frame, r->arg.send.repeats);
+    if (st == AMUSANT_SENT || st == AMUSANT_TIMEOUT || st == AMUSANT_IO_ERROR) {
+        b->tx_seen = true; /* something may have been on air: rate-limit from here */
+        b->last_tx_ms = now_ms(b);
+    }
+    reply(b, r, st, NULL);
+}
+
+bool amusant_broker_step(amusant_broker_t *b, uint32_t *wait_ms)
+{
+    uint32_t scratch;
+    if (!wait_ms) {
+        wait_ms = &scratch;
+    }
+    *wait_ms = 0;
+    if (b->has_active) {
+        amusant_ir_learn_result_t res;
+        amusant_status_t st = amusant_ir_learn_poll(b->ir, &res);
+        if (st == AMUSANT_PENDING) {
+            *wait_ms = AMUSANT_BROKER_POLL_MS;
+            return true;
+        }
+        amusant_request_t done = b->active;
+        /* Only the worker writes the active slot; the lock orders it against
+         * amusant_broker_cancel() readers. A lock timeout must not leave a
+         * finished learn marked active, so it is cleared either way. */
+        bool locked = take(b);
+        b->has_active = false;
+        if (locked) {
+            give(b);
+        }
+        if (st == AMUSANT_CANCELLED) {
+            b->stats.cancelled++;
+        }
+        reply(b, &done, st, &res);
+        return b->count > 0;
+    }
+    if (!take(b)) {
+        *wait_ms = AMUSANT_BROKER_POLL_MS;
+        return true;
+    }
+    if (b->count == 0) {
+        give(b);
+        return false;
+    }
+    uint8_t slot = b->head;
+    amusant_request_t r = b->q[slot];
+    bool cancelled = b->q_cancelled[slot];
+    b->head = (uint8_t)((b->head + 1) % AMUSANT_BROKER_QUEUE_CAP);
+    b->count--;
+    uint32_t gen = b->session_gen;
+    bool remote = b->policy.remote_enabled;
+    give(b);
+
+    if (cancelled) {
+        b->stats.cancelled++;
+        reply(b, &r, AMUSANT_CANCELLED, NULL);
+    } else if (amusant_time_reached(now_ms(b), r.expires_ms)) {
+        b->stats.expired++;
+        reply(b, &r, AMUSANT_TIMEOUT, NULL);
+    } else if (r.source == AMUSANT_SRC_MUSE && (r.session_gen != gen || !remote)) {
+        b->stats.stale++;
+        reply(b, &r, AMUSANT_DENIED, NULL); /* stale session or opt-in turned off: never executed */
+    } else if (r.kind == AMUSANT_ACT_IR_LEARN) {
+        amusant_status_t st = amusant_ir_learn_begin(b->ir, r.arg.learn.timeout_ms);
+        if (st == AMUSANT_PENDING) {
+            bool locked = take(b);
+            b->active = r;
+            b->has_active = true;
+            if (locked) {
+                give(b);
+            }
+            *wait_ms = AMUSANT_BROKER_POLL_MS;
+            return true;
+        }
+        reply(b, &r, st, NULL);
+    } else {
+        run_send(b, &r);
+    }
+    return b->count > 0 || b->has_active;
+}
+
+amusant_status_t amusant_broker_cancel(amusant_broker_t *b, uint32_t request_id)
+{
+    if (!take(b)) {
+        return AMUSANT_BUSY;
+    }
+    amusant_status_t st = AMUSANT_NOT_FOUND;
+    if (b->has_active && b->active.id == request_id) {
+        amusant_ir_cancel(b->ir);
+        st = AMUSANT_OK;
+    } else {
+        for (uint8_t i = 0; i < b->count; i++) {
+            uint8_t slot = (uint8_t)((b->head + i) % AMUSANT_BROKER_QUEUE_CAP);
+            if (b->q[slot].id == request_id) {
+                b->q_cancelled[slot] = true;
+                st = AMUSANT_OK;
+                break;
+            }
+        }
+    }
+    give(b);
+    return st;
+}
+
+void amusant_broker_session_changed(amusant_broker_t *b, uint32_t session_gen)
+{
+    if (take(b)) {
+        b->session_gen = session_gen;
+        give(b);
+    }
+}
+
+void amusant_broker_set_remote(amusant_broker_t *b, bool enabled)
+{
+    if (take(b)) {
+        b->policy.remote_enabled = enabled;
+        give(b);
+    }
+}
+
+bool amusant_broker_busy(amusant_broker_t *b)
+{
+    if (!take(b)) {
+        return true;
+    }
+    bool busy = b->count > 0 || b->has_active;
+    give(b);
+    return busy;
+}

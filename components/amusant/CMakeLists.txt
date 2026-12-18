@@ -10,9 +10,18 @@ set(amusant_srcs "")
 if(CONFIG_AMUSANT_DIAG)
     list(APPEND amusant_srcs "amusant_diag_format.c" "amusant_diag.c")
 endif()
+if(CONFIG_AMUSANT_IR)
+    list(APPEND amusant_srcs "amusant_nec.c" "amusant_lease.c" "amusant_ir.c" "amusant_broker.c" "amusant_ir_esp.c")
+endif()
+if(CONFIG_AMUSANT_IR_BENCH)
+    list(APPEND amusant_srcs "amusant_ir_console.c")
+    if(NOT CONFIG_AMUSANT_DIAG)
+        list(APPEND amusant_srcs "amusant_diag_format.c")   # amusant_diag_wired_source()
+    endif()
+endif()
 
 idf_component_register(
     SRCS ${amusant_srcs}
     INCLUDE_DIRS "include"
-    PRIV_REQUIRES esp_timer app_update bootloader_support esp_partition
+    PRIV_REQUIRES esp_timer app_update bootloader_support esp_partition esp_driver_rmt esp_driver_gpio
 )

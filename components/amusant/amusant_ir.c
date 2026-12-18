@@ -1,0 +1,278 @@
+/*
+ * Amusant v2: IR NEC service state machine (host-testable, no ESP-IDF).
+ * Compiled only with CONFIG_AMUSANT_IR (components/amusant/CMakeLists.txt).
+ */
+#include "amusant_ir.h"
+
+#include <string.h>
+
+#define LEARN_LEASES (AMUSANT_LEASE_IR_RX | AMUSANT_LEASE_RAIL_5V | AMUSANT_LEASE_AUDIO_EXCL)
+#define SEND_LEASES (AMUSANT_LEASE_IR_TX | AMUSANT_LEASE_RAIL_5V)
+
+void amusant_ir_init(amusant_ir_t *ir, const amusant_ir_port_t *port, amusant_lease_mgr_t *leases,
+                     amusant_ir_policy_t policy)
+{
+    memset(ir, 0, sizeof(*ir));
+    ir->port = *port;
+    ir->leases = leases;
+    ir->policy = policy;
+    ir->state = AMUSANT_IR_OFF;
+    ir->last_reject = AMUSANT_NEC_OK;
+}
+
+amusant_ir_state_t amusant_ir_state(const amusant_ir_t *ir)
+{
+    return ir->state;
+}
+
+const char *amusant_ir_state_name(amusant_ir_state_t s)
+{
+    switch (s) {
+    case AMUSANT_IR_OFF: return "off";
+    case AMUSANT_IR_ACQUIRING: return "acquiring";
+    case AMUSANT_IR_RX_LEARN: return "rx_learn";
+    case AMUSANT_IR_TX_SEND: return "tx_send";
+    case AMUSANT_IR_CLEANUP: return "cleanup";
+    }
+    return "invalid";
+}
+
+/* Undo what was acquired, newest first, each step exactly once. Never touches
+ * a resource this transaction did not acquire. */
+static void cleanup(amusant_ir_t *ir)
+{
+    ir->state = AMUSANT_IR_CLEANUP;
+    if (ir->have & AMUSANT_IR_HAVE_RX) {
+        ir->have &= ~(uint32_t)AMUSANT_IR_HAVE_RX;
+        ir->port.rx_close(ir->port.ctx);
+    }
+    if (ir->have & AMUSANT_IR_HAVE_TX) {
+        ir->have &= ~(uint32_t)AMUSANT_IR_HAVE_TX;
+        ir->port.tx_close(ir->port.ctx);
+    }
+    if (ir->have & AMUSANT_IR_HAVE_RAIL) {
+        ir->have &= ~(uint32_t)AMUSANT_IR_HAVE_RAIL;
+        ir->port.rail_release(ir->port.ctx);
+    }
+    if (ir->have & AMUSANT_IR_HAVE_AUDIO) {
+        ir->have &= ~(uint32_t)AMUSANT_IR_HAVE_AUDIO;
+        ir->port.audio_excl_end(ir->port.ctx);
+    }
+    if (ir->have & AMUSANT_IR_HAVE_LEASES) {
+        ir->have &= ~(uint32_t)AMUSANT_IR_HAVE_LEASES;
+        amusant_lease_release(ir->leases, ir->lease_mask, AMUSANT_OWNER_IR);
+        ir->lease_mask = 0;
+    }
+    ir->cancel = false;
+    ir->state = AMUSANT_IR_OFF;
+}
+
+/* Gates that need no hardware: checked before any port call. */
+static amusant_status_t admit(amusant_ir_t *ir, uint32_t lease_mask)
+{
+    if (!ir->policy.enabled) {
+        return AMUSANT_UNSUPPORTED;
+    }
+    if (!ir->policy.rail_allowed) {
+        return AMUSANT_DENIED; /* IR needs EXT_5V; the owner has not confirmed a safe topology */
+    }
+    if (ir->state != AMUSANT_IR_OFF) {
+        return AMUSANT_BUSY;
+    }
+    if (!amusant_lease_try(ir->leases, lease_mask, AMUSANT_OWNER_IR)) {
+        return AMUSANT_BUSY;
+    }
+    ir->lease_mask = lease_mask;
+    ir->have = AMUSANT_IR_HAVE_LEASES;
+    ir->state = AMUSANT_IR_ACQUIRING;
+    ir->cancel = false;
+    return AMUSANT_OK;
+}
+
+static amusant_status_t fail(amusant_ir_t *ir, amusant_status_t st)
+{
+    cleanup(ir);
+    return st;
+}
+
+/* The one bench summary of a learn, after everything was released (the hook reads the close-time samples). */
+static void learn_summary(amusant_ir_t *ir, const amusant_ir_learn_result_t *res)
+{
+    if (ir->port.rx_summary) {
+        ir->port.rx_summary(ir->port.ctx, res);
+    }
+}
+
+/* A learn that failed while acquiring (after admit): released, then summarized like any other learn. */
+static amusant_status_t learn_fail(amusant_ir_t *ir, amusant_status_t st)
+{
+    cleanup(ir);
+    amusant_ir_learn_result_t res;
+    memset(&res, 0, sizeof(res));
+    res.status = st;
+    res.last_reject = AMUSANT_NEC_OK;
+    learn_summary(ir, &res);
+    return st;
+}
+
+amusant_status_t amusant_ir_learn_begin(amusant_ir_t *ir, uint32_t timeout_ms)
+{
+    if (timeout_ms < AMUSANT_IR_LEARN_TIMEOUT_MIN_MS || timeout_ms > AMUSANT_IR_LEARN_TIMEOUT_MAX_MS) {
+        return AMUSANT_INVALID;
+    }
+    amusant_status_t st = admit(ir, LEARN_LEASES);
+    if (st != AMUSANT_OK) {
+        return st;
+    }
+    ir->rejected = 0;
+    ir->last_reject = AMUSANT_NEC_OK;
+    /* The amp must be off during RX (vendor note); audio that is playing wins. */
+    st = ir->port.audio_excl_begin(ir->port.ctx, &ir->audio_epoch);
+    if (st != AMUSANT_OK) {
+        return learn_fail(ir, st);
+    }
+    ir->have |= AMUSANT_IR_HAVE_AUDIO;
+    st = ir->port.rail_claim(ir->port.ctx);
+    if (st != AMUSANT_OK) {
+        return learn_fail(ir, st);
+    }
+    ir->have |= AMUSANT_IR_HAVE_RAIL;
+    st = ir->port.rx_open(ir->port.ctx); /* includes the receiver's power-up settle (ESP binding) */
+    if (st != AMUSANT_OK) {
+        return learn_fail(ir, st);
+    }
+    ir->have |= AMUSANT_IR_HAVE_RX;
+    st = ir->port.rx_arm(ir->port.ctx);
+    if (st != AMUSANT_OK) {
+        return learn_fail(ir, st);
+    }
+    ir->deadline_ms = ir->port.now_ms(ir->port.ctx) + timeout_ms;
+    ir->state = AMUSANT_IR_RX_LEARN;
+    return AMUSANT_PENDING;
+}
+
+static amusant_status_t learn_end(amusant_ir_t *ir, amusant_ir_learn_result_t *out, amusant_status_t st,
+                                  const amusant_nec_frame_t *frame)
+{
+    out->status = st;
+    out->rejected = ir->rejected;
+    out->last_reject = ir->last_reject;
+    if (st == AMUSANT_OK && frame) {
+        out->frame = *frame;
+        ir->stats.learn_ok++;
+    } else {
+        ir->stats.learn_failed++;
+    }
+    cleanup(ir);
+    amusant_ir_learn_result_t s = *out;
+    memset(&s.frame, 0, sizeof(s.frame)); /* the diagnostic never gets the decoded frame */
+    learn_summary(ir, &s);
+    return st;
+}
+
+amusant_status_t amusant_ir_learn_poll(amusant_ir_t *ir, amusant_ir_learn_result_t *out)
+{
+    amusant_ir_learn_result_t scratch;
+    if (!out) {
+        out = &scratch;
+    }
+    memset(out, 0, sizeof(*out));
+    if (ir->state != AMUSANT_IR_RX_LEARN) {
+        out->status = AMUSANT_INVALID;
+        return AMUSANT_INVALID; /* no learn session */
+    }
+    if (ir->cancel) {
+        return learn_end(ir, out, AMUSANT_CANCELLED, NULL);
+    }
+    if (ir->port.audio_preempted(ir->port.ctx, ir->audio_epoch)) {
+        return learn_end(ir, out, AMUSANT_PREEMPTED, NULL);
+    }
+    const uint32_t *words = NULL;
+    size_t n = 0;
+    amusant_status_t st = ir->port.rx_take(ir->port.ctx, &words, &n);
+    if (st == AMUSANT_PENDING) {
+        if (amusant_time_reached(ir->port.now_ms(ir->port.ctx), ir->deadline_ms)) {
+            return learn_end(ir, out, AMUSANT_TIMEOUT, NULL);
+        }
+        return AMUSANT_PENDING;
+    }
+    if (st != AMUSANT_OK) {
+        return learn_end(ir, out, AMUSANT_IO_ERROR, NULL);
+    }
+    amusant_ir_pulse_t pulses[AMUSANT_IR_RX_MAX_WORDS];
+    amusant_nec_result_t r = AMUSANT_NEC_OK;
+    size_t pairs = amusant_ir_rx_to_pulses(words, n, ir->policy.rx_mark_level, pulses, AMUSANT_IR_RX_MAX_WORDS, &r);
+    amusant_nec_frame_t frame;
+    if (r == AMUSANT_NEC_OK) {
+        r = amusant_nec_decode(pulses, pairs, &frame);
+    }
+    if (r == AMUSANT_NEC_OK && amusant_nec_frame_valid(&frame)) {
+        return learn_end(ir, out, AMUSANT_OK, &frame);
+    }
+    /* Not a learnable frame (repeat-only, noise, other protocol): keep
+     * listening, within the deadline and the capture bound. */
+    ir->rejected++;
+    ir->stats.rejected_captures++;
+    ir->last_reject = r;
+    ir->stats.last_reject = r;
+    if (ir->port.rx_diag) {
+        ir->port.rx_diag(ir->port.ctx, words, n, r);
+    }
+    if (ir->rejected >= AMUSANT_IR_LEARN_MAX_CAPTURES) {
+        return learn_end(ir, out, AMUSANT_INVALID, NULL);
+    }
+    if (amusant_time_reached(ir->port.now_ms(ir->port.ctx), ir->deadline_ms)) {
+        return learn_end(ir, out, AMUSANT_TIMEOUT, NULL);
+    }
+    if (ir->port.rx_arm(ir->port.ctx) != AMUSANT_OK) {
+        return learn_end(ir, out, AMUSANT_IO_ERROR, NULL);
+    }
+    return AMUSANT_PENDING;
+}
+
+void amusant_ir_cancel(amusant_ir_t *ir)
+{
+    if (ir->state == AMUSANT_IR_RX_LEARN || ir->state == AMUSANT_IR_ACQUIRING) {
+        ir->cancel = true;
+    }
+}
+
+amusant_status_t amusant_ir_send(amusant_ir_t *ir, const amusant_nec_frame_t *frame, unsigned repeats)
+{
+    uint32_t words[AMUSANT_IR_TX_MAX_WORDS];
+    if (!frame || !amusant_nec_frame_valid(frame) || repeats > AMUSANT_NEC_MAX_REPEATS) {
+        return AMUSANT_INVALID;
+    }
+    int n = amusant_nec_build_tx(frame, repeats, words, AMUSANT_IR_TX_MAX_WORDS);
+    if (n <= 0) {
+        return AMUSANT_INVALID;
+    }
+    amusant_status_t st = admit(ir, SEND_LEASES);
+    if (st != AMUSANT_OK) {
+        return st;
+    }
+    st = ir->port.rail_claim(ir->port.ctx);
+    if (st != AMUSANT_OK) {
+        ir->stats.send_failed++;
+        return fail(ir, st);
+    }
+    ir->have |= AMUSANT_IR_HAVE_RAIL;
+    st = ir->port.tx_open(ir->port.ctx);
+    if (st != AMUSANT_OK) {
+        ir->stats.send_failed++;
+        return fail(ir, st);
+    }
+    ir->have |= AMUSANT_IR_HAVE_TX;
+    ir->state = AMUSANT_IR_TX_SEND;
+    st = ir->port.tx_send(ir->port.ctx, words, (size_t)n, AMUSANT_IR_TX_TIMEOUT_MS);
+    if (st == AMUSANT_OK) {
+        st = AMUSANT_SENT;
+        ir->stats.sent++;
+    } else {
+        /* Partly on air is possible: report the driver error, never retry. */
+        st = (st == AMUSANT_TIMEOUT) ? AMUSANT_TIMEOUT : AMUSANT_IO_ERROR;
+        ir->stats.send_failed++;
+    }
+    cleanup(ir);
+    return st;
+}

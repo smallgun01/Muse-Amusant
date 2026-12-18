@@ -21,9 +21,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 INCLUDE = ROOT / "components" / "amusant" / "include"
-# The ESP-IDF-free sources (every test links all of them; the ESP binding amusant_diag.c is not host code).
+# The ESP-IDF-free sources (every test links all of them; the ESP bindings amusant_diag.c, amusant_ir_esp.c
+# and amusant_ir_console.c are not host code).
 SOURCES = [ROOT / "components" / "amusant" / name for name in (
-    "amusant_diag_format.c",)]
+    "amusant_diag_format.c", "amusant_nec.c", "amusant_lease.c", "amusant_ir.c", "amusant_broker.c")]
 TESTS = sorted((ROOT / "tests" / "v2").glob("*_test.c"))
 FLAGS = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Wformat=2", "-O1"]
 
