@@ -315,7 +315,7 @@ Design (requirement 2.1, 10.1):
   both allow-lists in the pinned SDK and fails if any `AMUSANT_*_WORD`
   matches an exact or prefix entry, pins the set of
   `muse_input_console_line()` callers, and checks the `muse_serial` task
-  name against the SDK. The refusal branch has run only in host tests
+  name against the SDK. In PR 1 these four cases are NOT RUN ([`gate-g0.md`](gate-g0.md) section 13.3). The refusal branch has run only in host tests
   (`test_wired_source`), not on the device.
 - Fields: schema `v`, `t_ms` (monotonic uptime), `reset`
   (`esp_reset_reason()` name), `link` (`off`/`disconnected`/`connected`
@@ -326,11 +326,11 @@ Design (requirement 2.1, 10.1):
   each with `free`, `largest`, `min` (minimum since boot). A heap type with
   no capacity, or an image that cannot be read, prints `null`.
 - Bounded: output limit `AMUSANT_DIAG_LINE_MAX` = 448 bytes incl. NUL; the
-  true worst case is **435 bytes** (440 bytes since G1 task 4 added the
-  `ir` flag name; still asserted exactly) (all flag and lease bits, every heap
+  true worst case is **435 bytes at the G0 close-out (historical)**; the PR 1 head's C
+  test asserts **440 bytes** (G1 task 4 added the `ir` flag name to the shared formatter; still within the cap) (all flag and lease bits, every heap
   field `UINT32_MAX`, `uptime` `UINT64_MAX`, `cpu_lockup`, `disconnected`,
   and all three app fields at 10 digits: `len` 1,000,000,000, `slot`
-  `UINT32_MAX`, `free` 3,294,967,295). The C test asserts exactly 435 and
+  `UINT32_MAX`, `free` 3,294,967,295). The G0 close-out C test asserted exactly 435 (the PR 1 head asserts 440) and
   checks that no neighbouring app-field combination is longer. The earlier
   figure of 426 bytes (task 2) was wrong: it used `len` 0 (one digit), as
   the independent review found. Margin: 12 bytes plus the NUL. A too-small buffer
@@ -371,6 +371,7 @@ is allocated.
 | Diagnostic code in the real firmware build | `Build-AmusantV2.ps1 -Variant Diag` | PASS: `amusant_diag.c` and `amusant_diag_format.c` compiled and linked with the firmware flags; 0 warnings in `components/amusant/` or `main/muse_glue.c` (169 warnings in both FeatureOff and Diag, all upstream, mostly LVGL deprecations); 3 `amusant_*` symbols and the `amusant.diag` word present. G0 close-out rebuild: PASS, 5 `amusant_*` symbols, stricter checks passed (section 4) |
 | G0 close-out re-run (after review fixes 1-5), Python | `python -m unittest discover -s tests/v2 -p "test_*.py" -v` | PASS: 52 tests, OK, 2 skipped (Upstream and FeatureOff signature CRC/digest: evidence predates report schema 2, not rebuilt). New: `SignatureAndLinkCheckTests`, `SdkTreeGuardTests` (scratch git repository: foreign hunk in a seam file, edit outside, deletion, untracked files, unapplicable patch, real index untouched), `PinnedSdkTreeTests`, `AmusantConsoleWordTests`, `BleAllowListTests`; build-evidence tests now fail, not skip, without symbol counts and assert HID 0 |
 | G0 close-out re-run, C | `python tests/v2/run_host_c_tests.py` (WinLibs gcc 16.2.0 on PATH) | PASS: 10 test functions, 59,305 checks, 0 failures; worst-case snapshot 435 bytes (asserted exactly); new `test_no_longer_app_combination`, `test_signed_app_len`, `test_wired_source` |
+| PR 1 head (2026-12-18) | see [`gate-g0.md`](gate-g0.md) section 13.3 | Python 97 discovered (89 pass, 8 skip without a cache; 91 / 6 with a stage-matched cache; 95 / 2 with the earlier summaries); host C: 10 test functions, 59,835 checks, worst case 440 B. `BleAllowListTests` NOT RUN. The rows above are historical G0 close-out results |
 | v1 Python regressions in `tests/` | not run | NOT RUN (v1 unchanged; they need a v1-pin SDK checkout) |
 
 ## 8. Requirement status for task 2
@@ -410,3 +411,31 @@ is allocated.
    the CRs (`file(WRITE)`/`configure_file` in `cmake/device_guide.cmake`
    under CMake 4.0.3 on Windows) was not isolated. Decide in task 6 (which
    edits the guide) whether to normalize it in a seam patch.
+## 10. Evidence provenance and reproduction (PR 1, review round 1)
+The tables in sections 4 and 7 are results of builds and test runs on the pre-publication branch, before PR 1 existed.
+Where each came from, and what is true of the PR 1 head, is in [`gate-g0.md`](gate-g0.md) section 13.3. In short: no firmware
+was built from the PR 1 head (NOT RUN, commands in that section); the nearest build is the G0 close-out Diag rebuild
+(working tree later committed as `b70115d`); the PR 1 Python suite discovers 97 tests (89 pass and 8 skip with no SDK
+cache, 95 pass and 2 skip with a cache and the earlier summaries); the C test asserts a 440-byte worst-case snapshot, not
+the historical 435. `BleAllowListTests` is NOT RUN in PR 1.
+## 11. Changing a pin
+`config/v2/sources.json` (`schema: 1`) is the only place the pins live. `Build-AmusantV2.ps1` and `v2_tools.py` refuse a
+manifest whose `schema` they do not support. To move a pin, do all of this in one PR and say so in its description:
+1. `sdk.commit`: set the new muse-gadget-sdk commit. Fetch it into a clean `.cache/v2/sdk` and run
+   `git apply --check` for every seam patch. Rework a patch that no longer applies.
+2. `idf.version` and `idf.commit`: take them from the upstream `esp32.yml` at the new SDK commit; update `docs/v2/toolchain.md`.
+3. `seam_patches[].sha256_lf`: recompute for every changed patch (`python scripts/v2/v2_tools.py lf <patch> <scratch>`
+   prints it). The hash is over the LF bytes, so a CRLF checkout gives the same value.
+4. `config/v2/dependencies.lock`: delete it, build once, review and commit the regenerated file.
+5. Update the pinned values asserted in `ManifestTests.test_pins` (the test pins them on purpose), rebuild every variant in the manifest and
+   refresh the size and hash tables in this document.
+6. A change of the manifest structure raises `schema`, and `Build-AmusantV2.ps1`, `v2_tools.py` and the tests change in the same PR.
+## 12. Host tools and the build lock
+- Host C compiler for `tests/v2/run_host_c_tests.py`: WinLibs GCC 16.2.0 locally (see [`toolchain.md`](toolchain.md) section 7a); CI uses
+  the `gcc` of `ubuntu-24.04`. The runner prints the compiler path and version first, so each log records it.
+- Firmware toolchain: ESP-IDF v6.0.3 at the pinned commit. Each build's `build-info.txt` records the repository HEAD and tracked changes,
+  the `xtensa-esp32s3-elf-gcc`, Python and ccache versions, next to the SDK and IDF pins.
+- One build at a time: `Build-AmusantV2.ps1` takes an exclusive lock on `.cache/v2/build.lock` for the whole run (released by the OS if
+  the process dies) and writes `.cache/v2/prepare.marker` before it changes the SDK tree; the marker is removed only after the post-preparation
+  tree guard passes. A second build is refused. A marker left by a crashed run is reported, and the existing content guard
+  decides whether the tree can be reused (it never touches an unknown state).

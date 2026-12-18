@@ -98,6 +98,16 @@ overlays, `.github/`, both READMEs, `NOTICE`, `LICENSE`, `licenses/`,
 the v2 prefixes above differs from `main`. The v1 patch blob IDs equal
 those in [`foundation-audit.md`](foundation-audit.md) section 3.
 
+> **Historical snapshot (note added 2026-12-18, PR 1 review round 1).** The two paragraphs above describe the
+> pre-publication branch `feat/jellii-unleashed` at the G0 close-out (2026-12-14). They are not true of PR 1
+> (`pr/v2-1-foundation`, compared with `main` at `32256b6`): that PR also changes five files at the v1 boundary,
+> listed in `AGENTS.md` invariant 1: `.github/workflows/build-sticks3.yml` (`paths-ignore` for v2 paths plus the
+> invariant and its expiry as a comment), `.github/workflows/docs-check.yml` (the whitespace check excludes `*.patch`),
+> `README.md` and `README.zh-TW.md` (a three-line v2 note) and `.gitignore` (`.cache/`). It adds one new workflow,
+> `.github/workflows/v2-host-tests.yml`. The v1 build inputs themselves (`scripts/Build-StickS3.ps1`,
+> `patches/sticks3-*.patch`, the v1 `config/sdkconfig.muse-amusant-*` overlays) are unchanged, and no v1 source file
+> differs from `main`.
+
 Uncommitted when this report was written: `.kiro/specs/jellii-unleashed/tasks.md`
 and `tasks.meta.json` (task status marks), and untracked
 `scripts/v2/__pycache__/`, `tests/v2/__pycache__/` from test runs.
@@ -184,6 +194,8 @@ default RTS reset left the chip in ROM download mode
 | Close-out: Diag rebuild | `Build-AmusantV2.ps1 -Variant Diag` | PASS with the stricter checks; signed 2,297,856 B, SHA-256 `0e003e94...a87c61` ([`build-baseline.md`](build-baseline.md) section 4, close-out rebuild). Not flashed; the device runs the earlier Diag image `880a36ee...` |
 | Firmware builds | not re-run (doc-only task) | Results from [`build-baseline.md`](build-baseline.md) section 4: all three PASS |
 | v1 Python regressions in `tests/` | not run | NOT RUN (v1 unchanged; need a v1-pin SDK checkout) |
+
+The rows above are historical G0 close-out results (29 and 52 tests, 435 B); the figures for the PR 1 head are in section 13.3.
 
 ## 4. Signed binary and partition budget (VERIFIED)
 
@@ -412,7 +424,7 @@ Owner command (close every serial listener first; the script asks for a
 typed `WRITE`):
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\v2\restore\Restore-Image.ps1 -Image <backup.bin> -ExpectedSha256 <sha256>
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\v2\restore\Restore-Image.ps1 -Image <backup.bin> -ExpectedSha256 <sha256> -IdentityFile <BACKUP_DIR>\device-identity.json
 ```
 
 The script and its `check_image.py` are committed under
@@ -669,7 +681,7 @@ diff.
 | 1 | Owner records the 2.3 and 2.2 decisions; G1 features report DMA deltas against 29,523 B and keep the Link reserve | DONE: section 12.3 decisions 1 and 2 |
 | 2 | Correct the evidence: 2.1 row (`app.len` unsigned, VERIFIED from IDF source, or fix the field); worst case 435 B; INFERRED label on the DMA attribution in §12.2 item 3; evidence basis on the 1.3 and 10.4 rows | DONE: field fixed in code and the deviation recorded in the 2.1 row; 435 B in sections 3.5, 11 and [`build-baseline.md`](build-baseline.md) §6; INFERRED in §6.2 and §12.2 item 3; 1.3 "build + static only", 10.4 "approvals OWNER-REPORTED" |
 | 3 | Move or preserve `Restore-Image.ps1` and `check_image.py` outside the `.cache/v2/` cleanup target before cleanup and before the G1 pre-flash review | DONE: moved to `scripts/v2/restore/` before the cleanup ([`restore-test.md`](restore-test.md) §5.1) |
-| 4 | Before task 4 adds any Amusant console word: static BLE allow-list test, or a positive wired-source signal | DONE, both: `BleAllowListTests` and `amusant_diag_wired_source()` (calling task must be `muse_serial`) |
+| 4 | Before task 4 adds any Amusant console word: static BLE allow-list test, or a positive wired-source signal | DONE at the G0 close-out on the pre-publication tree, both: `BleAllowListTests` (**NOT RUN in PR 1**, section 13.3) and `amusant_diag_wired_source()` (calling task must be `muse_serial`) |
 | 5 | Before any G1 hardware step: EXT_5V topology, GPIO46 strapping, ADR-6 PMIC lock before any write to 0x06 | OPEN: entry criteria for the G1 pre-flash review (section 12.3 decision 7) |
 
 ### 13.2 Review issues
@@ -680,9 +692,9 @@ diff.
 | 2 Worst-case test misses the real maximum | FIXED: worst case uses 10-digit `len`/`slot`/`free`, asserts exactly 435 B; `test_no_longer_app_combination`; docs corrected |
 | 3 SDK tree guard is name-based | FIXED: `v2_tools.py check-sdk-tree` compares content against a throw-away index of HEAD plus the LF seam patches and refuses untracked files outside the overlay; runs before and after preparation; `SdkTreeGuardTests` on a scratch repository |
 | 4 Link-level checks not enforced | FIXED: `report` fails on a missing/invalid signature sector (magic, version, CRC32, image digest), any WAMR or HID symbol, and Amusant code or the console word in the wrong variant; `--nm` required and checked at start; evidence tests fail without symbol counts and assert HID 0 |
-| 5 Wired-only rests on a negative flag | FIXED: positive task check plus `BleAllowListTests` (both allow-lists parsed from the pinned SDK, console-line callers pinned, `muse_serial` name checked). Refusal path host-tested only |
+| 5 Wired-only rests on a negative flag | FIXED: positive task check plus `BleAllowListTests` (NOT RUN in PR 1, section 13.3; both allow-lists parsed from the pinned SDK, console-line callers pinned, `muse_serial` name checked). Refusal path host-tested only |
 | 6 Rollback script in the cleanup target | FIXED: condition 3 |
-| 7 Build-entry guards undemonstrated | PARTLY: the tree-guard logic is unit-tested on a real scratch repository, and the close-out Diag rebuild exercised the fingerprint wipe (new inputs) and both guard passes. A PowerShell-level `-PrepareOnly` negative run on a scratch clone (dirty refusal, Upstream reverse, marker guard) NOT RUN |
+| 7 Build-entry guards undemonstrated | PARTLY: the tree-guard logic is unit-tested on a real scratch repository, and the close-out Diag rebuild exercised the fingerprint wipe (new inputs) and both guard passes. A PowerShell-level `-PrepareOnly` negative run on a scratch clone (dirty refusal, Upstream reverse, marker guard) NOT RUN at G0; partly run in PR 1 review round 2, section 13.3 |
 | 8 Evidence wording | FIXED: condition 2; stable-idle note and missing three-repeat method in section 6.2 |
 | 9 `__pycache__` not ignored | FIXED: `__pycache__/` in `.gitignore` (owner-approved) |
 | 10 Fingerprint and lock drift | FIXED: fingerprint adds the overlay `Kconfig`, seam patch hashes and the lock; post-build lock comparison fails the build if the lock was rewritten |
@@ -691,6 +703,47 @@ diff.
 | 13 Kiro metadata committed | DECIDED: owner decision 6 (commit). The docs still contain the local profile path and `COM5`; accepted as non-identifying for a local-only branch, revisit before any push |
 | 14 Sanitizing scan not reproducible | NOT DONE: the scanners stay git-ignored because they embed the private value lists; a committed generic-pattern scanner is deferred |
 
+### 13.3 PR 1 evidence map (added 2026-12-18, review round 1; items R1-6 and the Should Fix list)
+The figures in sections 3.5, 4, 11 and 13.1 are historical results of the G0 close-out on the pre-publication tree
+(29 and 52 Python tests; worst-case snapshot 435 B). This section states what is true of the PR 1 head itself.
+Author-local runs on Windows, clean `powershell -NoProfile`, host compiler WinLibs GCC 16.2.0
+(`python tests/v2/run_host_c_tests.py` prints the compiler path and version on its first line), 2026-12-18.
+| Check | Result for the PR 1 head |
+|---|---|
+| `python -m unittest discover -s tests/v2 -p "test_*.py" -v` | **97 tests discovered.** Without any SDK cache: 89 pass, 8 skip (the skips say "pinned SDK not fetched" or "build NOT RUN"). With a stage-matched SDK cache (pristine pinned SDK, seam 0001 and overlay applied by `Build-AmusantV2.ps1 -PrepareOnly`): 91 pass, 6 skip (the six build-evidence tests, "build NOT RUN"). With the cache and the `summary.json` files of the earlier Upstream, FeatureOff and Diag builds copied in: 95 pass, 2 skip (Upstream and FeatureOff signature CRC/digest: those summaries predate report schema 2) |
+| `BleAllowListTests` (4 cases) | **NOT RUN in PR 1.** The cases are not part of this PR's tests (they check the upstream BLE allow-lists in the pinned SDK against the Amusant console words; they ran in the G0 close-out on the pre-publication tree: [`build-baseline.md`](build-baseline.md) section 7). They return with the stacked PRs. What PR 1 does run for the `amusant.diag` word: the wired-only handler check (`AmusantConsoleWordTests`), the seam-gating checks and the host C tests of `amusant_diag_wired_source()` |
+| `python tests/v2/run_host_c_tests.py` | 1 test program, 10 test functions, 59,835 checks, 0 failures; **worst-case snapshot 440 B of 448** (the `ir` flag name of G1 task 4 is part of the shared formatter). The 435 B figure is the G0 close-out value and no longer what this head asserts |
+| `python scripts/v2/scan_secrets.py --all` | needs the private list; exits 2 without it (R1-1). With the list: PASS. `--all --generic-only`: PASS (generic only; private list NOT RUN) |
+| Firmware builds of the PR 1 head | **NOT RUN (independent PR 1 builds).** See the table and commands below |
+| `compile_check.py`, `Restore-Image.ps1` on a device, `Get-DeviceIdentity.ps1` on a device | NOT RUN (need a build tree or a device; no device access in this round) |
+| `Build-AmusantV2.ps1 -PrepareOnly` (Diag, FeatureOff, Upstream, Diag) with the new lock and marker | PASS on a scratch copy of the pinned SDK in a separate worktree: tree guard PASS before and after each step; a second build while the lock is held is refused; a leftover `prepare.marker` is reported and cleared after a successful preparation; a stale `build.lock` file does not block; a foreign edit in the SDK tree is refused. No firmware was built |
+Firmware builds that exist (all on the pre-publication branch `feat/jellii-unleashed`; none is a build of the PR 1 head):
+| Build | When (+08:00) | Source tree at build time | Seams in the tree | What it shows |
+|---|---|---|---|---|
+| Upstream | 2026-12-13 14:11 | working tree of task 2, committed 15:19 as `31bcce3` | none | the unmodified candidate: 2,297,856 B signed, 1,724.0 KiB free. `summary.json` is report schema 1 |
+| FeatureOff | 2026-12-13 14:46 | same | 0001 | 0 `amusant_*`, 0 WAMR, 0 HID symbols; no `amusant.diag` bytes. Report schema 1 |
+| Diag (task 2) | 2026-12-13 | same, flashed in phase B1 (`880a36ee...`) | 0001 | 3 `amusant_*` symbols and the word present |
+| Diag (G0 close-out) | 2026-12-14 15:29:53 | `c9aa41a` plus the review fixes, committed 16:38 as `b70115d` and `acd1707` | 0001 only | the strictest check set (report schema 2): 5 `amusant_*` symbols, signature CRC and digest OK, 2,297,856 B signed, SHA-256 `0e003e94...a87c61`. The nearest build to PR 1 |
+| Diag (later, G1) | 2026-12-15 00:56 | tree of the G1 IR commits (`8916d59` era) | 0001 and 0002 | not a PR 1 tree; its `summary.json` (report schema 3) is what an unrefreshed `.cache/v2/evidence/Diag` holds |
+Relation to PR 1: the PR 1 Diag sources differ from the close-out tree (`b70115d`) only by one flag-name table entry (`ir`),
+preprocessor-guarded `CONFIG_AMUSANT_IR` code that compiles out because PR 1 has no such symbol, and comments; patch
+0001 and its hash are identical. The R1-4 changes touch build tooling (`Build-AmusantV2.ps1`, `v2_tools.py`,
+`compile_check.py`), not the Diag firmware sources (`components/amusant`, patch 0001), so these builds still describe
+PR 1 firmware, but the modified build scripts have been exercised only by host tests and `-PrepareOnly`, not by a full
+build, until the commands below are run.
+Reproduce on the PR 1 head (clean checkout, nothing is flashed):
+```powershell
+git rev-parse HEAD                       # record the source SHA with the results
+Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue
+. C:\esp\v6.0.3\esp-idf\export.ps1
+.\scripts\v2\Build-AmusantV2.ps1 -Variant Upstream
+.\scripts\v2\Build-AmusantV2.ps1 -Variant FeatureOff
+.\scripts\v2\Build-AmusantV2.ps1 -Variant Diag
+python -m unittest discover -s tests/v2 -p "test_*.py" -v    # the evidence tests then run instead of skipping
+```
+Expected: signed image fits `ota_0` with at least 512 KiB free; Upstream and FeatureOff link 0 `amusant_*`, WAMR and HID symbols
+and contain no `amusant.diag` bytes; Diag links `amusant_*` symbols and contains the word. `build-info.txt` of each
+build now records the repository HEAD, the Xtensa GCC, Python and ccache versions next to the SDK and IDF pins.
 ## 14. Sanitizing
 
 Close-out re-check: the same two scanners and the generic regex check were
