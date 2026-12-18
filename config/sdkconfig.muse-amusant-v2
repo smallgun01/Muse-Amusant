@@ -1,0 +1,13 @@
+# Amusant v2 (Jellii Unleashed) base overlay, applied after the upstream
+# StickS3 overlays by scripts/v2/Build-AmusantV2.ps1 (variants FeatureOff, Diag).
+# Every Amusant feature is off here; feature overlays turn single symbols on.
+#
+# Same policy as v1 (config/sdkconfig.muse-amusant-poc): no firmware updates
+# over BLE setup, so the Muse App cannot replace this experimental image.
+# devices/sdkconfig.muse turns it on upstream; this is the one deliberate
+# difference from the upstream StickS3 profile in a feature-off build.
+CONFIG_HOMEHUB_OTA_ENABLED=n
+# Amusant features (components/amusant/Kconfig). All default n; listed so the
+# feature-off state is explicit and checked by the build script.
+# CONFIG_AMUSANT is not set
+# CONFIG_AMUSANT_DIAG is not set

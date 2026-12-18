@@ -1,0 +1,55 @@
+Amusant v2 seam 0001: wired-only diagnostic console word (CONFIG_AMUSANT_DIAG).
+
+main REQUIRES the amusant overlay component (headers only when every
+Amusant feature is off) and muse_glue.c routes the console word
+"amusant.diag" to amusant_diag_console() under #if CONFIG_AMUSANT_DIAG.
+Feature off: no code change. Applies to muse-gadget-sdk 66497341.
+
+diff --git a/esp32/main/CMakeLists.txt b/esp32/main/CMakeLists.txt
+index 8ea7608..af281bd 100644
+--- a/esp32/main/CMakeLists.txt
++++ b/esp32/main/CMakeLists.txt
+@@ -79,6 +79,7 @@ set(GADGET_REQUIRES
+     noise_core
+     noise_device_key_auth
+     product_info
++    amusant   # Amusant v2 overlay (components/amusant): headers only unless an Amusant feature is on
+     bt
+     esp_psram
+     esp_coex
+diff --git a/esp32/main/muse_glue.c b/esp32/main/muse_glue.c
+index d18efd7..8bcbf10 100644
+--- a/esp32/main/muse_glue.c
++++ b/esp32/main/muse_glue.c
+@@ -68,6 +68,9 @@
+ #include "muse_ble.h"
+ #include "muse_board.h"
+ #include "muse_input.h"
++#if CONFIG_AMUSANT_DIAG
++#include "amusant_diag.h"
++#endif
+ #include "muse_ui.h"
+ #include "muse_local_press.h"
+ #include "muse_passcode.h"
+@@ -1041,7 +1044,21 @@ void muse_glue_storage_ready(void) {
+ /* Link's own console lines on the Muse console: the device session's ping,
+  * session images, the avatar face and the clock (these reach Muse), then
+  * glue_link_console's. */
++#if CONFIG_AMUSANT_DIAG
++// Amusant v2's diagnostic snapshot (components/amusant): Link's state as read
++// here, so the component needs nothing from main.
++static amusant_link_state_t glue_amusant_link(void) {
++    if (!noise_ctrl_is_running()) return AMUSANT_LINK_OFF;
++    return noise_ctrl_is_connected() ? AMUSANT_LINK_CONNECTED : AMUSANT_LINK_DISCONNECTED;
++}
++#endif
+ static bool glue_console_command(const char *line) {
++#if CONFIG_AMUSANT_DIAG
++    // amusant.diag: wired console only; a Nordic UART line is refused.
++    if (amusant_diag_console(line, !muse_input_line_wireless(), glue_amusant_link())) {
++        return true;
++    }
++#endif
+ #if CONFIG_MUSE_GADGET_BLE_SESSION
+     // One link.heartbeat on the device session; the answer is on mg.session.
+     if (!strcmp(line, "session.ping")) {

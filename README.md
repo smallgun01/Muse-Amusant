@@ -8,6 +8,9 @@ It evaluates a task-oriented, half-duplex voice interface to Muse Agent,
 with a targeted BLE memory-pressure fix, Traditional Chinese captions,
 optional speech and a custom animated hedgehog.
 
+
+> **v2 (experimental, in progress).** A separate, opt-in line of work, "Jellii Unleashed" (Amusant v2), is being added under `components/amusant/`, `patches/v2/`, `scripts/v2/` and `docs/v2/`. It does not change the v1 build described below. Every v2 feature is off by default. See [`docs/v2/`](docs/v2/) and [`AGENTS.md`](AGENTS.md).
+
 ## Scope
 
 - **Hardware:** StickS3, 8 MB flash / 8 MB PSRAM, 135 × 240 LCD.

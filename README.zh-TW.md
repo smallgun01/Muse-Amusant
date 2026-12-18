@@ -6,6 +6,9 @@ Muse-Amusant 是以 [Muse Gadget SDK 官方專案](https://github.com/facebookin
 
 本專案**不是直接複製官方 SDK，也不是官方 Muse 產品**。建置流程會取得固定版本的上游原始碼，再套用可獨立審查的 StickS3 修正檔；配對、Muse Link 與 Voice Note 的基本通訊流程仍由官方 SDK 提供。
 
+
+> **v2（實驗性，開發中）。** 另有一條獨立、需主動啟用的工作線「Jellii Unleashed」（Amusant v2），位於 `components/amusant/`、`patches/v2/`、`scripts/v2/` 與 `docs/v2/`。它不會改變下方所述的 v1 建置，且所有 v2 功能預設關閉。詳見 [`docs/v2/`](docs/v2/) 與 [`AGENTS.md`](AGENTS.md)。
+
 ## 專案範圍
 
 - **硬體**：M5Stack StickS3，8 MB Flash、8 MB PSRAM、135 × 240 LCD。

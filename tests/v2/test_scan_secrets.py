@@ -1,0 +1,133 @@
+"""Tests for scripts/v2/scan_secrets.py (stdlib unittest).
+
+Run: python -m unittest discover -s tests/v2 -p "test_*.py" -v
+
+Sample values are assembled at run time so this file itself stays clean
+under the scan; none is a real identifier.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location("scan_secrets", ROOT / "scripts" / "v2" / "scan_secrets.py")
+ss = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ss)
+
+SEP = ":"
+MAC = SEP.join(["3c", "71", "bf", "0a", "1b", "2c"])
+IP_PRIVATE = ".".join(["192", "168", "7", "23"])
+IP_DOC = ".".join(["192", "0", "2", "10"])
+UUID = "-".join(["6f1c2a3b", "4d5e", "4f60", "8a7b", "9c0d1e2f3a4b"])
+HEX40 = "a1b2c3d4e5" * 4
+TOKEN = "Zq3" + "xR8pL2mN" * 5
+PREFIX_TOKEN = "mgst" + "_" + "Ab12Cd34Ef56Gh78"
+
+
+def checks(text: str, path: str = "docs/x.md", private=()) -> list[str]:
+    return [c for _, _, c in ss.scan_text(path, text, [p.lower() for p in private])]
+
+
+class DetectorTests(unittest.TestCase):
+    def test_mac(self):
+        self.assertEqual(checks(f"peer {MAC} seen"), ["MAC address"])
+        self.assertEqual(checks(f"peer {MAC.upper().replace(':', '-')}"), ["MAC address"])
+        self.assertEqual(checks("zero " + SEP.join(["00"] * 6)), [])
+        self.assertEqual(checks("fmt %02x:%02x:%02x"), [])
+
+    def test_ipv4(self):
+        self.assertEqual(checks(f"host {IP_PRIVATE}"), ["IPv4 address"])
+        self.assertEqual(checks(f"example {IP_DOC} and 127.0.0.1"), [])
+        self.assertEqual(checks("version 1.2.3 or 999.1.1.1"), [])
+
+    def test_uuid_and_meta_exemption(self):
+        self.assertEqual(checks(f"id {UUID}"), ["UUID"])
+        self.assertEqual(checks(f'"executionId": "{UUID}"', ".kiro/specs/jellii-unleashed/tasks.meta.json"), [])
+        self.assertEqual(checks("nil " + "-".join(["0" * 8, "0" * 4, "0" * 4, "0" * 4, "0" * 12])), [])
+
+    def test_hex_only_on_secret_lines(self):
+        self.assertEqual(checks(f'"sha256_lf": "{HEX40 * 2}"'), [])  # a public hash
+        self.assertEqual(checks(f"token = {HEX40}"), ["long hex value given to a secret-named key"])
+        self.assertEqual(checks(f'"api_key": "{HEX40}"'), ["long hex value given to a secret-named key"])
+        self.assertEqual(checks(f"pin `{HEX40}` and check SDK token handling"), [])  # a commit ID near the word
+
+    def test_token_like_and_prefixes(self):
+        self.assertIn("token-like base64 string", checks(f"key: {TOKEN}"))
+        self.assertIn("known token prefix", checks(f"use {PREFIX_TOKEN}"))
+        self.assertEqual(checks("CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL_SOMETHING_LONGER=1024"), [])
+        self.assertEqual(checks("see esp32/components/muse/boards/board_m5stack_sticks3.c here"), [])
+        self.assertEqual(checks("file " + "_".join(["sticks3", "g0", "diag", "paired", "20261214"]) + "-0117_8MB.bin"), [])
+
+    def test_sprite_patch_exemption_is_narrow(self):
+        """Only the base64 check, only for the hedgehog sprite patch (task 10)."""
+        sprite = "patches/v2/0010-amusant-companion-hedgehog.patch"
+        self.assertEqual(checks(f'+ "{TOKEN}"', path=sprite), [])
+        self.assertEqual(checks(f'+ "{TOKEN}"', path="patches/v2/0009-amusant-companion-elevenlabs.patch"), ["token-like base64 string"])
+        self.assertEqual(checks(f"+ peer {MAC}", path=sprite), ["MAC address"])
+        self.assertEqual(checks(f"+ {PREFIX_TOKEN}", path=sprite), ["known token prefix"])
+        self.assertEqual(checks("+ " + "-".join(["x", "deadbeefcafe"]), path=sprite, private=["deadbeefcafe"]), ["private identifier #1"])
+
+    def test_assignments(self):
+        self.assertEqual(checks("ssid = " + "Home" + "Net42"), ["ssid assignment"])
+        self.assertEqual(checks('password: "' + "hunter" + '2x"'), ["password assignment"])
+        for ok in ('password = "<from-provisioning>"', "ssid: ${WIFI_SSID}", 'psk = ""', "password=xxxx",
+                   "password = os.environ['X']", "ssid: redacted"):
+            self.assertEqual(checks(ok), [], ok)
+
+    def test_private_values_never_printed(self):
+        secret = "Jel" + "lyfishUnit7"
+        found = ss.scan_text("docs/y.md", f"name {secret.lower()} here", [secret.lower()])
+        self.assertEqual(found, [("docs/y.md", 1, "private identifier #1")])
+        self.assertNotIn(secret.lower(), repr(found))
+
+    def test_allow_marker(self):
+        self.assertEqual(checks(f"host {IP_PRIVATE}  <!-- scan-secrets: allow (upstream doc example) -->"), [])
+
+    def test_load_private_list(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "list.txt"
+            p.write_text("# comment\n\nabc\nLongValue1\n", encoding="utf-8")
+            self.assertEqual(ss.load_private(p), ["longvalue1"])  # shorter than 4 ignored
+            self.assertEqual(ss.load_private(Path(tmp) / "missing.txt"), [])
+
+    def test_binary_skipped(self):
+        findings, scanned = ss.scan([("a.bin", b"\0\1" + MAC.encode()), ("b.txt", MAC.encode())], [])
+        self.assertEqual((scanned, [c for _, _, c in findings]), (1, ["MAC address"]))
+
+
+@unittest.skipUnless(shutil.which("git"), "git not on PATH")
+class StagedModeTests(unittest.TestCase):
+    def test_staged_content_is_scanned(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            run = lambda *a: subprocess.run(["git", "-C", str(repo), *a], capture_output=True, check=True)
+            run("init", "-q")
+            (repo / "clean.md").write_text("nothing here\n", encoding="utf-8")
+            (repo / "leak.md").write_text(f"addr {MAC}\n", encoding="utf-8")
+            run("add", "clean.md", "leak.md")
+            old = ss.ROOT
+            ss.ROOT = repo
+            try:
+                findings, scanned = ss.scan(ss.staged_files(), [])
+            finally:
+                ss.ROOT = old
+            self.assertEqual(scanned, 2)
+            self.assertEqual([(p, c) for p, _, c in findings], [("leak.md", "MAC address")])
+
+
+class RepositoryIsCleanTests(unittest.TestCase):
+    def test_this_test_file_and_the_script_pass(self):
+        files = [(f"tests/v2/{Path(__file__).name}", Path(__file__).read_bytes()),
+                 ("scripts/v2/scan_secrets.py", (ROOT / "scripts" / "v2" / "scan_secrets.py").read_bytes())]
+        findings, _ = ss.scan(files, [])
+        self.assertEqual(findings, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

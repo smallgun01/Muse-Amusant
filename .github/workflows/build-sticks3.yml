@@ -2,9 +2,33 @@ name: Build Muse StickS3 firmware (no flash)
 
 on:
   workflow_dispatch:
+  # A run is skipped only when EVERY changed file matches paths-ignore (v2-only work);
+  # a change to any other path still triggers the workflow, unchanged from before.
   pull_request:
+    paths-ignore:
+      - "patches/v2/**"
+      - "config/v2/**"
+      - "config/sdkconfig.muse-amusant-v2*"
+      - "scripts/v2/**"
+      - "tests/v2/**"
+      - "components/amusant/**"
+      - "docs/v2/**"
+      - "tools/v2/**"
+      - "AGENTS.md"
+      - ".kiro/**"
   push:
     branches: [main]
+    paths-ignore:
+      - "patches/v2/**"
+      - "config/v2/**"
+      - "config/sdkconfig.muse-amusant-v2*"
+      - "scripts/v2/**"
+      - "tests/v2/**"
+      - "components/amusant/**"
+      - "docs/v2/**"
+      - "tools/v2/**"
+      - "AGENTS.md"
+      - ".kiro/**"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
