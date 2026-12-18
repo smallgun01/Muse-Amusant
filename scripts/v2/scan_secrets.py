@@ -254,6 +254,11 @@ def main(argv=None) -> int:
         return 2
     else:
         private = load_private(args.private)
+        if not private:
+            print("scan_secrets: FAIL: private identifier list has no usable values (empty, only comments or blank "
+                  "lines, or every value shorter than 4 characters). Without values private identifiers are "
+                  "unchecked. Fill the list, or pass --generic-only to run the generic checks alone.", file=sys.stderr)
+            return 2
     try:
         if args.paths:
             files = [(Path(p).resolve().relative_to(ROOT).as_posix() if Path(p).resolve().is_relative_to(ROOT)

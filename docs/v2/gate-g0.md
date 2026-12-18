@@ -103,7 +103,7 @@ those in [`foundation-audit.md`](foundation-audit.md) section 3.
 > (`pr/v2-1-foundation`, compared with `main` at `32256b6`): that PR also changes five files at the v1 boundary,
 > listed in `AGENTS.md` invariant 1: `.github/workflows/build-sticks3.yml` (`paths-ignore` for v2 paths plus the
 > invariant and its expiry as a comment), `.github/workflows/docs-check.yml` (the whitespace check excludes `*.patch`),
-> `README.md` and `README.zh-TW.md` (a three-line v2 note) and `.gitignore` (`.cache/`). It adds one new workflow,
+> `README.md` and `README.zh-TW.md` (a three-line v2 note) and `.gitignore` (one added line, `__pycache__/`; `.cache/` is already ignored on `main`). It adds one new workflow,
 > `.github/workflows/v2-host-tests.yml`. The v1 build inputs themselves (`scripts/Build-StickS3.ps1`,
 > `patches/sticks3-*.patch`, the v1 `config/sdkconfig.muse-amusant-*` overlays) are unchanged, and no v1 source file
 > differs from `main`.

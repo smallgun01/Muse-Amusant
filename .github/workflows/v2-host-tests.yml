@@ -1,7 +1,7 @@
 name: v2 host tests (no firmware build)
 # Lightweight checks for the Amusant v2 work: the Python suite, the host C tests and the generic
 # secret scan. No ESP-IDF, no SDK checkout, no firmware build, no device, no secrets.
-# Runs only when a v2 path changes; build-sticks3.yml ignores those same paths (see the comment there),
+# Runs only when a v2 path (code, docs/v2 or the v2 spec) changes; build-sticks3.yml ignores those same paths (see the comment there),
 # so this is the job that executes tests/v2 for v2-only changes.
 on:
   pull_request:
@@ -13,6 +13,8 @@ on:
       - "tests/v2/**"
       - "components/amusant/**"
       - "tools/v2/**"
+      - "docs/v2/**"
+      - ".kiro/specs/jellii-unleashed/**"
       - "AGENTS.md"
       - ".github/workflows/v2-host-tests.yml"
   push:
@@ -25,6 +27,8 @@ on:
       - "tests/v2/**"
       - "components/amusant/**"
       - "tools/v2/**"
+      - "docs/v2/**"
+      - ".kiro/specs/jellii-unleashed/**"
       - "AGENTS.md"
       - ".github/workflows/v2-host-tests.yml"
   workflow_dispatch:

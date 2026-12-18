@@ -183,6 +183,20 @@ class PrivateListRequiredTests(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertNotIn("PASS", out)
 
+    def test_empty_list_fails_like_a_missing_one(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lst, clean = Path(tmp) / "l.txt", Path(tmp) / "c.md"
+            clean.write_text("nothing\n", encoding="utf-8")
+            for body in ("", "\n\n", "# only a comment\n\n   \nabc\n"):
+                lst.write_text(body, encoding="utf-8")
+                code, out, err = self.run_main("--private", str(lst), str(clean))
+                self.assertEqual(code, 2, repr(body))
+                self.assertNotIn("PASS", out + err)
+                self.assertIn("no usable values", err)
+            code, out, _ = self.run_main("--generic-only", "--private", str(lst), str(clean))
+            self.assertEqual(code, 0)
+            self.assertIn("generic only", out)
+
     def test_present_list_is_used_and_values_are_not_printed(self):
         with tempfile.TemporaryDirectory() as tmp:
             lst, f = Path(tmp) / "l.txt", Path(tmp) / "f.md"
