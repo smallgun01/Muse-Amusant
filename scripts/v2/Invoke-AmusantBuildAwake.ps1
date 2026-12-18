@@ -10,16 +10,20 @@
   (the build script checks the version). Never flashes anything.
 
 .EXAMPLE
-  .\scripts\v2\Invoke-AmusantBuildAwake.ps1 -Variant IrMuse
+  .\scripts\v2\Invoke-AmusantBuildAwake.ps1 -Variant Diag
 #>
 param(
+    # Validated at run time against config/v2/sources.json (single source of truth for the variant set).
     [Parameter(Mandatory = $true)]
-    [ValidateSet("Upstream", "FeatureOff", "Diag", "IrOn", "IrTools", "IrMuse", "Beta", "BetaRail")]
     [string]$Variant,
     [string]$IdfExport = "C:\esp\v6.0.3\esp-idf\export.ps1"
 )
 $ErrorActionPreference = "Stop"
 $repo = Resolve-Path (Join-Path $PSScriptRoot "..\..")
+$manifestVariants = @((Get-Content -Raw -LiteralPath (Join-Path $repo "config\v2\sources.json") | ConvertFrom-Json).variants.PSObject.Properties.Name)
+if ($manifestVariants -notcontains $Variant) {
+    throw "Variant '$Variant' is not declared in config/v2/sources.json. Supported: $($manifestVariants -join ', ')"
+}
 Add-Type -Namespace Amusant -Name Power -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint flags);'
 $ES_CONTINUOUS = [uint32]2147483648
 $ES_SYSTEM_REQUIRED = [uint32]1

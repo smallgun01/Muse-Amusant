@@ -26,6 +26,8 @@ import tempfile
 import zlib
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[2]
+MANIFEST_PATH = ROOT / "config" / "v2" / "sources.json"
 SLOT_TARGET_FREE = 512 * 1024  # requirement 2.3: at least 512 KiB free app-slot capacity
 SIG_BLOCK_SIZE = 4096
 SIG_MAGIC = 0xE7  # Secure Boot v2 signature block magic byte
@@ -34,7 +36,7 @@ SIG_VERSION_RSA = 0x02
 # 2 reserved, image_digest[32], RSA-3072 key (776), signature[384], block_crc, 16 padding = 1216 B.
 SIG_DIGEST_OFF = 4
 SIG_CRC_OFF = 1196
-REPORT_SCHEMA = 5  # 3: rmt / amusant_ir symbol counts and the amusant.ir word (G1 task 4); 4: store / tools (task 5); 5: Muse commands (task 6)
+REPORT_SCHEMA = 2  # 2: signature CRC/digest checks. A later stacked PR that adds report fields bumps this with its own checks.
 
 
 # --------------------------------------------------------------------------- patches
@@ -179,41 +181,31 @@ COMMON_FORBIDDEN_ON = [
 ]
 
 
-# Amusant symbols that must be on, per v2 variant (every other CONFIG_AMUSANT* off).
-V2_VARIANT_SYMBOLS = {
-    "FeatureOff": [],
-    "Diag": ["CONFIG_AMUSANT", "CONFIG_AMUSANT_DIAG"],
-    "IrOn": ["CONFIG_AMUSANT", "CONFIG_AMUSANT_DIAG", "CONFIG_AMUSANT_IR", "CONFIG_AMUSANT_IR_BENCH"],
-    "IrTools": ["CONFIG_AMUSANT", "CONFIG_AMUSANT_DIAG", "CONFIG_AMUSANT_IR", "CONFIG_AMUSANT_IR_BENCH",
-                "CONFIG_AMUSANT_IR_STORE", "CONFIG_AMUSANT_TOOLS"],
-    "IrMuse": ["CONFIG_AMUSANT", "CONFIG_AMUSANT_DIAG", "CONFIG_AMUSANT_IR", "CONFIG_AMUSANT_IR_BENCH",
-               "CONFIG_AMUSANT_IR_STORE", "CONFIG_AMUSANT_TOOLS", "CONFIG_AMUSANT_IR_MUSE"],
-    # Task 10: IrMuse plus the ported v1 companion patches. The IR rail stays refused.
-    "Beta": ["CONFIG_AMUSANT", "CONFIG_AMUSANT_DIAG", "CONFIG_AMUSANT_IR", "CONFIG_AMUSANT_IR_BENCH",
-             "CONFIG_AMUSANT_IR_STORE", "CONFIG_AMUSANT_TOOLS", "CONFIG_AMUSANT_IR_MUSE",
-             "CONFIG_AMUSANT_COMPANION", "CONFIG_AMUSANT_COMPANION_LAZY_BLE", "CONFIG_AMUSANT_COMPANION_HEDGEHOG",
-             "CONFIG_AMUSANT_COMPANION_CJK_TC", "CONFIG_AMUSANT_COMPANION_ELEVENLABS",
-             "CONFIG_AMUSANT_COMPANION_LIFECYCLE"],
-}
-# BetaRail (gate session, second image) = Beta + the rail switch; nothing else differs.
-V2_VARIANT_SYMBOLS["BetaRail"] = V2_VARIANT_SYMBOLS["Beta"] + ["CONFIG_AMUSANT_IR_RAIL_ALLOWED"]
-# Extra sdkconfig values the Beta image needs (the v1 CJK caption baseline; Unifont replaced by Noto TC).
-BETA_REQUIRED = {
-    "CONFIG_MUSE_CJK_FONT": "y",
-    "CONFIG_MUSE_CJK_FONT_NOTO": None,       # not set
-    "CONFIG_LV_USE_FONT_PLACEHOLDER": "y",
-    "CONFIG_MUSE_HATCH": "y",
-}
-# IrOn/IrTools are measurement images: the 5 V rail stays refused, RMT code stays out of IRAM.
-IR_ON_MUST_BE_OFF = [
-    "CONFIG_AMUSANT_IR_RAIL_ALLOWED",
-    "CONFIG_RMT_ENCODER_FUNC_IN_IRAM",
-    "CONFIG_RMT_TX_ISR_HANDLER_IN_IRAM",
-    "CONFIG_RMT_RX_ISR_HANDLER_IN_IRAM",
-]
-# Native tools draw on the menu's own labels (task 5): the app view stays off in every v2 variant,
-# so neither its "Run apps"/"Apps" menu rows nor any WAMR dependency can appear.
-V2_FORBIDDEN_ON = ["CONFIG_MUSE_APP_VIEW"]
+SUPPORTED_MANIFEST_SCHEMA = 1  # config/v2/sources.json "schema"; changing it changes this tool, the build script and the tests together
+
+
+def load_manifest(path: Path = MANIFEST_PATH) -> dict:
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    if manifest.get("schema") != SUPPORTED_MANIFEST_SCHEMA:
+        raise ValueError(f"{path.name}: schema {manifest.get('schema')!r} is not supported (this tool reads schema "
+                         f"{SUPPORTED_MANIFEST_SCHEMA}); see docs/v2/build-baseline.md, Changing a pin")
+    return manifest
+
+
+def variant_symbols(manifest: dict, variant: str, root: Path = ROOT) -> list[str]:
+    """CONFIG_AMUSANT* symbols a variant turns on: the =y entries of its extra_defaults overlays, in manifest
+    order, later files overriding earlier ones. config/v2/sources.json is the only place a variant is declared."""
+    state: dict[str, str] = {}
+    for rel in manifest["variants"][variant]["extra_defaults"]:
+        state.update(parse_sdkconfig((root / rel).read_text(encoding="utf-8")))
+    return sorted(k for k, v in state.items() if k.startswith("CONFIG_AMUSANT") and v == "y")
+
+
+MANIFEST_VARIANTS = tuple(load_manifest()["variants"])
+# Amusant symbols that must be on, per overlay variant (every other CONFIG_AMUSANT* off). Derived, not typed.
+V2_VARIANT_SYMBOLS = {name: variant_symbols(load_manifest(), name) for name in MANIFEST_VARIANTS
+                      if load_manifest()["variants"][name]["overlay_component"]}
+DIAG_SYMBOL = "CONFIG_AMUSANT_DIAG"
 
 
 def check_config(cfg: dict[str, str], variant: str) -> list[str]:
@@ -241,20 +233,6 @@ def check_config(cfg: dict[str, str], variant: str) -> list[str]:
         want_on = V2_VARIANT_SYMBOLS[variant]
         if sorted(on) != sorted(want_on):
             problems.append(f"Amusant symbols on: {on}, want {want_on}")
-        if variant in IR_VARIANTS:
-            for key in IR_ON_MUST_BE_OFF:
-                if variant == "BetaRail" and key == "CONFIG_AMUSANT_IR_RAIL_ALLOWED":
-                    continue   # the one switch BetaRail adds (it is in V2_VARIANT_SYMBOLS)
-                if is_on(cfg, key):
-                    problems.append(f"{key}=y is not allowed in the {variant} variant")
-        for key in V2_FORBIDDEN_ON:
-            if is_on(cfg, key):
-                problems.append(f"{key}=y is not allowed in v2 variants (native tools use the menu)")
-        if variant in ("Beta", "BetaRail"):
-            for key, want in BETA_REQUIRED.items():
-                got = cfg.get(key)
-                if (want is None and is_on(cfg, key)) or (want is not None and got != want):
-                    problems.append(f"{key} is {got!r}, Beta wants {want if want else 'unset'!r}")
     else:
         problems.append(f"unknown variant {variant}")
     return problems
@@ -336,29 +314,7 @@ SYMBOL_PATTERNS = {
     "amusant": re.compile(r"^amusant_"),
     "wamr": re.compile(r"^(wasm_runtime_|wasm_|aot_|wamr_)"),
     "hid": re.compile(r"(^|_)(hid|hogp)(_|$)", re.IGNORECASE),
-    # G1 task 4: the IR service, its board seam and the RMT driver must link only with CONFIG_AMUSANT_IR.
-    "amusant_ir": re.compile(r"^amusant_(ir|nec|lease|broker|board|record)_"),
-    "rmt": re.compile(r"^rmt_"),
-    # G1 task 5: the IR store (and its owner-wipe hook) and the Tools pages link only with their gates.
-    "amusant_store": re.compile(r"^amusant_(store|owner)_"),
-    "amusant_tools": re.compile(r"^amusant_tools_"),
-    # G1 task 6: the Muse command core, its cJSON adapter and its ESP binding link only with CONFIG_AMUSANT_IR_MUSE.
-    "amusant_muse": re.compile(r"^amusant_muse_"),
-    # Task 10: the ported companion patches. Each links only with its gate (Beta only).
-    "companion_eleven": re.compile(r"^muse_eleven_"),
-    "companion_hedgehog": re.compile(r"^(HEDGEHOG_|hedgehog_|muse_pixel_render_hedgehog)"),
-    "companion_tc_font": re.compile(r"^muse_font_cjk_tc_16"),
-    "companion_lifecycle": re.compile(r"^muse_hatch_turn_audio_active$"),
 }
-IR_VARIANTS = ("IrOn", "IrTools", "IrMuse", "Beta", "BetaRail")
-TOOLS_VARIANTS = ("IrTools", "IrMuse", "Beta", "BetaRail")
-MUSE_VARIANTS = ("IrMuse", "Beta", "BetaRail")
-COMPANION_VARIANTS = ("Beta", "BetaRail")
-COMPANION_KEYS = ("companion_eleven", "companion_hedgehog", "companion_tc_font", "companion_lifecycle")
-# Wired provisioning words of the optional ElevenLabs path: in the image only with its gate.
-COMPANION_WORDS = (b"tts.set=", b"tts.clear")
-# The registered command names; they must be in the image only with the Muse gate.
-MUSE_COMMAND_WORDS = (b"ir.list", b"ir.send")
 
 
 def symbol_counts(nm_output: str) -> dict[str, int]:
@@ -366,27 +322,22 @@ def symbol_counts(nm_output: str) -> dict[str, int]:
     return {k: sum(1 for n in names if p.search(n)) for k, p in SYMBOL_PATTERNS.items()}
 
 
-def link_problems(variant: str, counts: dict[str, int] | None, has_diag_word: bool,
-                  has_ir_word: bool = False, has_muse_words: bool | None = None,
-                  has_tts_words: bool | None = None) -> list[str]:
-    """Link-level rules for the G0-G3 variants (all fail the build):
-    no WAMR and no BLE HID symbols in any variant (R7: G4 only); Amusant code and the
-    amusant.diag word only in Diag and IrOn; IR service, board seam and RMT driver
-    code and the amusant.ir word only in IrOn. The rmt/amusant_ir counts are
-    required for IrOn and checked whenever present (reports before schema 3 lack them)."""
+def link_problems(variant: str, counts: dict[str, int] | None, has_diag_word: bool) -> list[str]:
+    """Link-level rules (all fail the build): no WAMR and no BLE HID symbols in any variant (R7: G4 only);
+    Amusant code only in a variant that turns an Amusant feature on, and the amusant.diag console word
+    only in a variant that turns CONFIG_AMUSANT_DIAG on."""
     if counts is None:
         return ["symbol counts missing (nm output required)"]
     problems = []
-    required = (("amusant", "wamr", "hid") + (("amusant_ir", "rmt") if variant in IR_VARIANTS else ())
-                + (("amusant_store", "amusant_tools") if variant in TOOLS_VARIANTS else ()))
-    for key in required:
+    for key in ("amusant", "wamr", "hid"):
         if key not in counts:
             problems.append(f"symbol count {key!r} missing")
     if counts.get("wamr", 0):
         problems.append(f"{counts['wamr']} WAMR symbols linked (MUSE_WASM_APPS is G4 only)")
     if counts.get("hid", 0):
         problems.append(f"{counts['hid']} BLE HID symbols linked (MUSE_GADGET_BLE_HID is G4 only)")
-    if variant in ("Diag",) + IR_VARIANTS:
+    symbols = V2_VARIANT_SYMBOLS.get(variant, [])
+    if DIAG_SYMBOL in symbols:
         if not counts.get("amusant", 0):
             problems.append(f"{variant} build links no amusant_* symbol")
         if not has_diag_word:
@@ -396,51 +347,6 @@ def link_problems(variant: str, counts: dict[str, int] | None, has_diag_word: bo
             problems.append(f"{variant} build links {counts['amusant']} amusant_* symbols (feature off must link none)")
         if has_diag_word:
             problems.append(f"{variant} image contains the amusant.diag console word")
-    if variant in IR_VARIANTS:
-        if not counts.get("amusant_ir", 0):
-            problems.append(f"{variant} build links no IR service symbol")
-        if not counts.get("rmt", 0):
-            problems.append(f"{variant} build links no RMT driver symbol")
-        if not has_ir_word:
-            problems.append(f"{variant} image lacks the amusant.ir bench word")
-    else:
-        for key, what in (("amusant_ir", "IR service/board seam"), ("rmt", "RMT driver")):
-            if counts.get(key, 0):
-                problems.append(f"{variant} build links {counts[key]} {what} symbols (IR off must link none)")
-        if has_ir_word:
-            problems.append(f"{variant} image contains the amusant.ir bench word")
-    # Task 5: store and Tools code only in IrTools; checked whenever the counts are present (schema 4).
-    for key, what in (("amusant_store", "IR store/owner-wipe"), ("amusant_tools", "Tools page")):
-        if variant in TOOLS_VARIANTS:
-            if not counts.get(key, 0):
-                problems.append(f"{variant} build links no {what} symbol")
-        elif counts.get(key, 0):
-            problems.append(f"{variant} build links {counts[key]} {what} symbols (feature off must link none)")
-    # Task 6: the Muse command code and the two registered command names only with the Muse gate (schema 5).
-    if "amusant_muse" in counts or has_muse_words is not None:
-        if variant in MUSE_VARIANTS:
-            if not counts.get("amusant_muse", 0):
-                problems.append(f"{variant} build links no Muse command symbol")
-            if has_muse_words is False:
-                problems.append(f"{variant} image lacks the ir.list/ir.send command names")
-        else:
-            if counts.get("amusant_muse", 0):
-                problems.append(f"{variant} build links {counts['amusant_muse']} Muse command symbols (gate off must link none)")
-            if has_muse_words:
-                problems.append(f"{variant} image contains the ir.list/ir.send command names (gate off must not register them)")
-    # Task 10: companion code only in Beta, and all of it there (checked whenever the counts are present).
-    if any(k in counts for k in COMPANION_KEYS) or has_tts_words is not None:
-        for key in COMPANION_KEYS:
-            if variant in COMPANION_VARIANTS:
-                if not counts.get(key, 0):
-                    problems.append(f"{variant} build links no {key} symbol (companion code missing)")
-            elif counts.get(key, 0):
-                problems.append(f"{variant} build links {counts[key]} {key} symbols (companion gate off must link none)")
-        if variant in COMPANION_VARIANTS:
-            if has_tts_words is False:
-                problems.append(f"{variant} image lacks the wired tts.set/tts.clear provisioning words")
-        elif has_tts_words:
-            problems.append(f"{variant} image contains the tts provisioning words (companion gate off)")
     return problems
 
 
@@ -499,28 +405,13 @@ def cmd_report(args) -> int:
         "sdkconfig_sha256_normalized": sha256_bytes(normalized_sdkconfig(sdk_text).encode()),
         "config_problems": check_config(cfg, args.variant),
         "config": {k: cfg.get(k) for k in [
-            "CONFIG_HOMEHUB_OTA_ENABLED", "CONFIG_MUSE_APP_VIEW", "CONFIG_CAPABILITIES_REGISTRY",
+            "CONFIG_HOMEHUB_OTA_ENABLED", "CONFIG_CAPABILITIES_REGISTRY",
             "CONFIG_MUSE_WASM_APPS", "CONFIG_MUSE_GADGET_BLE_HID", "CONFIG_MUSE_BMI270_DRIVER",
-            "CONFIG_AMUSANT", "CONFIG_AMUSANT_DIAG", "CONFIG_AMUSANT_IR", "CONFIG_AMUSANT_IR_BENCH",
-            "CONFIG_AMUSANT_IR_STORE", "CONFIG_AMUSANT_TOOLS", "CONFIG_AMUSANT_IR_MUSE", "CONFIG_MUSE_DEVICE_GUIDE",
-            "CONFIG_AMUSANT_COMPANION", "CONFIG_AMUSANT_COMPANION_LAZY_BLE", "CONFIG_AMUSANT_COMPANION_HEDGEHOG",
-            "CONFIG_AMUSANT_COMPANION_CJK_TC", "CONFIG_AMUSANT_COMPANION_ELEVENLABS",
-            "CONFIG_AMUSANT_COMPANION_LIFECYCLE", "CONFIG_MUSE_CJK_FONT", "CONFIG_MUSE_CJK_FONT_NOTO",
-            "CONFIG_MUSE_REALTIME_VOICE", "CONFIG_HOMEHUB_BLE_PERSISTENT",
-            "CONFIG_AMUSANT_IR_RAIL_ALLOWED", "CONFIG_RMT_ENCODER_FUNC_IN_IRAM", "CONFIG_RMT_TX_ISR_HANDLER_IN_IRAM",
-            "CONFIG_RMT_RX_ISR_HANDLER_IN_IRAM", "CONFIG_SECURE_BOOT",
+            "CONFIG_AMUSANT", "CONFIG_AMUSANT_DIAG", "CONFIG_SECURE_BOOT",
             "CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT", "CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES",
             "CONFIG_APP_REPRODUCIBLE_BUILD"]},
         "bin_contains_amusant_diag_word": b"amusant.diag" in image,
-        "bin_contains_amusant_ir_word": b"amusant.ir" in image,
-        "bin_contains_muse_command_words": all(w in image for w in MUSE_COMMAND_WORDS),
-        "bin_contains_any_muse_command_word": any(w in image for w in MUSE_COMMAND_WORDS),
-        "bin_contains_tts_words": all(w in image for w in COMPANION_WORDS),
-        "bin_contains_any_tts_word": any(w in image for w in COMPANION_WORDS),
     }
-    guides = sorted(build.rglob("muse_device_guide.md"))
-    if guides:
-        report["device_guide_bytes"] = len(guides[0].read_bytes())
     unsigned = app_bin.with_name(app_bin.stem + "-unsigned.bin")
     if unsigned.exists():
         report["unsigned_bin_bytes"] = unsigned.stat().st_size
@@ -531,12 +422,7 @@ def cmd_report(args) -> int:
     report["symbol_counts"] = symbol_counts(out)
     report["signature_problems"] = signature_problems(report["signature_block"])
     report["link_problems"] = link_problems(args.variant, report["symbol_counts"],
-                                            report["bin_contains_amusant_diag_word"],
-                                            report["bin_contains_amusant_ir_word"],
-                                            report["bin_contains_muse_command_words"]
-                                            if args.variant in MUSE_VARIANTS else report["bin_contains_any_muse_command_word"],
-                                            report["bin_contains_tts_words"]
-                                            if args.variant in COMPANION_VARIANTS else report["bin_contains_any_tts_word"])
+                                            report["bin_contains_amusant_diag_word"])
     Path(args.out).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report, indent=2))
     failed = [*report["config_problems"], *report["signature_problems"], *report["link_problems"]]

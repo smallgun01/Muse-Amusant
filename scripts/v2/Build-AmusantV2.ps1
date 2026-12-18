@@ -13,12 +13,9 @@
          Upstream   - pristine candidate (v2 seam patches reversed, overlay removed);
          FeatureOff - overlay component + seam patches, every Amusant feature off;
          Diag       - FeatureOff + CONFIG_AMUSANT_DIAG=y;
-         IrOn       - Diag + the G1 IR service and bench word (rail NOT allowed);
-         IrTools    - IrOn + the IR signal store and the native Tools menu entry;
-         IrMuse     - IrTools + the Muse commands ir.list / ir.send and the IR-aware device guide;
-         Beta       - IrMuse + the ported v1 companion patches 0007-0011 (lazy BLE, Noto TC, ElevenLabs,
-                      hedgehog, lifecycle; the TC font source comes from Prepare-NotoTcFont.ps1);
-       BetaRail   - Beta + CONFIG_AMUSANT_IR_RAIL_ALLOWED=y (second gate-session image; EXT_5V may be switched on);
+       The variant set is whatever config/v2/sources.json declares (PR 1: exactly the three above); the
+       script reads it at run time and refuses any other -Variant. A later stacked PR adds its variants to
+       the manifest, the overlay files and the checks in one change.
        Seam patches are LF-normalized into a temp copy and checked against their
        pinned SHA-256 before use, so a CRLF working copy (core.autocrlf=true) still
        applies (ADR-4, fixed here only; no .gitattributes change);
@@ -44,7 +41,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet("Upstream", "FeatureOff", "Diag", "IrOn", "IrTools", "IrMuse", "Beta", "BetaRail")]
+    # Validated at run time against the variants in config/v2/sources.json (single source of truth).
     [string]$Variant = "FeatureOff",
     # Prepare the SDK tree only (no build).
     [switch]$PrepareOnly,
@@ -56,8 +53,14 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $manifestPath = Join-Path $repoRoot "config\v2\sources.json"
 $manifest = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
 $tools = Join-Path $repoRoot "scripts\v2\v2_tools.py"
+if ($manifest.schema -ne 1) {
+    throw "config/v2/sources.json schema $($manifest.schema) is not supported by this script (it reads schema 1); see docs/v2/build-baseline.md, Changing a pin."
+}
+$validVariants = @($manifest.variants.PSObject.Properties.Name)
+if ($validVariants -notcontains $Variant) {
+    throw "Variant '$Variant' is not declared in config/v2/sources.json. Supported: $($validVariants -join ', ')"
+}
 $variantSpec = $manifest.variants.$Variant
-if (-not $variantSpec) { throw "Variant $Variant is not in $manifestPath" }
 
 # Native tools: Windows PowerShell 5.1 turns their stderr into terminating errors under
 # "Stop", so they run with "Continue" and every call checks $LASTEXITCODE instead.
@@ -98,6 +101,32 @@ $nm = (Get-Command xtensa-esp32s3-elf-nm -ErrorAction SilentlyContinue).Source
 if (-not $nm -and -not $PrepareOnly) { throw "xtensa-esp32s3-elf-nm not found; the ESP-IDF export did not put the toolchain on PATH." }
 Write-Host "ESP-IDF: $idfVersion ($idfCommit), tracked tree clean"
 
+# ---------------------------------------------------------------- 1b. one build at a time
+# .cache/v2/sdk is one mutable checkout shared by every variant (patches applied and reversed, overlay
+# replaced, build directory wiped). Two builds at once, or one that died half way, would contaminate it.
+# - build.lock: an exclusive OS file lock held for the whole run; released automatically if the process dies.
+# - prepare.marker: written before the tree is changed and removed only after the post-preparation guard
+#   passed; if it is still there at the next start, the previous run died while preparing the tree.
+$cacheV2 = Join-Path $repoRoot ".cache\v2"
+New-Item -ItemType Directory -Force -Path $cacheV2 | Out-Null
+$lockFile = Join-Path $cacheV2 "build.lock"
+$prepareMarker = Join-Path $cacheV2 "prepare.marker"
+$lockStream = $null
+try {
+    $lockStream = [IO.File]::Open($lockFile, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+} catch {
+    throw "Another Build-AmusantV2.ps1 holds $lockFile. Parallel builds share .cache/v2/sdk and are not supported; wait for it to finish."
+}
+try {
+$lockBytes = [Text.Encoding]::ASCII.GetBytes("pid=$PID variant=$Variant started=$((Get-Date).ToString('o'))")
+$lockStream.SetLength(0)
+$lockStream.Write($lockBytes, 0, $lockBytes.Length)
+$lockStream.Flush()
+$resumedAfterCrash = Test-Path -LiteralPath $prepareMarker
+if ($resumedAfterCrash) {
+    Write-Warning "A previous run did not finish preparing .cache/v2/sdk (prepare.marker found: $((Get-Content -Raw -LiteralPath $prepareMarker).Trim())). The tree guard below decides whether the cache is still in a known state; if it is not, the build stops and the cache is left as it is."
+}
+
 # ---------------------------------------------------------------- 2. pinned SDK
 $sdkRoot = Join-Path $repoRoot ($manifest.sdk.checkout_dir -replace "/", "\")
 $projectDir = Join-Path $sdkRoot $manifest.sdk.project_dir
@@ -127,7 +156,7 @@ foreach ($p in $manifest.seam_patches) {
     $sha = (Invoke-Tool python $tools lf $src $lf | Out-String).Trim()
     if ($LASTEXITCODE -ne 0) { throw "Unable to normalize $($p.file)" }
     if ($sha -ne $p.sha256_lf) { throw "Seam patch $($p.file) SHA-256 (LF) $sha does not match the manifest $($p.sha256_lf)." }
-    $patches += [pscustomobject]@{ File = $p.file; Lf = $lf; Applied = $false; Sha = $sha; Group = $(if ($p.group) { $p.group } else { "seam" }) }
+    $patches += [pscustomobject]@{ File = $p.file; Lf = $lf; Applied = $false; Sha = $sha }
 }
 
 $overlaySrc = Join-Path $repoRoot ($manifest.overlay_component.source -replace "/", "\")
@@ -138,12 +167,9 @@ if ((Test-Path $overlayDst) -and -not (Test-Path $marker)) {
     throw "$overlayDst exists but was not created by this script; not touching it."
 }
 
-# How many leading patches this variant wants: none (Upstream), the seam group, or seam + companion.
+# How many leading patches this variant wants: none (Upstream) or the whole series.
 $wanted = 0
-if ($variantSpec.seam_patches) {
-    $wanted = @($patches | Where-Object { $_.Group -eq "seam" }).Count
-    if ($variantSpec.companion_patches) { $wanted = $patches.Count }
-}
+if ($variantSpec.seam_patches) { $wanted = $patches.Count }
 # Which leading seam patches are applied: the checkout must equal HEAD plus exactly the
 # first k patches (content compare, v2_tools.py applied-prefix). Stacked patches that touch
 # the same file cannot be detected one by one with `git apply --reverse --check`.
@@ -169,6 +195,7 @@ function Test-SdkTree([object[]]$expectedPatches, [bool]$allowOverlay, [string]$
     if ($LASTEXITCODE -ne 0) { throw "SDK cache $when is not in a known state (preserved, not touched); see 'sdk tree:' lines above." }
 }
 Test-SdkTree @($patches | Where-Object Applied) (Test-Path $marker) "before preparation"
+Set-Content -LiteralPath $prepareMarker -Value "variant=$Variant pid=$PID started=$((Get-Date).ToString('o'))" -Encoding ascii
 # Reverse first (newest first) any applied patch beyond what the variant wants, then apply in
 # manifest order; each `git apply` is all-or-nothing, so a failure leaves a known prefix.
 $extra = @($patches | Select-Object -Skip $wanted | Where-Object Applied)
@@ -192,20 +219,12 @@ if ($variantSpec.overlay_component) {
     Copy-Item -LiteralPath $overlaySrc -Destination $overlayDst -Recurse
     Set-Content -LiteralPath $marker -Value "Materialized from $($manifest.overlay_component.source) by scripts/v2/Build-AmusantV2.ps1" -Encoding ascii
     Write-Host "Materialized $($manifest.overlay_component.source) -> $($manifest.overlay_component.destination)"
-    if ($variantSpec.cjk_tc_font) {
-        # The generated Noto TC font source is not committed: it comes from Prepare-NotoTcFont.ps1.
-        $fontSrc = Join-Path $repoRoot ($manifest.cjk_tc_font.generated_source -replace "/", "\")
-        if (-not (Test-Path -LiteralPath $fontSrc)) { throw "Missing $($manifest.cjk_tc_font.generated_source); run $($manifest.cjk_tc_font.script) first." }
-        $fontDst = Join-Path $overlayDst ($manifest.cjk_tc_font.overlay_destination -replace "/", "\")
-        New-Item -ItemType Directory -Force -Path (Split-Path $fontDst) | Out-Null
-        Copy-Item -LiteralPath $fontSrc -Destination $fontDst -Force
-        Write-Host "Staged the generated Noto TC font into the overlay ($($manifest.cjk_tc_font.overlay_destination))"
-    }
 }
 Invoke-Git diff --check
 if ($LASTEXITCODE -ne 0) { throw "Seam patches produced whitespace errors." }
 # Postcondition: exactly the variant's tree (Upstream: pristine, nothing untracked).
 Test-SdkTree @($patches | Select-Object -First $wanted) ([bool]$variantSpec.overlay_component) "after preparation"
+Remove-Item -LiteralPath $prepareMarker -Force -ErrorAction SilentlyContinue
 $treeState = (Invoke-Git status --porcelain --untracked-files=no | Out-String).Trim()
 Write-Host "SDK tracked changes: $(if ($treeState) { $treeState -replace "`r?`n", '; ' } else { 'none' })"
 if ($PrepareOnly) { Write-Host "Prepared $Variant; no build (PrepareOnly)."; return }
@@ -224,7 +243,6 @@ foreach ($d in $defaults) {
 # Kconfig-relevant inputs besides the defaults: the overlay's Kconfig, the seam patches, the lock.
 $fpLines += "overlay_kconfig=$((Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $overlaySrc 'Kconfig')).Hash)"
 foreach ($p in $patches) { $fpLines += "seam $($p.File)=$($p.Sha)" }
-if ($variantSpec.cjk_tc_font) { $fpLines += "tc_font=$((Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $repoRoot ($manifest.cjk_tc_font.generated_source -replace '/', '\'))).Hash)" }
 $repoLockFp = Join-Path $repoRoot "config\v2\dependencies.lock"
 if (Test-Path $repoLockFp) { $fpLines += "lock=$((Get-FileHash -Algorithm SHA256 -LiteralPath $repoLockFp).Hash)" }
 $fingerprint = $fpLines -join "`n"
@@ -251,6 +269,13 @@ if (-not $NoCcache) {
 }
 $evidence = Join-Path $repoRoot (($manifest.build.evidence_dir -replace "/", "\") + "\$Variant")
 New-Item -ItemType Directory -Force -Path $evidence | Out-Null
+# Toolchain versions are build evidence too (host tools beyond the SDK/IDF pins live in docs/v2/toolchain.md).
+$repoHead = (Invoke-Tool git -C $repoRoot rev-parse HEAD | Out-String).Trim()
+$repoDirty = (Invoke-Tool git -C $repoRoot status --porcelain --untracked-files=no | Out-String).Trim() -replace "`r?`n", '; '
+if (-not $repoDirty) { $repoDirty = "none" }
+$xtensaGcc = (Invoke-Tool xtensa-esp32s3-elf-gcc --version | Select-Object -First 1 | Out-String).Trim()
+$pythonVersion = (Invoke-Tool python --version | Out-String).Trim()
+$ccacheVersion = if ($NoCcache) { "not used" } else { ((Invoke-Tool ccache --version 2>&1 | Select-Object -First 1) | Out-String).Trim() }
 $started = Get-Date
 Push-Location $projectDir
 try {
@@ -288,6 +313,8 @@ try {
     Invoke-Tool idf.py -B $buildName size-components --format json2 --output-file (Join-Path $evidence "size-components.json") *> $null
     Set-Content -LiteralPath (Join-Path $evidence "build-info.txt") -Encoding utf8 -Value @(
         "variant=$Variant", "sdk=$head", "idf=$idfVersion $idfCommit", "defaults=$defaultsArg",
+        "repo_head=$repoHead", "repo_tracked_changes=$repoDirty",
+        "xtensa_gcc=$xtensaGcc", "python=$pythonVersion", "ccache_version=$ccacheVersion",
         "ccache=$(-not $NoCcache)", "build_seconds=$seconds", "finished=$((Get-Date).ToString('o'))",
         "sdk_tracked_changes=$($treeState -replace "`r?`n", '; ')")
     Write-Host "Evidence: $evidence"
@@ -295,4 +322,9 @@ try {
 }
 finally {
     Pop-Location
+}
+}
+finally {
+    $lockStream.Dispose()
+    Remove-Item -LiteralPath $lockFile -Force -ErrorAction SilentlyContinue
 }
