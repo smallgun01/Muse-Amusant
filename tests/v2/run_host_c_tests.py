@@ -1,7 +1,8 @@
 """Builds and runs the Amusant v2 host C tests (tests/v2/*_test.c).
 
 Needs a host C compiler: $CC, gcc, clang or cc on PATH. With none it prints
-NOT RUN and exits 2 (nothing is installed by this script). The first output
+NOT RUN and exits 2 (nothing is installed by this script). A test that needs the git-ignored
+SDK cache (.cache/v2/sdk, amusant_muse_test for cJSON) is SKIPPED with the reason when it is absent. The first output
 line names the compiler and its version, so a log records which host compiler ran.
 
 --cross-check compiles the same sources with the ESP-IDF target compiler
@@ -22,10 +23,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 INCLUDE = ROOT / "components" / "amusant" / "include"
-# The ESP-IDF-free sources (every test links all of them; the ESP bindings amusant_diag.c, amusant_ir_esp.c
-# and amusant_ir_console.c are not host code).
+# The ESP-IDF-free sources (every test links all of them; the ESP bindings amusant_diag.c, amusant_ir_esp.c,
+# amusant_ir_console.c, amusant_store_esp.c, amusant_muse_esp.c and amusant_tools_menu.c are not host code).
 SOURCES = [ROOT / "components" / "amusant" / name for name in (
-    "amusant_diag_format.c", "amusant_nec.c", "amusant_lease.c", "amusant_records.c", "amusant_ir.c", "amusant_broker.c")]
+    "amusant_diag_format.c", "amusant_nec.c", "amusant_lease.c", "amusant_records.c", "amusant_ir.c", "amusant_broker.c",
+    "amusant_store.c", "amusant_tools.c", "amusant_muse.c")]
+# The Muse adapter parses and builds JSON: its test uses the SDK's own cJSON (the copy the device links).
+CJSON_DIR = ROOT / ".cache" / "v2" / "sdk" / "esp32" / "managed_components" / "espressif__cjson" / "cJSON"
+CJSON_TESTS = {"amusant_muse_test"}
+MUSE_JSON = ROOT / "components" / "amusant" / "amusant_muse_json.c"
 TESTS = sorted((ROOT / "tests" / "v2").glob("*_test.c"))
 STUBS = ROOT / "tests" / "v2" / "host_stubs"  # ESP-IDF header stand-ins for the board seam test only
 BOARD_PATCH = ROOT / "patches" / "v2" / "0002-amusant-board-pmic-lock-ir-seam.patch"
@@ -60,18 +66,32 @@ def run_host() -> int:
     ver = subprocess.run([cc, "--version"], capture_output=True, text=True)
     print("host compiler:", cc, "|", (ver.stdout.splitlines() or ["?"])[0])
     failed = 0
+    skipped: list[str] = []
     with tempfile.TemporaryDirectory() as tmp:
         (Path(tmp) / "board_seam.inc").write_text(board_seam_source(), encoding="utf-8", newline="\n")
         for test in TESTS:
             exe = Path(tmp) / (test.stem + ".exe")
-            cmd = [cc, *FLAGS, f"-I{INCLUDE}", f"-I{STUBS}", f"-I{tmp}", str(test), *map(str, SOURCES), "-o", str(exe)]
+            extra: list[str] = []
+            if test.stem in CJSON_TESTS:
+                if not (CJSON_DIR / "cJSON.c").exists():
+                    print(f"SKIPPED: {test.name} needs the git-ignored SDK cache "
+                          f"({CJSON_DIR.relative_to(ROOT).as_posix()}); run Build-AmusantV2.ps1 -PrepareOnly")
+                    skipped.append(test.stem)
+                    continue
+                cj = Path(tmp) / "cJSON.o"  # third-party code: compiled without our -Werror set
+                if subprocess.run([cc, "-std=c11", "-O1", "-w", f"-I{CJSON_DIR}", "-c", str(CJSON_DIR / "cJSON.c"), "-o", str(cj)]).returncode != 0:
+                    failed += 1
+                    continue
+                extra = [f"-I{CJSON_DIR}", str(MUSE_JSON), str(cj), "-lm"]
+            cmd = [cc, *FLAGS, f"-I{INCLUDE}", f"-I{STUBS}", f"-I{tmp}", str(test), *map(str, SOURCES), *extra, "-o", str(exe)]
             print("+", " ".join(cmd))
             if subprocess.run(cmd).returncode != 0:
                 failed += 1
                 continue
             if subprocess.run([str(exe)]).returncode != 0:
                 failed += 1
-    print(f"host C tests: {len(TESTS)} test program(s), " + ("FAIL" if failed else "PASS"))
+    print(f"host C tests: {len(TESTS)} test program(s), " + ("FAIL" if failed else "PASS")
+          + (f" ({len(skipped)} skipped: {', '.join(skipped)})" if skipped else ""))
     return 1 if failed else 0
 
 
@@ -83,9 +103,12 @@ def run_cross() -> int:
     failed = 0
     with tempfile.TemporaryDirectory() as tmp:
         (Path(tmp) / "board_seam.inc").write_text(board_seam_source(), encoding="utf-8", newline="\n")
-        for src in [*SOURCES, *TESTS]:
+        have_cjson = (CJSON_DIR / "cJSON.c").exists()
+        if not have_cjson:
+            print("SKIPPED: amusant_muse_json.c and amusant_muse_test.c need the git-ignored SDK cache for cJSON")
+        for src in [*SOURCES, *([MUSE_JSON] if have_cjson else []), *[t for t in TESTS if have_cjson or t.stem not in CJSON_TESTS]]:
             obj = Path(tmp) / (src.stem + ".o")
-            cmd = [cc, *FLAGS, "-mlongcalls", f"-I{INCLUDE}", f"-I{STUBS}", f"-I{tmp}", "-c", str(src), "-o", str(obj)]
+            cmd = [cc, *FLAGS, "-mlongcalls", f"-I{INCLUDE}", f"-I{STUBS}", f"-I{tmp}", f"-I{CJSON_DIR}", "-c", str(src), "-o", str(obj)]
             print("+", " ".join(cmd))
             if subprocess.run(cmd).returncode != 0:
                 failed += 1

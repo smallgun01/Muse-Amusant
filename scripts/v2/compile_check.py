@@ -29,11 +29,20 @@ CC_JSON = SDK / "build-amusant-v2" / "compile_commands.json"
 IDF = Path(os.environ.get("IDF_PATH", r"C:\esp\v6.0.3\esp-idf"))
 INC = (ROOT / "components" / "amusant" / "include").as_posix()
 NVS_INC = (IDF / "components" / "nvs_flash" / "include").as_posix()
-ALL_ON = "-DCONFIG_AMUSANT=1 -DCONFIG_AMUSANT_DIAG=1 -DCONFIG_AMUSANT_IR=1 -DCONFIG_AMUSANT_IR_BENCH=1"
-COMPONENT_SOURCES = ("amusant_diag_format.c", "amusant_diag.c", "amusant_ir_esp.c", "amusant_ir_console.c",
-                     "amusant_nec.c", "amusant_lease.c", "amusant_records.c", "amusant_ir.c", "amusant_broker.c")
+# cJSON of the pinned SDK (managed component, as the device links it): a build tree without the Muse gate links no
+# cJSON (CMakeLists.txt), so its compile command lacks the path.
+CJSON_INC = (SDK / "managed_components" / "espressif__cjson" / "cJSON").as_posix()
+ALL_ON = ("-DCONFIG_AMUSANT=1 -DCONFIG_AMUSANT_DIAG=1 -DCONFIG_AMUSANT_IR=1 -DCONFIG_AMUSANT_IR_BENCH=1 "
+          "-DCONFIG_AMUSANT_IR_STORE=1 -DCONFIG_AMUSANT_TOOLS=1 -DCONFIG_AMUSANT_IR_MUSE=1")
+COMPONENT_SOURCES = ("amusant_diag_format.c", "amusant_diag.c", "amusant_store.c", "amusant_store_esp.c",
+                     "amusant_tools.c", "amusant_tools_menu.c", "amusant_ir_esp.c", "amusant_ir_console.c",
+                     "amusant_nec.c", "amusant_lease.c", "amusant_records.c", "amusant_ir.c", "amusant_broker.c",
+                     "amusant_muse.c", "amusant_muse_json.c",
+                     "amusant_muse_esp.c")
 # (compile-command template, path under the SDK project) of the upstream files the seam patches touch.
-SEAM_FILES = (("main/muse_glue.c", "main/muse_glue.c"),)
+SEAM_FILES = (("main/muse_glue.c", "main/muse_glue.c"), ("muse/muse_menu.c", "components/muse/muse_menu.c"),
+              ("main/owner_data.c", "main/owner_data.c"), ("main/app.c", "main/app.c"),
+              ("main/noise_control.cpp", "main/noise_control.cpp"))
 
 
 def argv_w(cmd: str) -> list[str]:
@@ -79,7 +88,7 @@ def main() -> int:
     ok = True
     for name in COMPONENT_SOURCES:
         ok &= compile_one(cc, "amusant/amusant_diag.c", (ROOT / "components" / "amusant" / name).as_posix(),
-                          f"{on} -I{INC} -I{NVS_INC}")
+                          f"{on} -I{INC} -I{NVS_INC} -I{CJSON_INC}")
     for template, rel in SEAM_FILES:
         src = (SDK / rel).as_posix()
         ok &= compile_one(cc, template, src, f"{on} -I{INC}")  # features on

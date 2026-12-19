@@ -1,0 +1,10 @@
+# Amusant v2 (Jellii Unleashed): IR store + native Tools overlay (G1 task 5),
+# applied after config/sdkconfig.muse-amusant-v2, -diag and -ir for the
+# IrTools build variant (first built by task 6). The 5 V rail stays NOT
+# allowed (from the IR overlay): learn and send answer "denied" in the Tools
+# pages without touching hardware; the store and menu work.
+CONFIG_AMUSANT_IR_STORE=y
+CONFIG_AMUSANT_TOOLS=y
+# Native tools use the menu's own labels, never the app view (and so never
+# WAMR): MUSE_APP_VIEW stays off (pinned here; scripts/v2/v2_tools.py derives the rule from this overlay).
+# CONFIG_MUSE_APP_VIEW is not set

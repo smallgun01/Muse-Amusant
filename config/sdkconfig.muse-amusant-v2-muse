@@ -1,0 +1,7 @@
+# Amusant v2 (Jellii Unleashed): Muse IR commands overlay (G1 task 6), applied after
+# the -v2, -diag, -ir and -tools overlays for the IrMuse build variant. Registers
+# ir.list / ir.send and uses the IR-aware device guide shipped in the overlay component
+# (components/amusant/guide/muse-ir.md, <= 4096 B after upstream's license comment is
+# stripped). The 5 V rail stays NOT allowed (from the IR overlay).
+CONFIG_AMUSANT_IR_MUSE=y
+CONFIG_MUSE_DEVICE_GUIDE="components/amusant/guide/muse-ir.md"

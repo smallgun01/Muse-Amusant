@@ -46,6 +46,46 @@ menu "Amusant v2 (Jellii Unleashed)"
             nothing attached to Grove or the Hat bus. The board still
             refuses when the PMIC reports a source on 5VINOUT.
 
+    config AMUSANT_IR_STORE
+        bool "Learned IR signal store in NVS (G1 task 5)"
+        default n
+        depends on AMUSANT_IR
+        help
+            Up to 16 learned NEC signals in the NVS namespace "amusant_ir"
+            of the existing "nvs" partition (no new partition or
+            filesystem): two CRC-checked image slots with a generation, so
+            an interrupted write leaves the previous records. Writes need
+            a confirmed local UI action; each record's Muse permission is
+            off by default. An owner change (unpair, reset, new owner)
+            closes and erases the store through upstream's owner_data.c
+            wipe; a failed erase keeps it closed. Nothing runs at boot.
+
+    config AMUSANT_TOOLS
+        bool "Native Tools entry in the menu (IR learn/preview/save/list/send)"
+        default n
+        depends on AMUSANT_IR_STORE
+        help
+            Adds one "Tools" row to the upstream two-button menu. Its
+            pages are drawn with the menu's own labels and keys (no extra
+            LVGL view, no MUSE_APP_VIEW, no WebAssembly runtime): Down
+            moves, Select acts, every page has Back or Exit. The pairing
+            prompt and the talk key keep upstream's priority, as for the
+            rest of the menu. Works offline; nothing is sent to Muse.
+
+    config AMUSANT_IR_MUSE
+        bool "Muse commands ir.list and ir.send (G1 task 6)"
+        default n
+        depends on AMUSANT_TOOLS
+        help
+            Registers two commands on the Link (link.register) and handles
+            them in on_ws_command(): ir.list (the signals the user allowed
+            Muse to send: id and label) and ir.send (one allowed signal by
+            id). Both go through the same broker and driver as the Tools
+            page. Off at every boot: the user must turn on "Muse" in
+            Tools > IR remote on the device, and each signal needs its own
+            permission. There is no remote learn, delete, save or raw
+            timing. Off: no registration change and no command code.
+
     config AMUSANT_IR_BENCH
         bool "Wired-only IR bench console word (>amusant.ir)"
         default n

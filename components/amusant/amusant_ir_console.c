@@ -18,6 +18,9 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "sdkconfig.h"
+#if CONFIG_AMUSANT_IR_STORE
+#include "amusant_store_esp.h"
+#endif
 
 #define BENCH_RECORD_ID "bench"
 #define BENCH_LEARN_MS AMUSANT_IR_LEARN_TIMEOUT_MAX_MS
@@ -191,6 +194,16 @@ static void print_status(void)
            (unsigned)s.ir.learn_ok, (unsigned)s.ir.learn_failed, (unsigned)s.ir.sent, (unsigned)s.ir.send_failed,
            (unsigned)s.ir.rejected_captures, (unsigned)s.broker.accepted, (unsigned)s.broker.rejected,
            (unsigned)s.broker.rate_limited, s_have_frame ? "true" : "false", amusant_nec_result_name(s.ir.last_reject));
+#if CONFIG_AMUSANT_IR_STORE
+    /* The store's counters only: no label, address or command. */
+    amusant_store_esp_status_t ss;
+    amusant_store_esp_status(&ss);
+    printf("@" AMUSANT_IR_WORD " {\"store\":\"%s\",\"records\":%u,\"gen\":%u,\"commits\":%u,\"commit_failed\":%u,"
+           "\"budget_refused\":%u,\"denied\":%u,\"slot_invalid\":%u,\"wipes\":%u,\"wipe_failed\":%u}\n",
+           amusant_store_state_name(ss.state), (unsigned)ss.count, (unsigned)ss.generation, (unsigned)ss.stats.commits,
+           (unsigned)ss.stats.commit_failed, (unsigned)ss.stats.budget_refused, (unsigned)ss.stats.denied,
+           (unsigned)ss.stats.slot_invalid, (unsigned)ss.stats.wipes, (unsigned)ss.stats.wipe_failed);
+#endif
 }
 
 static void submit(amusant_action_t kind)

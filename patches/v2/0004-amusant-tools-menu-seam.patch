@@ -1,0 +1,167 @@
+Amusant v2 seam 0004: one Tools row in the two-button menu (CONFIG_AMUSANT_TOOLS).
+
+muse_menu.c gains ITEM_TOOLS (after Wi-Fi, outside the Left/Right settings
+rows) and VIEW_TOOLS. The Tools pages are drawn with the menu's own title,
+page and hint labels (amusant_tools_menu.h returns text only), so no LVGL
+object is added. Keys reach the page through the menu's queue, after
+muse_input.c has given the pairing prompt and the talk key their upstream
+priority. Closing the menu (Exit, idle, screen off, call, video) closes the
+page and cancels a learn; the idle close waits while an operation runs.
+No MUSE_APP_VIEW, no WAMR. Feature off: no code change. Applies to
+muse-gadget-sdk 66497341 after seams 0001-0003.
+diff --git a/esp32/components/muse/muse_menu.c b/esp32/components/muse/muse_menu.c
+index 617d528..7693454 100644
+--- a/esp32/components/muse/muse_menu.c
++++ b/esp32/components/muse/muse_menu.c
+@@ -39,6 +39,9 @@
+ #include "muse_voice.h"
+ #include "muse_wakeword_glue.h"
+ #include "muse_wifi.h"
++#if CONFIG_AMUSANT_TOOLS
++#include "amusant_tools_menu.h"
++#endif
+ #if CONFIG_MUSE_VIDEO
+ #include "muse_video.h"
+ #endif
+@@ -87,6 +90,9 @@ typedef enum {
+ #endif
+     ITEM_PHONE,
+     ITEM_WIFI,
++#if CONFIG_AMUSANT_TOOLS
++    ITEM_TOOLS,   /* Amusant v2's native tools (components/amusant) */
++#endif
+ #if CONFIG_MUSE_VIDEO
+     ITEM_CAMERA,
+ #endif
+@@ -120,6 +126,9 @@ static const char *const ITEM_NAMES[ITEM_COUNT] = {
+ #endif
+     [ITEM_PHONE] = "Phone setup",
+     [ITEM_WIFI] = "Wi-Fi",
++#if CONFIG_AMUSANT_TOOLS
++    [ITEM_TOOLS] = "Tools",
++#endif
+ #if CONFIG_MUSE_VIDEO
+     [ITEM_CAMERA] = "Phone camera",
+ #endif
+@@ -153,6 +162,9 @@ static const char *const ITEM_ACTIONS[ITEM_COUNT] = {
+ #endif
+     [ITEM_PHONE] = "Toggle",
+     [ITEM_WIFI] = "Toggle",
++#if CONFIG_AMUSANT_TOOLS
++    [ITEM_TOOLS] = "Open",
++#endif
+ #if CONFIG_MUSE_VIDEO
+     [ITEM_CAMERA] = "Open",
+ #endif
+@@ -189,6 +201,9 @@ typedef enum {
+     VIEW_BATTERY,
+     VIEW_POWER,
+     VIEW_RESET,
++#if CONFIG_AMUSANT_TOOLS
++    VIEW_TOOLS,   /* the Tools pages, on the menu's own title, page and hints */
++#endif
+ } view_t;
+ 
+ static QueueHandle_t s_keys;
+@@ -462,6 +477,23 @@ static int item_vis(int i)
+     return v;
+ }
+ 
++#if CONFIG_AMUSANT_TOOLS
++_Static_assert((int)MUSE_MENU_DOWN == (int)AMUSANT_TOOLS_KEY_DOWN && (int)MUSE_MENU_SELECT == (int)AMUSANT_TOOLS_KEY_SELECT &&
++               (int)MUSE_MENU_UP == (int)AMUSANT_TOOLS_KEY_UP && (int)MUSE_MENU_LEFT == (int)AMUSANT_TOOLS_KEY_LEFT &&
++               (int)MUSE_MENU_RIGHT == (int)AMUSANT_TOOLS_KEY_RIGHT && (int)MUSE_MENU_BACK == (int)AMUSANT_TOOLS_KEY_BACK,
++               "amusant_tools keys are the menu's");
++/* The Tools page's text in the menu's labels: no LVGL object of its own. */
++static void tools_refresh(void)
++{
++    amusant_tools_text_t t;
++    amusant_tools_menu_text(&t);
++    set_text(s_title, t.title);
++    set_text(s_page, t.body);
++    set_text(s_hint_down, t.down);
++    select_hint(t.select);
++}
++
++#endif
+ static void refresh(void)
+ {
+     char buf[256];   /* a page whose labels and names are UTF-8 (status_text) */
+@@ -497,6 +529,10 @@ static void refresh(void)
+             set_text(s_page, buf);
+             page_hint();
+         }
++#if CONFIG_AMUSANT_TOOLS
++    } else if (s_view == VIEW_TOOLS) {
++        tools_refresh();
++#endif
+     }
+ }
+ 
+@@ -538,6 +574,10 @@ static void show(view_t view)
+         select_hint("Reset");
+         page_hint();
+         break;
++#if CONFIG_AMUSANT_TOOLS
++    case VIEW_TOOLS:
++        break;   /* refresh() below: tools_refresh() sets the title, page and hints */
++#endif
+     default:
+         set_text(s_title, muse_board->keyboard ? "MENU  ^v Move  <> Change" : "MENU");
+         set_text(s_hint_down, s_down_text);
+@@ -595,6 +635,13 @@ static void activate(int item, int direction)
+     case ITEM_WIFI:
+         muse_settings_set_wifi_on(!muse_settings_wifi_on());
+         break;
++#if CONFIG_AMUSANT_TOOLS
++    case ITEM_TOOLS:   /* its Exit (or Back) comes back to this list */
++        if (amusant_tools_menu_open()) {
++            show(VIEW_TOOLS);
++        }
++        return;
++#endif
+ #if CONFIG_MUSE_VIDEO
+     case ITEM_CAMERA:
+         muse_menu_close();
+@@ -697,6 +744,17 @@ static void handle(muse_menu_key_t key)
+             }
+         }
+         break;
++#if CONFIG_AMUSANT_TOOLS
++    case VIEW_TOOLS:
++        /* Every key is the page's (a pairing prompt and the talk key are muse_input.c's first, as for the rest
++         * of the menu); its Exit comes back to the list. */
++        if (amusant_tools_menu_key((int)key)) {
++            refresh();
++        } else {
++            show(VIEW_LIST);
++        }
++        break;
++#endif
+     }
+ }
+ 
+@@ -856,6 +914,11 @@ bool muse_menu_tick(float now)
+     if (s_view == VIEW_CLOSED) {
+         return false;
+     }
++#if CONFIG_AMUSANT_TOOLS
++    if (s_view == VIEW_TOOLS && amusant_tools_menu_busy()) {
++        s_last_key = now;   /* a learn, send or save under way: the idle close waits for its result */
++    }
++#endif
+     if (now - s_last_key > IDLE_CLOSE_S) {
+         muse_menu_close();
+         return false;
+@@ -872,6 +935,11 @@ void muse_menu_close(void)
+     if (!s_root || s_view == VIEW_CLOSED) {
+         return;
+     }
++#if CONFIG_AMUSANT_TOOLS
++    if (s_view == VIEW_TOOLS) {
++        amusant_tools_menu_close();   /* cancels a learn; a result after this is dropped */
++    }
++#endif
+     s_view = VIEW_CLOSED;
+     s_open = false;
+     lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN);
