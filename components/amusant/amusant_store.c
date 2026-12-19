@@ -448,8 +448,8 @@ static int find(const amusant_store_image_t *img, uint16_t id)
 typedef enum { OP_SAVE, OP_DELETE, OP_REMOTE } op_t;
 
 /* io held. Copies the current image into st->work, applies op, commits. */
-static amusant_status_t write_op(amusant_store_t *st, op_t op, const amusant_nec_frame_t *frame, uint16_t id,
-                                 bool allowed, uint16_t *out_id)
+static amusant_status_t write_op(amusant_store_t *st, op_t op, const amusant_nec_frame_t *frame, const char *label,
+                                 uint16_t id, bool allowed, uint16_t *out_id)
 {
     if (!st->ram.lock(st->ram.ctx)) {
         return AMUSANT_BUSY;
@@ -487,6 +487,10 @@ static amusant_status_t write_op(amusant_store_t *st, op_t op, const amusant_nec
             snprintf(r->label, sizeof(r->label), "IR %u", (unsigned)r->id);
         }
         st->work.rec[at].frame = *frame;
+        if (label) { /* validated by locked_write; a caller-chosen label names the record, a learned one keeps "IR <id>" */
+            memset(st->work.rec[at].label, 0, sizeof(st->work.rec[at].label));
+            memcpy(st->work.rec[at].label, label, bounded_len(label, AMUSANT_STORE_LABEL_MAX));
+        }
         st->work.rec[at].remote_allowed = false; /* a new signal needs a new local approval */
         if (out_id) {
             *out_id = st->work.rec[at].id;
@@ -534,19 +538,20 @@ static amusant_status_t write_op(amusant_store_t *st, op_t op, const amusant_nec
 }
 
 static amusant_status_t locked_write(amusant_store_t *st, amusant_source_t source, bool confirmed, op_t op,
-                                     const amusant_nec_frame_t *frame, uint16_t id, bool allowed, uint16_t *out_id)
+                                     const amusant_nec_frame_t *frame, const char *label, uint16_t id, bool allowed, uint16_t *out_id)
 {
     if (source != AMUSANT_SRC_LOCAL_UI || !confirmed) {
         st->stats.denied++;
         return AMUSANT_DENIED; /* only the owner's confirmed local action writes */
     }
-    if ((op == OP_SAVE && (!frame || !amusant_nec_frame_valid(frame))) || (op != OP_SAVE && id == 0)) {
+    if ((op == OP_SAVE && (!frame || !amusant_nec_frame_valid(frame))) || (op != OP_SAVE && id == 0) ||
+        (label && !amusant_store_label_valid(label))) {
         return AMUSANT_INVALID;
     }
     if (!st->io.lock(st->io.ctx)) {
         return AMUSANT_BUSY;
     }
-    amusant_status_t r = write_op(st, op, frame, id, allowed, out_id);
+    amusant_status_t r = write_op(st, op, frame, label, id, allowed, out_id);
     st->io.unlock(st->io.ctx);
     return r;
 }
@@ -554,18 +559,24 @@ static amusant_status_t locked_write(amusant_store_t *st, amusant_source_t sourc
 amusant_status_t amusant_store_save(amusant_store_t *st, amusant_source_t source, bool confirmed,
                                     const amusant_nec_frame_t *frame, uint16_t replace_id, uint16_t *out_id)
 {
-    return locked_write(st, source, confirmed, OP_SAVE, frame, replace_id, false, out_id);
+    return locked_write(st, source, confirmed, OP_SAVE, frame, NULL, replace_id, false, out_id);
+}
+amusant_status_t amusant_store_save_labeled(amusant_store_t *st, amusant_source_t source, bool confirmed,
+                                            const amusant_nec_frame_t *frame, const char *label, uint16_t replace_id,
+                                            uint16_t *out_id)
+{
+    return locked_write(st, source, confirmed, OP_SAVE, frame, label, replace_id, false, out_id);
 }
 
 amusant_status_t amusant_store_delete(amusant_store_t *st, amusant_source_t source, bool confirmed, uint16_t id)
 {
-    return locked_write(st, source, confirmed, OP_DELETE, NULL, id, false, NULL);
+    return locked_write(st, source, confirmed, OP_DELETE, NULL, NULL, id, false, NULL);
 }
 
 amusant_status_t amusant_store_set_remote(amusant_store_t *st, amusant_source_t source, bool confirmed, uint16_t id,
                                           bool allowed)
 {
-    return locked_write(st, source, confirmed, OP_REMOTE, NULL, id, allowed, NULL);
+    return locked_write(st, source, confirmed, OP_REMOTE, NULL, NULL, id, allowed, NULL);
 }
 
 amusant_status_t amusant_store_resolve(void *ctx, const char *record_id, amusant_source_t source,
@@ -637,7 +648,8 @@ void amusant_store_run_job(amusant_store_t *st, const amusant_store_job_t *job, 
         res->status = amusant_store_load(st);
         break;
     case AMUSANT_STORE_JOB_SAVE:
-        res->status = amusant_store_save(st, job->source, job->confirmed, &job->frame, job->record, &res->record);
+        res->status = amusant_store_save_labeled(st, job->source, job->confirmed, &job->frame,
+                                                 job->label[0] ? job->label : NULL, job->record, &res->record);
         break;
     case AMUSANT_STORE_JOB_DELETE:
         res->status = amusant_store_delete(st, job->source, job->confirmed, job->record);

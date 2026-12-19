@@ -145,6 +145,11 @@ size_t amusant_store_list(amusant_store_t *st, amusant_store_entry_t *out, size_
  * clearing its Muse permission. *out_id: the record's ID. */
 amusant_status_t amusant_store_save(amusant_store_t *st, amusant_source_t source, bool confirmed,
                                     const amusant_nec_frame_t *frame, uint16_t replace_id, uint16_t *out_id);
+/* The same, with a validated label (amusant_store_label_valid) instead of the default "IR <id>"; an overwrite
+ * takes the label too. NULL: as amusant_store_save. A bad label is AMUSANT_INVALID with no port call. */
+amusant_status_t amusant_store_save_labeled(amusant_store_t *st, amusant_source_t source, bool confirmed,
+                                            const amusant_nec_frame_t *frame, const char *label, uint16_t replace_id,
+                                            uint16_t *out_id);
 amusant_status_t amusant_store_delete(amusant_store_t *st, amusant_source_t source, bool confirmed, uint16_t id);
 amusant_status_t amusant_store_set_remote(amusant_store_t *st, amusant_source_t source, bool confirmed, uint16_t id,
                                           bool allowed);
@@ -198,6 +203,7 @@ typedef struct {
     amusant_source_t source;
     bool confirmed;
     amusant_nec_frame_t frame; /* SAVE */
+    char label[AMUSANT_STORE_LABEL_MAX + 1]; /* SAVE: empty = default "IR <id>"; else the record's label */
     uint16_t record;           /* SAVE: 0 new, else overwrite; DELETE / SET_REMOTE: target */
     bool remote_allowed;       /* SET_REMOTE */
 } amusant_store_job_t;
