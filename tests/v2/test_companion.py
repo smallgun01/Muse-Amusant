@@ -310,16 +310,6 @@ class CompanionToolingTests(unittest.TestCase):
         c = v2.symbol_counts(nm)
         self.assertEqual((c["companion_hedgehog"], c["companion_eleven"], c["companion_tc_font"], c["companion_lifecycle"]), (2, 1, 1, 1))
 
-    @unittest.skipUnless((SDK_PROJECT / "main" / "mg_glue.c").exists(), "pinned SDK not fetched (.cache/v2/sdk)")
-    def test_tts_words_are_not_on_any_ble_allow_list(self):
-        glue = (SDK_PROJECT / "main" / "mg_glue.c").read_text(encoding="utf-8")
-        for sig in ("static bool ble_console(char *line)", "static int ble_bench_input(char *line)"):
-            literals = base.C_STRING.findall(base.c_function_body(glue, sig))
-            for word in ("tts.set=KEY,VOICE", "tts.clear", "tts.set="):
-                for lit in literals:
-                    self.assertFalse(lit and word.startswith(lit), f"{word!r} matches {lit!r} in {sig}")
-
-
 class NotoTcCaptionRegression(unittest.TestCase):
     """The v1 host regression (glyph lookup and caption pagination), unchanged, against the candidate's pager."""
 

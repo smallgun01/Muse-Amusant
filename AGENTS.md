@@ -49,7 +49,8 @@ v2 work ("Jellii Unleashed", experimental, in progress). Details and evidence:
 8. **No new toolchains or installs.** Use only the tools approved in `docs/v2/toolchain.md`. If another is needed, stop and report.
 9. **Any new console word** needs a wired-only check and a `BleAllowListTests` case. The `amusant.diag` word (PR 1) and the
    `amusant.ir` bench word (PR 2) have the wired-only check, host tests and a `BleAllowListTests` case
-   (`tests/v2/test_v2_tooling.py`). `BleAllowListTests` reads the pinned SDK, so it is skipped with a reason when `.cache/v2/sdk`
+   (`tests/v2/test_v2_tooling.py`); so do the `tts.set=` and `tts.clear` words of the optional ElevenLabs path (PR 4: handled in the wired
+   serial task only, checked in `tests/v2/test_companion.py`; `BleAllowListTests.test_tts_words_are_not_on_a_ble_allow_list`). `BleAllowListTests` reads the pinned SDK, so it is skipped with a reason when `.cache/v2/sdk`
    is absent (fresh clone, CI). The other IR tests (`IrRxPullUpAndSummaryTests`) read repo files only and always run.
 10. **Review flow:** findings from a review go back to the maintainer (Kiro) for fixes. Do not auto-fix
     other people's findings or push to someone else's branch.

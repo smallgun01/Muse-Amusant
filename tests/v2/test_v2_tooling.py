@@ -1074,6 +1074,12 @@ class BleAllowListTests(unittest.TestCase):
                     self.assertFalse(lit and (word == lit or word.startswith(lit)),
                                      f"{word!r} matches {lit!r} in {sig}")
 
+    def test_tts_words_are_not_on_a_ble_allow_list(self):
+        """The wired ElevenLabs provisioning words (patch 0009, PR 4): the key travels over the physical console only."""
+        for sig, literals in self.allow_list_literals().items():
+            for word in ("tts.set=KEY,VOICE", "tts.set=", "tts.clear"):
+                for lit in literals:
+                    self.assertFalse(lit and (word == lit or word.startswith(lit)), f"{word!r} matches {lit!r} in {sig}")
     def test_console_line_callers_are_known(self):
         """A new caller of muse_input_console_line() in a future pin needs review."""
         callers = set()
