@@ -167,70 +167,157 @@ class VariantContractTests(unittest.TestCase):
         self.assertTrue(text.index("build.lock") < text.index("applied-prefix"), "lock must precede any tree change")
 
 
+WIN_PS = unittest.skipUnless(sys.platform == "win32" and shutil.which("powershell"),
+                             "Windows PowerShell 5.1 only (NOT RUN elsewhere: junction semantics are Windows-specific)")
+TOOL_DIRS = ("tools/node-v24.24.0-win-x64", "noto-tc-font-build/node_modules/lv_font_conv",
+             "noto-tc-font-build/python/fontTools", "noto-tc-font-build/npm-cache/_logs")
+GOOD_FONT = b"/* pinned font */"
 class FontToolCleanupTests(unittest.TestCase):
-    """Prepare-NotoTcFont.ps1 -CleanupOnly: removes only the fixed tool dirs inside .cache/v2, keeps the font inputs and
-    outputs, and refuses a tree with a junction. Runs a copy of the script in a temp repo layout (no network, no tools)."""
-
-    def _layout(self, tmp: Path) -> Path:
-        script = tmp / "scripts" / "v2" / "Prepare-NotoTcFont.ps1"
+    """Prepare-NotoTcFont.ps1 -CleanupOnly and the existing-font check. Each test runs a COPY of the script inside a fake
+    repository in the OS temp dir (the script derives its repo root from its own location), so no real repository, no
+    network and no tools are involved. Junction cases put a 'victim' tree with sentinel files behind the link."""
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="prep-font-test-"))
+        self.links: list[Path] = []
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.addCleanup(self._remove_links)             # runs first (LIFO): links go before their parent tree
+    def _remove_links(self):
+        for link in reversed(self.links):
+            subprocess.run(["cmd", "/c", "rmdir", str(link)], capture_output=True)   # removes the link, never its target
+    def _junction(self, link: Path, target: Path):
+        mk = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], capture_output=True, text=True)
+        if mk.returncode != 0:
+            self.skipTest("could not create a junction (not permitted here): " + mk.stdout + mk.stderr)
+        self.links.append(link)
+    def _layout(self, root: Path) -> Path:
+        script = root / "scripts" / "v2" / "Prepare-NotoTcFont.ps1"
         script.parent.mkdir(parents=True)
         shutil.copyfile(ROOT / "scripts" / "v2" / "Prepare-NotoTcFont.ps1", script)
-        c = tmp / ".cache" / "v2"
-        for d in ("tools/node-v24.24.0-win-x64", "noto-tc-font-build/node_modules/lv_font_conv",
-                  "noto-tc-font-build/python/fontTools", "noto-tc-font-build/npm-cache/_logs", "fonts"):
+        (root / "config" / "v2").mkdir(parents=True)
+        (root / "config" / "v2" / "sources.json").write_text(json.dumps(
+            {"cjk_tc_font": {"generated_sha256": hashlib.sha256(GOOD_FONT).hexdigest()}}), encoding="utf-8")
+        c = root / ".cache" / "v2"
+        for d in TOOL_DIRS + ("fonts",):
             (c / d).mkdir(parents=True)
             (c / d / "f.txt").write_text("x", encoding="utf-8")
         for keep in ("noto-tc-font-build/NotoSansCJKtc-Regular.otf", "noto-tc-font-build/noto_tc_subset.json",
-                     "noto-tc-font-build/noto_tc_symbols.txt", "noto-tc-font-build/muse_font_cjk_tc_16.c",
-                     "fonts/muse_font_cjk_tc_16.c"):
+                     "noto-tc-font-build/noto_tc_symbols.txt", "noto-tc-font-build/muse_font_cjk_tc_16.c"):
             (c / keep).write_text("keep", encoding="utf-8")
-        (tmp / "outside").mkdir()
-        (tmp / "outside" / "precious.txt").write_text("keep", encoding="utf-8")
         return script
-
-    def _run(self, script: Path):
-        return subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), "-CleanupOnly"],
+    @staticmethod
+    def _files(root: Path) -> list[str]:
+        return sorted(str(p.relative_to(root)) for p in root.rglob("*") if p.is_file())
+    def _run(self, script: Path, *args: str):
+        return subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), *args],
                               capture_output=True, text=True, timeout=120)
-
-    @unittest.skipUnless(sys.platform == "win32" and shutil.which("powershell"), "Windows PowerShell 5.1 only (NOT RUN elsewhere)")
+    def _victim(self) -> tuple[Path, list[str]]:
+        victim = self.tmp / "victim"
+        self._layout(victim)
+        return victim, self._files(victim)
+    def _assert_refused(self, r, repo: Path, victim: Path, before: list[str], repo_before: list[str]):
+        out = r.stdout + r.stderr
+        self.assertNotEqual(r.returncode, 0, out)
+        self.assertIn("Refusing to delete", out)
+        self.assertIn("junction or symbolic link", out)
+        self.assertIn("nothing was deleted", out)
+        self.assertEqual(self._files(victim), before, "the victim tree behind the link was modified")
+        self.assertEqual(self._files(repo), repo_before, "a refused cleanup must not delete anything (no partial state)")
+    @WIN_PS
     def test_cleanup_removes_only_the_tool_dirs(self):
-        with tempfile.TemporaryDirectory() as t:
-            tmp = Path(t)
-            r = self._run(self._layout(tmp))
-            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            c = tmp / ".cache" / "v2"
-            for gone in ("tools", "noto-tc-font-build/node_modules", "noto-tc-font-build/python", "noto-tc-font-build/npm-cache"):
-                self.assertFalse((c / gone).exists(), gone)
-            for kept in ("noto-tc-font-build/NotoSansCJKtc-Regular.otf", "noto-tc-font-build/noto_tc_subset.json",
-                         "noto-tc-font-build/noto_tc_symbols.txt", "fonts/muse_font_cjk_tc_16.c", "fonts/f.txt"):
-                self.assertTrue((c / kept).exists(), kept)
-            self.assertTrue((tmp / "outside" / "precious.txt").exists())
-
-    @unittest.skipUnless(sys.platform == "win32" and shutil.which("powershell"), "Windows PowerShell 5.1 only (NOT RUN elsewhere)")
-    def test_cleanup_refuses_a_junction_out_of_the_cache(self):
-        with tempfile.TemporaryDirectory() as t:
-            tmp = Path(t)
-            script = self._layout(tmp)
-            link = tmp / ".cache" / "v2" / "tools" / "node-v24.24.0-win-x64" / "escape"
-            mk = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(tmp / "outside")], capture_output=True, text=True)
-            if mk.returncode != 0:
-                self.skipTest("could not create a junction: " + mk.stdout + mk.stderr)
-            r = self._run(script)
-            self.assertNotEqual(r.returncode, 0)
-            self.assertIn("junction or symbolic link", r.stdout + r.stderr)
-            self.assertTrue((tmp / "outside" / "precious.txt").exists())
-            subprocess.run(["cmd", "/c", "rmdir", str(link)], capture_output=True)   # remove the link itself, not its target
-
-    def test_cleanup_paths_are_fixed_and_inside_the_cache(self):
+        script = self._layout(self.tmp / "repo")
+        (self.tmp / "outside").mkdir()
+        (self.tmp / "outside" / "precious.txt").write_text("keep", encoding="utf-8")
+        r = self._run(script, "-CleanupOnly")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        c = self.tmp / "repo" / ".cache" / "v2"
+        for gone in ("tools", "noto-tc-font-build/node_modules", "noto-tc-font-build/python", "noto-tc-font-build/npm-cache"):
+            self.assertFalse((c / gone).exists(), gone)
+        for kept in ("noto-tc-font-build/NotoSansCJKtc-Regular.otf", "noto-tc-font-build/noto_tc_subset.json",
+                     "noto-tc-font-build/noto_tc_symbols.txt", "fonts/f.txt"):
+            self.assertTrue((c / kept).exists(), kept)
+        self.assertTrue((self.tmp / "outside" / "precious.txt").exists())
+    @WIN_PS
+    def test_cleanup_with_absent_tool_dirs_succeeds(self):
+        script = self._layout(self.tmp / "repo")
+        shutil.rmtree(self.tmp / "repo" / ".cache" / "v2" / "tools")
+        r = self._run(script, "-CleanupOnly")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+    @WIN_PS
+    def test_cleanup_refuses_a_junction_inside_a_tool_dir(self):
+        repo = self.tmp / "repo"
+        script = self._layout(repo)
+        victim, before = self._victim()
+        self._junction(repo / ".cache" / "v2" / "tools" / "node-v24.24.0-win-x64" / "escape", victim)
+        repo_before = self._files(repo)
+        self._assert_refused(self._run(script, "-CleanupOnly"), repo, victim, before, repo_before)
+    @WIN_PS
+    def test_cleanup_refuses_when_the_target_itself_is_a_junction(self):
+        repo = self.tmp / "repo"
+        script = self._layout(repo)
+        victim, before = self._victim()
+        shutil.rmtree(repo / ".cache" / "v2" / "tools")
+        self._junction(repo / ".cache" / "v2" / "tools", victim / ".cache" / "v2" / "tools")
+        repo_before = self._files(repo)
+        self._assert_refused(self._run(script, "-CleanupOnly"), repo, victim, before, repo_before)
+    def _ancestor_case(self, ancestor: str):
+        repo = self.tmp / "repo"
+        script = self._layout(repo)
+        victim, before = self._victim()
+        link = repo / ancestor
+        shutil.rmtree(link)                  # replace the real directory by a junction to the same-named victim directory
+        self._junction(link, victim / ancestor)
+        repo_before = self._files(repo)
+        self._assert_refused(self._run(script, "-CleanupOnly"), repo, victim, before, repo_before)
+    @WIN_PS
+    def test_cleanup_refuses_when_cache_is_a_junction(self):
+        self._ancestor_case(".cache")
+    @WIN_PS
+    def test_cleanup_refuses_when_cache_v2_is_a_junction(self):
+        self._ancestor_case(".cache/v2")
+    @WIN_PS
+    def test_cleanup_refuses_when_the_font_build_dir_is_a_junction(self):
+        self._ancestor_case(".cache/v2/noto-tc-font-build")
+    @WIN_PS
+    def test_cleanup_refuses_when_the_repo_root_is_reached_through_a_junction(self):
+        repo = self.tmp / "repo"
+        self._layout(repo)
+        victim, before = self._victim()      # unused target; keeps the same assertions
+        self._junction(self.tmp / "via_link", repo)
+        repo_before = self._files(repo)
+        r = self._run(self.tmp / "via_link" / "scripts" / "v2" / "Prepare-NotoTcFont.ps1", "-CleanupOnly")
+        self._assert_refused(r, repo, victim, before, repo_before)
+    @WIN_PS
+    def test_existing_font_is_reused_only_if_its_sha256_matches_the_pin(self):
+        repo = self.tmp / "repo"
+        script = self._layout(repo)
+        font = repo / ".cache" / "v2" / "fonts" / "muse_font_cjk_tc_16.c"
+        font.write_bytes(b"/* tampered */")
+        r = self._run(script)
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("manifest pin", r.stdout + r.stderr)
+        self.assertTrue((repo / ".cache" / "v2" / "tools").exists(), "a refused font check must not start the cleanup")
+        font.write_bytes(GOOD_FONT)
+        r = self._run(script)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("Already generated, SHA-256 matches the pin", r.stdout)
+    def test_script_structure_cleanup_safety_and_params(self):
         text = (ROOT / "scripts" / "v2" / "Prepare-NotoTcFont.ps1").read_text(encoding="utf-8")
-        body = text.split("function Remove-FontTools", 1)[1].split("\n}\n", 1)[0]
-        self.assertIn("outside .cache\\v2", body)
-        self.assertIn("ReparsePoint", body)
-        self.assertIn("[bool]$CleanupTools = $true", text)
+        remove = text.split("function Remove-FontTools", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("Test-DeleteTarget", remove)                  # Remove-FontTools calls the ancestor check
+        self.assertIn("nothing was deleted", remove)
+        check = text.split("function Test-DeleteTarget", 1)[1].split("\nfunction Remove-FontTools", 1)[0]
+        for needle in ("Get-Item -LiteralPath $current -Force", "ReparsePoint", "GetPathRoot", "GetFullPath",
+                       "$allowedToolDirs -notcontains", "GetFileSystemInfos"):
+            self.assertIn(needle, check, needle)
+        self.assertNotIn("Get-ChildItem", check)                    # the subtree walk never follows links
+        self.assertIn("[switch]$NoCleanup", text)
+        self.assertNotIn("CleanupTools", text)
+        self.assertIn("$env:PATH = $originalPath", text)            # PATH restored in finally
+        self.assertTrue(text.index("finally {\n    $env:PATH") > text.index("$originalPath = $env:PATH"))
+        self.assertIn("Remove-FontTools", text.split("finally {\n    $env:PATH", 1)[1])   # cleanup also runs after a failure
+        self.assertIn("manifest pin", text.split("if (Test-Path -LiteralPath $out)", 1)[1].split("return", 1)[0])
         self.assertIn('--cache (Join-Path $fontDir "npm-cache")', text)
         self.assertIn("--no-cache-dir", text)
-
-
 class LineEndingTests(unittest.TestCase):
     """ADR-4: the v2 script normalizes patch copies, so a CRLF checkout still applies."""
 

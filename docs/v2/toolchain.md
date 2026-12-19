@@ -283,9 +283,13 @@ The owner approved this toolchain on 2026-12-19 as a narrow exception to AGENTS.
 - **Install location:** the git-ignored `.cache/v2` of the working tree only (`tools/`, and `node_modules/`, `python/`,
   `npm-cache/` under `noto-tc-font-build/`). Nothing is installed system-wide and PATH is changed only inside the
   script's own process.
-- **Lifetime:** one run. The script removes the tools after a successful run (`-CleanupTools`, default on;
-  `-CleanupOnly` removes them alone). Kept: the generated `.c`, the OTF, `noto_tc_subset.json` and
-  `noto_tc_symbols.txt`.
+- **Lifetime:** one run. The script removes the tools after the run, also after a failure (default on; `-NoCleanup` keeps
+  them, `-CleanupOnly` removes them alone). Kept: the generated `.c`, the OTF, `noto_tc_subset.json` and
+  `noto_tc_symbols.txt`. Cleanup deletes only the four fixed paths, and only after walking every path segment from the
+  filesystem root to each target: a junction, symbolic link or other reparse point on that path (the repository root,
+  `.cache`, `v2`, `noto-tc-font-build` or any ancestor) or inside a target makes it refuse and delete nothing. PATH is
+  restored when the script ends. An existing generated font is reused only if its SHA-256 equals the pin in
+  `config/v2/sources.json`.
 - **Approval:** each run needs the owner's explicit approval. Any other tool or version needs a new approval.
 
 Regeneration evidence (2026-12-19, working tree at `b1bdab4`, clean `powershell -NoProfile`): the reused font was
