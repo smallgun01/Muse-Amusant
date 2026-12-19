@@ -59,13 +59,19 @@ static uint32_t get32(const uint8_t *p)
     return (uint32_t)get16(p) | ((uint32_t)get16(p + 2) << 16);
 }
 
+/* Length of s, looking at no more than max bytes (ISO C; strnlen is POSIX and not declared under -std=c11 on glibc). */
+static size_t bounded_len(const char *s, size_t max)
+{
+    const char *z = (const char *)memchr(s, '\0', max);
+    return z ? (size_t)(z - s) : max;
+}
 /* Bounded UTF-8, no control characters, not empty. */
 bool amusant_store_label_valid(const char *label)
 {
     if (!label) {
         return false;
     }
-    size_t n = strnlen(label, AMUSANT_STORE_LABEL_MAX + 1);
+    size_t n = bounded_len(label, AMUSANT_STORE_LABEL_MAX + 1);
     if (n == 0 || n > AMUSANT_STORE_LABEL_MAX) {
         return false;
     }
@@ -173,7 +179,7 @@ void amusant_store_encode(const amusant_store_image_t *img, uint8_t out[AMUSANT_
         put16(p + 4, r->frame.address);
         p[6] = r->frame.command;
         p[7] = r->frame.variant;
-        memcpy(p + 8, r->label, strnlen(r->label, AMUSANT_STORE_LABEL_MAX));
+        memcpy(p + 8, r->label, bounded_len(r->label, AMUSANT_STORE_LABEL_MAX));
     }
     const size_t body = AMUSANT_STORE_IMAGE_BYTES - 4u;
     put32(out + body, amusant_store_crc32(out, body));
@@ -230,7 +236,7 @@ amusant_status_t amusant_store_decode(const uint8_t *buf, size_t len, amusant_st
         if (!amusant_nec_frame_valid(&r->frame)) {
             return AMUSANT_INVALID;
         }
-        size_t ln = strnlen((const char *)p + 8, AMUSANT_STORE_LABEL_MAX);
+        size_t ln = bounded_len((const char *)p + 8, AMUSANT_STORE_LABEL_MAX);
         memcpy(r->label, p + 8, ln);
         r->label[ln] = '\0';
         if (!amusant_store_label_valid(r->label) || !all_zero(p + 8 + ln, AMUSANT_STORE_LABEL_MAX - ln)) {

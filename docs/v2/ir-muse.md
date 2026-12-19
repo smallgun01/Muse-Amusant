@@ -163,6 +163,12 @@ name `espressif__cjson`. Fixed in `5a9bf7e`; the static CMake test now checks th
 An IrTools build of the parent commit `9e437a7` also passed (SHA-256 `ccb4c2ec...b421b72a`); it is
 superseded by the row above. Diag, IrOn, FeatureOff and Upstream were not rebuilt from this tree (NOT RUN).
 
+Post-build change (Linux CI fix, after `89f4460`): `amusant_store.c` replaced the POSIX `strnlen` (not declared by
+glibc under `-std=c11`) with an ISO C `memchr` helper of the same semantics, used by `amusant_store_label_valid`
+and the record encode/decode. The builds above are of the pre-fix SHA `5a9bf7e` and were not repeated; the changed
+file passed `scripts/v2/compile_check.py` (target compiler, real build flags) and the host C tests. A new static test
+(`HostCPortabilityTests`) rejects POSIX-only string functions in host-compiled C.
+
 Registration size: the host test (`amusant_muse_test.c`, the SDK's cJSON) computes the two commands
 as +548 B, so the Muse-on `link.register` is 2,821 B (G0 base, measured on a device with features off)
 + 548 B = **3,369 B** (host-computed): 41 % of the 8,192 B limit, 3,799 B under the 7,168 B target.

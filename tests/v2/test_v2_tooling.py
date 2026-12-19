@@ -1443,5 +1443,21 @@ class MuseGuideTests(unittest.TestCase):
 
 
 
+class HostCPortabilityTests(unittest.TestCase):
+    """The host C tests build with -std=c11, where glibc hides POSIX-only functions (MinGW and newlib expose them, so a local
+    run misses them; CI on Linux fails with implicit-declaration errors). Keep the compiled sources to ISO C."""
+    POSIX_ONLY = ("strnlen", "strdup", "strndup", "strcasecmp", "strncasecmp", "strtok_r", "strlcpy", "strlcat", "bzero")
+    def test_no_posix_only_calls_in_host_compiled_c(self):
+        pat = re.compile(r"\b(" + "|".join(self.POSIX_ONLY) + r")\b")
+        files = sorted((ROOT / "components" / "amusant").glob("*.c")) + sorted((ROOT / "tests" / "v2").glob("*.c"))
+        self.assertTrue(files)
+        hits = []
+        for path in files:
+            for no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                code = re.sub(r"/\*.*?\*/|//.*", "", line)  # comments may name them
+                m = pat.search(code)
+                if m:
+                    hits.append(f"{path.relative_to(ROOT).as_posix()}:{no}: {m.group(1)}")
+        self.assertEqual(hits, [], "POSIX-only function in host-compiled C (not ISO C11):\n" + "\n".join(hits))
 if __name__ == "__main__":
     unittest.main()

@@ -306,6 +306,9 @@ static void test_ids_and_labels(void)
     CHECK(amusant_store_label_valid("IR 1") && amusant_store_label_valid("Ch\xc3\xa9") &&
           amusant_store_label_valid("\xe9\x9b\xbb\xe8\xa6\x96"));
     CHECK(amusant_store_label_valid("123456789012345678901234"));   /* 24 bytes */
+    CHECK(!amusant_store_label_valid(NULL));
+    CHECK(amusant_store_label_valid("ab\0\xff"));                    /* embedded NUL ends the label before the bad byte */
+    CHECK(!amusant_store_label_valid("\0abc"));                      /* NUL first: empty */
     CHECK(!amusant_store_label_valid("1234567890123456789012345")); /* 25 */
     CHECK(!amusant_store_label_valid("") && !amusant_store_label_valid("a\tb") && !amusant_store_label_valid("\x7f"));
     CHECK(!amusant_store_label_valid("\xc0\xaf") && !amusant_store_label_valid("\xed\xa0\x80") &&
