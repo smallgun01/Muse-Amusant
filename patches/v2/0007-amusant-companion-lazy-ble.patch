@@ -1,0 +1,16 @@
+diff --git a/esp32/main/app.c b/esp32/main/app.c
+--- a/esp32/main/app.c
++++ b/esp32/main/app.c
+@@ -5948,7 +5948,11 @@ void app_run(void) {
+         ui_set_ble("companion");
+ #endif
+ #if CONFIG_MUSE_ENABLED && CONFIG_SPIRAM && !CONFIG_MUSE_BOARD_CROWPANEL_ADVANCE_43 && \
+-    !CONFIG_MUSE_BOARD_WAVESHARE_S3_175 && !CONFIG_MUSE_BOARD_WAVESHARE_S3_175C
++    !CONFIG_MUSE_BOARD_WAVESHARE_S3_175 && !CONFIG_MUSE_BOARD_WAVESHARE_S3_175C && \
++    !CONFIG_AMUSANT_COMPANION_LAZY_BLE
++        // Amusant companion (v1 lazy-BLE): a paired StickS3 defers BLE until the
++        // companion is turned on (app_ble_companion_set); unpaired boards still
++        // start it from open_setup_window().
+         // Muse may turn on its BLE companion later. The controller needs a
+         // 30 KB internal block that TLS and the VM session leave fragmented,
+         // so bring the stack up now; it stays silent until advertising is on.

@@ -1,0 +1,18 @@
+# Amusant v2 (Jellii Unleashed): ported v1 companion patches (task 10), applied after the
+# -v2, -diag, -ir, -tools and -muse overlays for the Beta build variant. The IR rail stays
+# NOT allowed (from the IR overlay). MUSE_REALTIME_VOICE is deliberately not set: v1's poc
+# overlay turned it on, but realtime voice admission (upstream #310) is not assumed fixed.
+#
+# The v1 caption baseline (config/sdkconfig.muse-amusant-poc / -noto-tc): CJK captions on,
+# drawn with Noto Sans CJK TC (the generated font replaces Unifont).
+CONFIG_MUSE_CJK_FONT=y
+CONFIG_MUSE_CJK_FONT_NOTO=n
+CONFIG_LV_USE_FONT_PLACEHOLDER=y
+# The lifecycle patch (0011) hooks the hatch screen: the build checks it stays on (a Kconfig default today).
+CONFIG_MUSE_HATCH=y
+CONFIG_AMUSANT_COMPANION=y
+CONFIG_AMUSANT_COMPANION_LAZY_BLE=y
+CONFIG_AMUSANT_COMPANION_HEDGEHOG=y
+CONFIG_AMUSANT_COMPANION_CJK_TC=y
+CONFIG_AMUSANT_COMPANION_ELEVENLABS=y
+CONFIG_AMUSANT_COMPANION_LIFECYCLE=y

@@ -35,10 +35,10 @@ spec.loader.exec_module(v2)
 MANIFEST = json.loads((ROOT / "config" / "v2" / "sources.json").read_text(encoding="utf-8"))
 EVIDENCE = ROOT / ".cache" / "v2" / "evidence"
 SDK_PROJECT = ROOT / ".cache" / "v2" / "sdk" / "esp32"
-# The v2 patch series at this stage: seams 0001-0006 (rules below). Each stacked PR adds its patches, variants,
-# symbols and checks together; nothing for a later PR is declared here.
+# The v2 patch series: the seams (0001-0006, the rules below) and the task 10 companion patches
+# (0007-0011, checked in test_companion.py). Per-seam rules apply to the seam group only.
 ALL_PATCHES = MANIFEST["seam_patches"]
-SEAM_PATCHES = ALL_PATCHES
+SEAM_PATCHES = [e for e in ALL_PATCHES if e.get("group", "seam") == "seam"]
 SEAM_ALLOWED_FILES = {
     "esp32/main/CMakeLists.txt", "esp32/main/muse_glue.c",  # 0001, 0003: console words
     # 0002 (G1 task 4): PMIC lock and the IR rail/amp seam, the speaker-write hook, the header requirement
@@ -49,10 +49,6 @@ SEAM_ALLOWED_FILES = {
     # 0006 (G1 task 6): the Muse commands. The only patch allowed near registration and dispatch.
     "esp32/main/noise_control.cpp", "esp32/main/app.c",
 }
-# Absence guards only (the manifest cannot list what a later stacked PR has not declared yet): names of variants that a
-# LATER PR declares. They must appear nowhere in this tree. The variants and patches this tree has are never listed in
-# the tests: they are read from config/v2/sources.json (AGENTS.md invariant 11).
-LATER_STAGE_VARIANTS = ("Beta", "BetaRail")
 # Named files of the Muse stage (tests that exercise one named patch or file, like the named-variant tests).
 MUSE_SEAM = "patches/v2/0006-amusant-muse-commands-seam.patch"
 GUIDE_FILE = ROOT / "components" / "amusant" / "guide" / "muse-ir.md"
@@ -117,9 +113,6 @@ class VariantContractTests(unittest.TestCase):
         for name, text in SCRIPTS.items():
             self.assertFalse("ValidateSet" in text, f"{name}: the variant set must come from sources.json")
             self.assertTrue("sources.json" in text, name)
-            for gone in LATER_STAGE_VARIANTS:
-                self.assertFalse(re.search(rf"\b{gone}\b", text), f"{name}: variant {gone!r} is not part of this PR")
-
     def test_every_documented_variant_example_is_declared(self):
         """Derived (R1-5): a '-Variant X' in a script, AGENTS.md or docs/v2 names a variant the manifest declares."""
         texts = {**{f"scripts/v2/{n}": t_ for n, t_ in SCRIPTS.items()}, "AGENTS.md": (ROOT / "AGENTS.md").read_text(encoding="utf-8")}
@@ -155,7 +148,7 @@ class VariantContractTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "win32" and shutil.which("powershell"), "Windows PowerShell 5.1 only (NOT RUN elsewhere)")
     def test_scripts_refuse_a_variant_not_in_the_manifest(self):
         for name in SCRIPTS:
-            for bad in ("NoSuchVariant", "x" + next(iter(MANIFEST["variants"]))) + LATER_STAGE_VARIANTS:
+            for bad in ("NoSuchVariant", "x" + next(iter(MANIFEST["variants"]))):
                 r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
                                     str(ROOT / "scripts" / "v2" / name), "-Variant", bad],
                                    capture_output=True, text=True, timeout=120)
@@ -165,25 +158,13 @@ class VariantContractTests(unittest.TestCase):
                     shown = re.sub(r"\s+", " ", r.stdout + r.stderr)
                     for vname, vspec in MANIFEST["variants"].items():
                         self.assertIn(vname, shown)
-                        self.assertIn(re.sub(r"\s+", " ", vspec["description"])[:40], shown)
+                        self.assertIn(re.sub(r"\s+", "", vspec["description"])[:40], re.sub(r"\s+", "", shown))   # the console wraps lines
 
     def test_build_script_serializes_builds_on_the_shared_sdk_cache(self):
         text = SCRIPTS["Build-AmusantV2.ps1"]
         self.assertTrue("[IO.FileShare]::None" in text)   # exclusive OS lock, released if the process dies
         self.assertTrue("prepare.marker" in text)        # half-prepared tree from a crashed run is reported
         self.assertTrue(text.index("build.lock") < text.index("applied-prefix"), "lock must precede any tree change")
-
-    def test_no_later_stage_contract_in_the_tooling(self):
-        """A stacked PR adds its own symbols, rules and sources together; nothing of a later PR is pre-declared."""
-        tools = (ROOT / "scripts" / "v2" / "v2_tools.py").read_text(encoding="utf-8")
-        for gone in ('COMPANION', 'Beta', '0007', '0011', 'muse_eleven', 'BETA_REQUIRED', 'CJK'):
-            self.assertFalse(gone in tools, gone)
-        text = (ROOT / "scripts" / "v2" / "compile_check.py").read_text(encoding="utf-8")
-        for gone in ('COMPANION', 'muse_eleven', 'hedgehog'):
-            self.assertFalse(gone in text, f"compile_check.py: {gone}")
-        for entry in MANIFEST["variants"].values():
-            for later in LATER_STAGE_VARIANTS:
-                self.assertNotIn(later, entry["description"])
 
 
 class LineEndingTests(unittest.TestCase):
@@ -402,18 +383,25 @@ class ConfigCheckTests(unittest.TestCase):
         self.assertTrue(v2.check_config(base_cfg(CONFIG_AMUSANT="y", CONFIG_AMUSANT_DIAG="y"), "IrOn"))
 
     def test_rail_allowed_is_rejected_in_every_variant(self):
-        """R1-6: AGENTS.md invariant 4. Variants whose overlay turns CONFIG_AMUSANT_IR on reject it by the pinned-off list
-        (IR_VARIANTS); every other variant rejects it through its exact Amusant symbol set (and the pristine one for
-        having any Amusant symbol), so no declared variant accepts CONFIG_AMUSANT_IR_RAIL_ALLOWED=y."""
+        """R1-6: AGENTS.md invariant 4. The rail is accepted only by the variant whose own overlay set turns it on
+        (BetaRail, the second gate-session image; Beta and every other variant reject it). Variants whose overlay turns
+        CONFIG_AMUSANT_IR on reject it by the pinned-off list (IR_VARIANTS); every other variant rejects it through its
+        exact Amusant symbol set (and the pristine one for having any Amusant symbol)."""
         rail = "CONFIG_AMUSANT_IR_RAIL_ALLOWED"
         self.assertEqual(set(v2.IR_VARIANTS), {n for n, s in v2.V2_VARIANT_SYMBOLS.items() if v2.IR_SYMBOL in s})
+        self.assertEqual(v2.variants_with(rail), ("BetaRail",))   # one rail-allowed image, and Beta is not it
         for name in MANIFEST["variants"]:
             on = {k: "y" for k in v2.V2_VARIANT_SYMBOLS.get(name, [])}
-            ok = {k: "n" for k in v2.IR_ON_MUST_BE_OFF} if name in v2.IR_VARIANTS else {}
+            ok = {k: "n" for k in v2.IR_ON_MUST_BE_OFF if k not in on} if name in v2.IR_VARIANTS else {}
+            needs = {k: (v or "n") for k, v in v2.COMPANION_REQUIRED.items()} if v2.COMPANION_SYMBOL in on else {}
             pristine = not MANIFEST["variants"][name]["overlay_component"]
-            good = base_cfg(**on, **ok) if not pristine else {k: v for k, v in base_cfg().items() if not k.startswith("CONFIG_AMUSANT")}
+            good = base_cfg(**on, **ok, **needs) if not pristine else {k: v for k, v in base_cfg().items() if not k.startswith("CONFIG_AMUSANT")}
             if not pristine:
                 self.assertEqual(v2.check_config(good, name), [], name)
+            if name in v2.variants_with(rail):
+                self.assertEqual(v2.check_config(dict(good, **{rail: "n"}), name)[:1], [
+                    f"Amusant symbols on: {sorted(k for k in on if k != rail)}, want {sorted(on)}"], name)   # the image needs its switch
+                continue
             bad = dict(good, **{rail: "y"})
             self.assertTrue(v2.check_config(bad, name), f"{name} accepts {rail}=y")
         # the explicit list applies only to IR variants: it is what stops the IRAM RMT options there
@@ -501,7 +489,9 @@ class ImageReportTests(unittest.TestCase):
               "4200c000 T amusant_ir_send\n4200d000 T amusant_board_rail_claim\n4200e000 T rmt_transmit\n"
               "4200f000 T amusant_nec_decode\n         U printf\n")
         self.assertEqual(v2.symbol_counts(nm), {"amusant": 4, "wamr": 1, "hid": 1, "amusant_ir": 3, "rmt": 1,
-                                                "amusant_store": 0, "amusant_tools": 0, "amusant_muse": 0})
+                                                "amusant_store": 0, "amusant_tools": 0, "amusant_muse": 0,
+                          "companion_eleven": 0, "companion_hedgehog": 0, "companion_tc_font": 0,
+                          "companion_lifecycle": 0})
         nm2 = "1 T amusant_store_save\n2 T amusant_owner_forget\n3 T amusant_tools_key\n4 T amusant_ir_esp_submit\n"
         c = v2.symbol_counts(nm2)
         self.assertEqual((c["amusant_store"], c["amusant_tools"], c["amusant_ir"]), (2, 1, 1))
@@ -749,7 +739,7 @@ class PinnedSdkTreeTests(unittest.TestCase):
                 lf = Path(tmp) / (Path(entry["file"]).name + ".lf")
                 lf.write_bytes(v2.to_lf((ROOT / entry["file"]).read_bytes()))
                 lfs.append(lf)
-            prefix = v2.applied_prefix(sdk, lfs, [overlay])   # any leading run of the seam series
+            prefix = v2.applied_prefix(sdk, lfs, [overlay])   # any leading run of the series (seams, then companion)
             pristine = v2.sdk_tree_problems(sdk, [], [])
         self.assertTrue(prefix >= 0 or pristine == [],
                         f"SDK cache is neither the Upstream nor a patch-series state (prefix {prefix}): {pristine}")
@@ -1018,7 +1008,7 @@ class IrRxPullUpAndSummaryTests(unittest.TestCase):
         writers = [p.name for p in self.comp.rglob("*.c") if "amusant_board_rail_claim(" in p.read_text(encoding="utf-8")]
         self.assertEqual(writers, ["amusant_ir_esp.c"])
         self.assertIn("if(CONFIG_AMUSANT_IR)", (self.comp / "CMakeLists.txt").read_text(encoding="utf-8"))
-        # IR images (rail not allowed): the service policy refuses before any port call (host test: denied paths)
+        # Rail-off images (every variant but BetaRail): the service policy refuses before any port call (host test: denied paths)
         self.assertIn(".rail_allowed = IR_RAIL_ALLOWED", self.esp)
         self.assertIn("#if CONFIG_AMUSANT_IR_RAIL_ALLOWED\n#define IR_RAIL_ALLOWED true", self.esp.replace("\r\n", "\n"))
 
