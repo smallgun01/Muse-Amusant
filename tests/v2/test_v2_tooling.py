@@ -1,4 +1,4 @@
-﻿"""Amusant v2 build-tooling and feature-off tests (Python stdlib unittest).
+"""Amusant v2 build-tooling and feature-off tests (Python stdlib unittest).
 
 Run: python -m unittest discover -s tests/v2 -p "test_*.py" -v
 

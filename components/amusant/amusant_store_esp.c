@@ -209,9 +209,23 @@ static bool init_once(void)
                        (amusant_lock_port_t){lk_lock, lk_unlock, &s_io_lk});
     s_st = p;
     s_init = 2;
-    /* The broker resolves "ir<N>" here (RAM copy; local UI always, Muse only per-record and from task 6). */
-    amusant_ir_esp_set_records((amusant_record_port_t){amusant_store_resolve, p});
     return true;
+}
+
+/* The broker resolves "ir<N>" here (RAM copy; local UI always, Muse only per-record and from task 6). Registration
+ * is idempotent (amusant_records_add) and decided by its return value: one that fails is retried on the next store
+ * job, like the Tools preview on each open; until then "ir<N>" answers not_found (nothing is sent). */
+static void register_resolver(void)
+{
+    static volatile bool s_registered;
+    if (s_registered) {
+        return;
+    }
+    if (amusant_ir_esp_set_records((amusant_record_port_t){amusant_store_resolve, s_st})) {
+        s_registered = true;
+    } else {
+        ESP_LOGW(TAG, "no record slot for the store; ir<N> answers not_found (retried on the next job)");
+    }
 }
 
 /* ------------------------------------------------------------ jobs */
@@ -246,6 +260,7 @@ amusant_status_t amusant_store_esp_submit(const amusant_store_job_t *job, amusan
     if (!init_once()) {
         return AMUSANT_RESOURCE_LOW;
     }
+    register_resolver();
     portENTER_CRITICAL(&s_mux);
     bool busy = s_job_busy;
     if (!busy) {

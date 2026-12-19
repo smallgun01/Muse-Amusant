@@ -41,13 +41,14 @@ if(CONFIG_AMUSANT_IR)
     idf_component_get_property(amusant_gpio_lib esp_driver_gpio COMPONENT_LIB)
     target_link_libraries(${COMPONENT_LIB} PRIVATE ${amusant_rmt_lib} ${amusant_gpio_lib})
 endif()
-# PR 3 drivers, linked after registration like the RMT and GPIO drivers: the NVS store and the Muse JSON replies
-# add a dependency edge only when their feature is on (both components are part of the upstream build).
+# The store's NVS and the Muse commands' cJSON, linked after registration like the IR drivers: a dependency edge
+# only when their feature is on. cJSON is a managed component of the upstream app (main/idf_component.yml), so its
+# build name is espressif__cjson; the short alias 'cjson' resolves only inside REQUIRES lists.
 if(CONFIG_AMUSANT_IR_STORE)
     idf_component_get_property(amusant_nvs_lib nvs_flash COMPONENT_LIB)
     target_link_libraries(${COMPONENT_LIB} PRIVATE ${amusant_nvs_lib})
 endif()
 if(CONFIG_AMUSANT_IR_MUSE)
-    idf_component_get_property(amusant_cjson_lib cjson COMPONENT_LIB)
+    idf_component_get_property(amusant_cjson_lib espressif__cjson COMPONENT_LIB)
     target_link_libraries(${COMPONENT_LIB} PRIVATE ${amusant_cjson_lib})
 endif()
