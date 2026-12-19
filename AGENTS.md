@@ -47,6 +47,9 @@ v2 work ("Jellii Unleashed", experimental, in progress). Details and evidence:
    (`scripts/v2/restore/Get-DeviceIdentity.ps1`); `Restore-Image.ps1` refuses to write to a chip that does not match it.
    The owner runs flash commands.
 8. **No new toolchains or installs.** Use only the tools approved in `docs/v2/toolchain.md`. If another is needed, stop and report.
+   One narrow exception (owner, 2026-12-19; `docs/v2/toolchain.md` section 10.2): the pinned Node.js, lv_font_conv,
+   fonttools and Noto OTF of `scripts/v2/Prepare-NotoTcFont.ps1`, for Noto TC font generation only, installed only in
+   the git-ignored `.cache/v2` and removed after the run. Each run still needs the owner's explicit approval.
 9. **Any new console word** needs a wired-only check and a `BleAllowListTests` case. The `amusant.diag` word (PR 1) and the
    `amusant.ir` bench word (PR 2) have the wired-only check, host tests and a `BleAllowListTests` case
    (`tests/v2/test_v2_tooling.py`); so do the `tts.set=` and `tts.clear` words of the optional ElevenLabs path (PR 4: handled in the wired

@@ -239,7 +239,9 @@ evidence), `.cache/v2-audit` (including `efuse-venv`), `C:\esp\v6.0.3`,
 `C:\tools\winlibs-mingw64`. The helper files in `C:\esp` (section 5) were
 not part of the approval and were not touched.
 
-## 10. Unapproved installs found and removed (2026-12-16)
+## 10. Font generation toolchain
+
+### 10.1 Unapproved installs found and removed (2026-12-16)
 Found in the git-ignored `.cache/v2`. The owner had not approved them. Earlier sub-agents created them and did not
 report them at the time.
 
@@ -262,3 +264,36 @@ Total: about 368 MB.
 - No other unapproved installs were found in `.cache`. Approved: ESP-IDF v6.0.3 at `C:\esp\v6.0.3` and
   `%USERPROFILE%\.espressif`, WinLibs GCC at `C:\tools\winlibs-mingw64`, `.cache/v2-audit/efuse-venv`, the pinned SDK
   checkouts, ccache and build dirs.
+
+### 10.2 Approved exception (2026-12-19): font generation toolchain
+
+The owner approved this toolchain on 2026-12-19 as a narrow exception to AGENTS.md invariant 8. It applies only to
+`scripts/v2/Prepare-NotoTcFont.ps1`, which generates the Noto Sans CJK TC LVGL font.
+
+| Item | Pin | Source |
+|---|---|---|
+| Portable Node.js | v24.24.0 win-x64, zip SHA-256 `97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc` (npm 11.21.3 bundled) | `https://nodejs.org/dist/v24.24.0/` |
+| lv_font_conv | 1.5.3, `lv_font_conv-1.5.3.tgz` SHA-256 `9f64fb8eb553dbab1990402eae74afbafd80b4f39a8314a01484083b6ed1000d` (498,642 B; npm checks the registry's sha512 integrity on install) | npm registry, installed with `--ignore-scripts --no-save --no-audit --no-fund` |
+| fonttools | 4.59.2, wheel `fonttools-4.59.2-cp313-cp313-win_amd64.whl` SHA-256 `a72155928d7053bbde499d32a9c77d3f0f3d29ae72b5a121752481bcbd71e50f` (PyPI digest; pip took the wheel from its local cache) | PyPI, `pip install --target` |
+| Noto Sans CJK TC Regular OTF | notofonts/noto-cjk commit `f8d157532fbfaeda587e826d4cd5b21a49186f7c`, SHA-256 `dce08bd4fd91aa8aa76ed8fea4b694c2dfb8550f67871e326843212ddbeb88b4` | GitHub raw |
+
+- **Scope:** Noto TC font generation only. Normal builds never install or run these tools. `Build-AmusantV2.ps1`
+  consumes the generated `.cache/v2/fonts/muse_font_cjk_tc_16.c` only when its SHA-256 and size match
+  `cjk_tc_font` in `config/v2/sources.json`.
+- **Install location:** the git-ignored `.cache/v2` of the working tree only (`tools/`, and `node_modules/`, `python/`,
+  `npm-cache/` under `noto-tc-font-build/`). Nothing is installed system-wide and PATH is changed only inside the
+  script's own process.
+- **Lifetime:** one run. The script removes the tools after a successful run (`-CleanupTools`, default on;
+  `-CleanupOnly` removes them alone). Kept: the generated `.c`, the OTF, `noto_tc_subset.json` and
+  `noto_tc_symbols.txt`.
+- **Approval:** each run needs the owner's explicit approval. Any other tool or version needs a new approval.
+
+Regeneration evidence (2026-12-19, working tree at `b1bdab4`, clean `powershell -NoProfile`): the reused font was
+renamed to `muse_font_cjk_tc_16.reused.c` first. The run took about 25 s with the OTF already present. Output
+`.cache/v2/fonts/muse_font_cjk_tc_16.c`: 6,776,006 B, SHA-256
+`AB0E0FB91E3BA734AD2FFCF05894CBF8924E16FD3A2B8D9A386BF2702CD7D868`, byte-identical to the reused copy (same size, no
+differing offset). Subset manifest: 13,421 glyphs (13,061 Han, 360 auxiliary, 0 Big5 Han missing), 16 px, 2 bpp.
+`Build-AmusantV2.ps1 -Variant Beta -PrepareOnly` afterwards: PASS (font pin accepted and staged, 11 of 11 seam
+patches applied, SDK tree guard PASS). The tools were then deleted (Node 99.7 MiB, lv_font_conv 1.5 MiB, fonttools
+15.4 MiB). That run used the script as of `b1bdab4`, which left npm's cache and logs in the user profile; the npm
+logs it wrote were deleted. The script now keeps the npm cache inside `.cache` and runs pip without a cache.

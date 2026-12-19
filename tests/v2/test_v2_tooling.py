@@ -167,6 +167,70 @@ class VariantContractTests(unittest.TestCase):
         self.assertTrue(text.index("build.lock") < text.index("applied-prefix"), "lock must precede any tree change")
 
 
+class FontToolCleanupTests(unittest.TestCase):
+    """Prepare-NotoTcFont.ps1 -CleanupOnly: removes only the fixed tool dirs inside .cache/v2, keeps the font inputs and
+    outputs, and refuses a tree with a junction. Runs a copy of the script in a temp repo layout (no network, no tools)."""
+
+    def _layout(self, tmp: Path) -> Path:
+        script = tmp / "scripts" / "v2" / "Prepare-NotoTcFont.ps1"
+        script.parent.mkdir(parents=True)
+        shutil.copyfile(ROOT / "scripts" / "v2" / "Prepare-NotoTcFont.ps1", script)
+        c = tmp / ".cache" / "v2"
+        for d in ("tools/node-v24.24.0-win-x64", "noto-tc-font-build/node_modules/lv_font_conv",
+                  "noto-tc-font-build/python/fontTools", "noto-tc-font-build/npm-cache/_logs", "fonts"):
+            (c / d).mkdir(parents=True)
+            (c / d / "f.txt").write_text("x", encoding="utf-8")
+        for keep in ("noto-tc-font-build/NotoSansCJKtc-Regular.otf", "noto-tc-font-build/noto_tc_subset.json",
+                     "noto-tc-font-build/noto_tc_symbols.txt", "noto-tc-font-build/muse_font_cjk_tc_16.c",
+                     "fonts/muse_font_cjk_tc_16.c"):
+            (c / keep).write_text("keep", encoding="utf-8")
+        (tmp / "outside").mkdir()
+        (tmp / "outside" / "precious.txt").write_text("keep", encoding="utf-8")
+        return script
+
+    def _run(self, script: Path):
+        return subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), "-CleanupOnly"],
+                              capture_output=True, text=True, timeout=120)
+
+    @unittest.skipUnless(sys.platform == "win32" and shutil.which("powershell"), "Windows PowerShell 5.1 only (NOT RUN elsewhere)")
+    def test_cleanup_removes_only_the_tool_dirs(self):
+        with tempfile.TemporaryDirectory() as t:
+            tmp = Path(t)
+            r = self._run(self._layout(tmp))
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            c = tmp / ".cache" / "v2"
+            for gone in ("tools", "noto-tc-font-build/node_modules", "noto-tc-font-build/python", "noto-tc-font-build/npm-cache"):
+                self.assertFalse((c / gone).exists(), gone)
+            for kept in ("noto-tc-font-build/NotoSansCJKtc-Regular.otf", "noto-tc-font-build/noto_tc_subset.json",
+                         "noto-tc-font-build/noto_tc_symbols.txt", "fonts/muse_font_cjk_tc_16.c", "fonts/f.txt"):
+                self.assertTrue((c / kept).exists(), kept)
+            self.assertTrue((tmp / "outside" / "precious.txt").exists())
+
+    @unittest.skipUnless(sys.platform == "win32" and shutil.which("powershell"), "Windows PowerShell 5.1 only (NOT RUN elsewhere)")
+    def test_cleanup_refuses_a_junction_out_of_the_cache(self):
+        with tempfile.TemporaryDirectory() as t:
+            tmp = Path(t)
+            script = self._layout(tmp)
+            link = tmp / ".cache" / "v2" / "tools" / "node-v24.24.0-win-x64" / "escape"
+            mk = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(tmp / "outside")], capture_output=True, text=True)
+            if mk.returncode != 0:
+                self.skipTest("could not create a junction: " + mk.stdout + mk.stderr)
+            r = self._run(script)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("junction or symbolic link", r.stdout + r.stderr)
+            self.assertTrue((tmp / "outside" / "precious.txt").exists())
+            subprocess.run(["cmd", "/c", "rmdir", str(link)], capture_output=True)   # remove the link itself, not its target
+
+    def test_cleanup_paths_are_fixed_and_inside_the_cache(self):
+        text = (ROOT / "scripts" / "v2" / "Prepare-NotoTcFont.ps1").read_text(encoding="utf-8")
+        body = text.split("function Remove-FontTools", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("outside .cache\\v2", body)
+        self.assertIn("ReparsePoint", body)
+        self.assertIn("[bool]$CleanupTools = $true", text)
+        self.assertIn('--cache (Join-Path $fontDir "npm-cache")', text)
+        self.assertIn("--no-cache-dir", text)
+
+
 class LineEndingTests(unittest.TestCase):
     """ADR-4: the v2 script normalizes patch copies, so a CRLF checkout still applies."""
 
