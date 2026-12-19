@@ -49,6 +49,16 @@
         "config/sdkconfig.muse-amusant-v2",
         "config/sdkconfig.muse-amusant-v2-diag"
       ]
+    },
+    "IrOn": {
+      "description": "Diag plus the G1 IR service (CONFIG_AMUSANT_IR, CONFIG_AMUSANT_IR_BENCH; EXT_5V rail NOT allowed; RMT code kept out of IRAM)",
+      "overlay_component": true,
+      "seam_patches": true,
+      "extra_defaults": [
+        "config/sdkconfig.muse-amusant-v2",
+        "config/sdkconfig.muse-amusant-v2-diag",
+        "config/sdkconfig.muse-amusant-v2-ir"
+      ]
     }
   },
   "overlay_component": {
@@ -60,6 +70,14 @@
     {
       "file": "patches/v2/0001-amusant-diag-console-seam.patch",
       "sha256_lf": "1acc5772be7fc7b54c0b317a626090e70a8b0b31080e952f0b7577b9dec2f5e8"
+    },
+    {
+      "file": "patches/v2/0002-amusant-board-pmic-lock-ir-seam.patch",
+      "sha256_lf": "87a80107a01695d6a154d33c261d573ee1a3cbebc1e700449db18dac69274caf"
+    },
+    {
+      "file": "patches/v2/0003-amusant-ir-bench-console-seam.patch",
+      "sha256_lf": "f6ef004f90cff65f6265e6a48c75ab980349dfeb7a1468470af9bc99ad4db143"
     }
   ]
 }

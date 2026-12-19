@@ -1,0 +1,16 @@
+# Amusant v2 (Jellii Unleashed): IR feature overlay (G1 task 4), applied after
+# config/sdkconfig.muse-amusant-v2 and config/sdkconfig.muse-amusant-v2-diag
+# for the IrOn build variant. The 5 V rail stays NOT allowed: this image
+# refuses every learn and send before touching hardware.
+CONFIG_AMUSANT=y
+CONFIG_AMUSANT_DIAG=y
+CONFIG_AMUSANT_IR=y
+CONFIG_AMUSANT_IR_BENCH=y
+# CONFIG_AMUSANT_IR_RAIL_ALLOWED is not set
+# RMT code stays in flash: each IR transmission fits one 48-symbol RMT block
+# (no refill interrupt mid-frame) and the RX end interrupt only copies one
+# capture, so the IRAM placement (which costs DIRAM, i.e. DMA-capable heap)
+# buys nothing here. Revisit if bench timing shows a problem.
+# CONFIG_RMT_ENCODER_FUNC_IN_IRAM is not set
+# CONFIG_RMT_TX_ISR_HANDLER_IN_IRAM is not set
+# CONFIG_RMT_RX_ISR_HANDLER_IN_IRAM is not set

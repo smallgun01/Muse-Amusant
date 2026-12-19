@@ -9,13 +9,12 @@
     1. checks ESP-IDF v6.0.3 at the pinned commit is active in this shell;
     2. fetches the pinned muse-gadget-sdk commit into .cache/v2/sdk (git-ignored),
        checked out with core.autocrlf=false so the tree is byte-identical to upstream;
-    3. puts the SDK tree in the state the variant needs:
-         Upstream   - pristine candidate (v2 seam patches reversed, overlay removed);
-         FeatureOff - overlay component + seam patches, every Amusant feature off;
-         Diag       - FeatureOff + CONFIG_AMUSANT_DIAG=y;
-       The variant set is whatever config/v2/sources.json declares (PR 1: exactly the three above); the
-       script reads it at run time and refuses any other -Variant. A later stacked PR adds its variants to
-       the manifest, the overlay files and the checks in one change.
+    3. puts the SDK tree in the state the variant needs, as config/v2/sources.json declares it (a variant with no
+       overlay component and no seam patches is the pristine candidate: patches reversed, overlay removed; any
+       other gets the overlay component and the seam patches, and its extra_defaults files turn its features on).
+       The variant set, and what each variant is, are read from the manifest at run time and are not repeated
+       here: an unknown variant name is refused with the declared variants and their descriptions. A later stacked PR
+       adds its variants to the manifest, the overlay files and the checks in one change.
        Seam patches are LF-normalized into a temp copy and checked against their
        pinned SHA-256 before use, so a CRLF working copy (core.autocrlf=true) still
        applies (ADR-4, fixed here only; no .gitattributes change);
@@ -58,7 +57,8 @@ if ($manifest.schema -ne 1) {
 }
 $validVariants = @($manifest.variants.PSObject.Properties.Name)
 if ($validVariants -notcontains $Variant) {
-    throw "Variant '$Variant' is not declared in config/v2/sources.json. Supported: $($validVariants -join ', ')"
+    $declared = @($manifest.variants.PSObject.Properties | ForEach-Object { "$($_.Name) ($($_.Value.description))" })
+    throw "Variant '$Variant' is not declared in config/v2/sources.json. Supported: $($declared -join '; ')"
 }
 $variantSpec = $manifest.variants.$Variant
 

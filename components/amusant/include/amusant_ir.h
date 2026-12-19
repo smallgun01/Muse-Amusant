@@ -1,0 +1,165 @@
+/*
+ * Amusant v2 (Jellii Unleashed): IR NEC service state machine (G1 task 4).
+ *
+ * One service instance owns the IR transaction: learn (receive and validate
+ * one NEC frame) or send (transmit one validated frame). It is driven by a
+ * single worker (the broker's, amusant_broker.h) and never blocks without a
+ * finite timeout. Hardware is reached only through amusant_ir_port_t, which
+ * the ESP binding (amusant_ir_esp.c) implements with the board seam
+ * (amusant_board.h) and the RMT driver, and host tests implement with fakes.
+ *
+ * States (docs/v2/ir-service.md section 4):
+ *   OFF -> ACQUIRING -> RX_LEARN -> CLEANUP -> OFF   (learn)
+ *   OFF -> ACQUIRING -> TX_SEND  -> CLEANUP -> OFF   (send)
+ * Any failure, cancel, timeout or preemption goes to CLEANUP, which undoes
+ * exactly what was acquired, in reverse order, once.
+ *
+ * Plain C, no ESP-IDF dependency.
+ */
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "amusant_lease.h"
+#include "amusant_nec.h"
+#include "amusant_types.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define AMUSANT_IR_LEARN_TIMEOUT_MIN_MS 1000u
+#define AMUSANT_IR_LEARN_TIMEOUT_MAX_MS 10000u /* requirement 4.1: 10 s target */
+#define AMUSANT_IR_LEARN_MAX_CAPTURES 16u      /* rejected captures before the learn fails */
+#define AMUSANT_IR_TX_TIMEOUT_MS 1000u         /* frame + 3 repeats is 432 ms on air */
+
+struct amusant_ir_learn_result; /* amusant_ir_learn_result_t, below */
+
+typedef struct {
+    /* Board seam: EXT_5V rail (powers IR TX and RX) and speaker-amp exclusion. */
+    amusant_status_t (*rail_claim)(void *ctx);
+    /* AMUSANT_OK only once the rail is confirmed off (or was not claimed). Any other value: the claim is kept
+     * by the board and the service keeps the transaction's HAVE_RAIL (and RAIL_5V lease) for a retry. */
+    amusant_status_t (*rail_release)(void *ctx);
+    amusant_status_t (*audio_excl_begin)(void *ctx, uint32_t *epoch);
+    void (*audio_excl_end)(void *ctx);
+    bool (*audio_preempted)(void *ctx, uint32_t epoch);
+    /* RMT. rx_take returns AMUSANT_PENDING until one capture finished, then
+     * AMUSANT_OK with words valid until the next rx_arm or rx_close. */
+    amusant_status_t (*rx_open)(void *ctx);
+    amusant_status_t (*rx_arm)(void *ctx);
+    amusant_status_t (*rx_take)(void *ctx, const uint32_t **words, size_t *n);
+    void (*rx_close)(void *ctx);
+    amusant_status_t (*tx_open)(void *ctx);
+    amusant_status_t (*tx_send)(void *ctx, const uint32_t *words, size_t n, uint32_t timeout_ms);
+    void (*tx_close)(void *ctx);
+    uint32_t (*now_ms)(void *ctx);
+    void *ctx;
+    /* Optional (NULL = none), wired bench diagnostic only: called for every rejected capture with the raw
+     * RMT words (levels and durations; the service never passes a decoded address or command). */
+    void (*rx_diag)(void *ctx, const uint32_t *words, size_t n, amusant_nec_result_t reason);
+    /* Optional (NULL = none), wired bench diagnostic only: called exactly once per learn that got past the
+     * no-hardware gates, whatever its source (bench, Tools UI) and outcome (frame, timeout, cancel, preempt,
+     * too many rejects, I/O error, or a failed start), after everything was released. Never sees the frame. */
+    void (*rx_summary)(void *ctx, const struct amusant_ir_learn_result *res);
+} amusant_ir_port_t;
+
+typedef struct {
+    bool enabled;      /* feature compiled in and locally enabled */
+    bool rail_allowed; /* CONFIG_AMUSANT_IR_RAIL_ALLOWED: owner confirmed a bare-device bench */
+    bool rx_mark_level;/* receiver output level during a mark (StickS3: 0, active low) */
+} amusant_ir_policy_t;
+
+typedef enum {
+    AMUSANT_IR_OFF = 0,
+    AMUSANT_IR_ACQUIRING,
+    AMUSANT_IR_RX_LEARN,
+    AMUSANT_IR_TX_SEND,
+    AMUSANT_IR_CLEANUP,
+} amusant_ir_state_t;
+
+/* What cleanup has to undo. */
+enum {
+    AMUSANT_IR_HAVE_LEASES = 1u << 0,
+    AMUSANT_IR_HAVE_AUDIO = 1u << 1,
+    AMUSANT_IR_HAVE_RAIL = 1u << 2,
+    AMUSANT_IR_HAVE_RX = 1u << 3,
+    AMUSANT_IR_HAVE_TX = 1u << 4,
+};
+
+typedef struct {
+    uint32_t learn_ok, learn_failed, sent, send_failed, rejected_captures;
+    amusant_nec_result_t last_reject; /* reason of the most recent rejected capture (OK = none yet) */
+} amusant_ir_stats_t;
+
+typedef struct amusant_ir_learn_result {
+    amusant_status_t status;          /* OK, TIMEOUT, CANCELLED, PREEMPTED, INVALID, IO_ERROR */
+    amusant_nec_frame_t frame;        /* valid only with AMUSANT_OK */
+    uint16_t rejected;                /* captures rejected during this learn */
+    amusant_nec_result_t last_reject; /* reason of the last rejected capture */
+} amusant_ir_learn_result_t;
+
+typedef struct {
+    amusant_ir_port_t port;
+    amusant_lease_mgr_t *leases;
+    amusant_ir_policy_t policy;
+    volatile amusant_ir_state_t state;
+    uint32_t have;        /* AMUSANT_IR_HAVE_* */
+    uint32_t lease_mask;  /* leases reserved for the current transaction */
+    uint32_t audio_epoch;
+    uint32_t deadline_ms;
+    volatile bool cancel;
+    uint16_t rejected;
+    amusant_nec_result_t last_reject;
+    amusant_ir_stats_t stats;
+} amusant_ir_t;
+
+void amusant_ir_init(amusant_ir_t *ir, const amusant_ir_port_t *port, amusant_lease_mgr_t *leases,
+                     amusant_ir_policy_t policy);
+
+/*
+ * Starts a bounded learn session: reserves IR_RX + RAIL_5V + AUDIO_EXCL,
+ * turns the speaker amp off (refused while audio plays), claims EXT_5V,
+ * opens the RX channel and arms one capture. Returns AMUSANT_PENDING (now in
+ * RX_LEARN; call amusant_ir_learn_poll) or a terminal error after cleanup.
+ * Disabled, rail not allowed, or a bad timeout: refused before any port call.
+ */
+amusant_status_t amusant_ir_learn_begin(amusant_ir_t *ir, uint32_t timeout_ms);
+
+/* Advances a learn session. AMUSANT_PENDING while waiting; any other value is
+ * terminal, *out is filled and the service is back in OFF with everything
+ * released. Rejected captures (repeat-only, noise, non-NEC) re-arm the
+ * receiver until the deadline or AMUSANT_IR_LEARN_MAX_CAPTURES. */
+amusant_status_t amusant_ir_learn_poll(amusant_ir_t *ir, amusant_ir_learn_result_t *out);
+
+/* Requests cancellation of the active learn (any task; takes effect at the
+ * next poll). No effect when idle. */
+void amusant_ir_cancel(amusant_ir_t *ir);
+
+/*
+ * Transmits one validated frame plus `repeats` (<= AMUSANT_NEC_MAX_REPEATS)
+ * repeat codes, synchronously with a finite timeout: reserve IR_TX +
+ * RAIL_5V, claim EXT_5V, open TX, send, clean up. AMUSANT_SENT only after
+ * the RMT transmission completed; it says nothing about the appliance.
+ * Invalid frames or repeat counts are refused before any port call.
+ */
+amusant_status_t amusant_ir_send(amusant_ir_t *ir, const amusant_nec_frame_t *frame, unsigned repeats);
+
+/*
+ * Release retry. cleanup() clears each HAVE_* bit only after that release succeeded: a rail release that fails, or
+ * a lease release that could not take its lock, leaves the bit (and the lease bits) held, the service back in OFF,
+ * and amusant_ir_release_pending() true. The next learn or send retries first and answers AMUSANT_BUSY until it
+ * succeeds; amusant_ir_retry_release() is the explicit retry (the broker's bounded idle retry). Nothing is ever
+ * released twice. Worker task only, like every other call here.
+ */
+bool amusant_ir_release_pending(const amusant_ir_t *ir);
+/* AMUSANT_OK: nothing (left) to release. AMUSANT_BUSY: still pending, or a transaction is running. */
+amusant_status_t amusant_ir_retry_release(amusant_ir_t *ir);
+amusant_ir_state_t amusant_ir_state(const amusant_ir_t *ir);
+const char *amusant_ir_state_name(amusant_ir_state_t s);
+
+#ifdef __cplusplus
+}
+#endif

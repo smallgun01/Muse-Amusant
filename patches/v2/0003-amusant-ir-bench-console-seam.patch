@@ -1,0 +1,34 @@
+Amusant v2 seam 0003: wired-only IR bench console word (CONFIG_AMUSANT_IR_BENCH).
+
+muse_glue.c routes the console word "amusant.ir" (status, learn, cancel,
+send) to amusant_ir_bench_console() under #if CONFIG_AMUSANT_IR_BENCH, next
+to seam 0001's amusant.diag. The handler applies the same positive wired
+check (wired console task and not a Nordic UART line). Feature off: no code
+change. Applies to muse-gadget-sdk 66497341 after seams 0001 and 0002.
+diff --git a/esp32/main/muse_glue.c b/esp32/main/muse_glue.c
+index 8bcbf10..ec366ac 100644
+--- a/esp32/main/muse_glue.c
++++ b/esp32/main/muse_glue.c
+@@ -71,6 +71,9 @@
+ #if CONFIG_AMUSANT_DIAG
+ #include "amusant_diag.h"
+ #endif
++#if CONFIG_AMUSANT_IR_BENCH
++#include "amusant_ir_bench.h"
++#endif
+ #include "muse_ui.h"
+ #include "muse_local_press.h"
+ #include "muse_passcode.h"
+@@ -1059,6 +1062,12 @@ static bool glue_console_command(const char *line) {
+         return true;
+     }
+ #endif
++#if CONFIG_AMUSANT_IR_BENCH
++    // amusant.ir: wired-only IR bench words (status, learn, cancel, send); a Nordic UART line is refused.
++    if (amusant_ir_bench_console(line, !muse_input_line_wireless())) {
++        return true;
++    }
++#endif
+ #if CONFIG_MUSE_GADGET_BLE_SESSION
+     // One link.heartbeat on the device session; the answer is on mg.session.
+     if (!strcmp(line, "session.ping")) {

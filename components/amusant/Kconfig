@@ -21,4 +21,38 @@ menu "Amusant v2 (Jellii Unleashed)"
             size, feature flags, leases, reset reason and Link state. No
             background task, no Link command, no strings from storage.
 
+    config AMUSANT_IR
+        bool "IR NEC service: broker, leases, RMT learn/send (G1)"
+        default n
+        depends on AMUSANT
+        help
+            Compiles the action broker, the lease manager and the NEC IR
+            service (RMT TX GPIO46, RX GPIO42), and the StickS3 board seam:
+            a board-owned PMIC lock around every read-modify-write, the
+            EXT_5V claim and the speaker-amp exclusion for IR receive.
+            Nothing runs at boot: RMT channels, the worker task and the 5 V
+            rail exist only during a learn or send. No Link command is added.
+
+    config AMUSANT_IR_RAIL_ALLOWED
+        bool "Allow the IR service to switch EXT_5V on (bare-device bench only)"
+        default n
+        depends on AMUSANT_IR
+        help
+            IR TX and RX are powered from EXT_5V, which also feeds the
+            Grove port and the Hat EXT_5V pin. While it is an output, no
+            external 5 V may be connected there (M5Stack StickS3 docs).
+            Off: every learn and send is refused with "denied" before any
+            hardware access. Enable only for an owner-approved bench with
+            nothing attached to Grove or the Hat bus. The board still
+            refuses when the PMIC reports a source on 5VINOUT.
+
+    config AMUSANT_IR_BENCH
+        bool "Wired-only IR bench console word (>amusant.ir)"
+        default n
+        depends on AMUSANT_IR
+        help
+            Developer profile: ">amusant.ir status|learn|cancel|send" on
+            the wired USB/UART console only (same positive wired check as
+            amusant.diag). Learned frames stay in RAM for this boot and are
+            never saved; the output shows a 16-bit tag, not the code.
 endmenu

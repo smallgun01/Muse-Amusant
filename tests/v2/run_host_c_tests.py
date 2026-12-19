@@ -12,6 +12,7 @@ That proves the code compiles, not that the tests pass: it cannot run them.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -21,10 +22,26 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 INCLUDE = ROOT / "components" / "amusant" / "include"
-# The ESP-IDF-free sources (every test links all of them; the ESP binding amusant_diag.c is not host code).
+# The ESP-IDF-free sources (every test links all of them; the ESP bindings amusant_diag.c, amusant_ir_esp.c
+# and amusant_ir_console.c are not host code).
 SOURCES = [ROOT / "components" / "amusant" / name for name in (
-    "amusant_diag_format.c",)]
+    "amusant_diag_format.c", "amusant_nec.c", "amusant_lease.c", "amusant_records.c", "amusant_ir.c", "amusant_broker.c")]
 TESTS = sorted((ROOT / "tests" / "v2").glob("*_test.c"))
+STUBS = ROOT / "tests" / "v2" / "host_stubs"  # ESP-IDF header stand-ins for the board seam test only
+BOARD_PATCH = ROOT / "patches" / "v2" / "0002-amusant-board-pmic-lock-ir-seam.patch"
+BOARD_FILE = "esp32/components/muse/boards/board_m5stack_sticks3.c"
+SEAM_BEGIN = "/* The codec owns the amp's desired state"   # first and last added lines of the host-testable part
+SEAM_END = "/* Read-only snapshot of the PMIC registers"
+
+
+def board_seam_source() -> str:
+    """The real EXT_5V claim/release and amp-exclusion code of seam 0002 (added lines of the board file), cut out of the
+    patch so tests/v2/board_rail_test.c runs it against a fake PMIC instead of a copy. Only the I2C and lock layer is faked."""
+    spec = importlib.util.spec_from_file_location("v2_tools", ROOT / "scripts" / "v2" / "v2_tools.py")
+    v2 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(v2)
+    added = "\n".join(v2.added_lines(v2.to_lf(BOARD_PATCH.read_bytes()).decode("utf-8"), BOARD_FILE))
+    return added[added.index(SEAM_BEGIN):added.index(SEAM_END)]
 FLAGS = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Wformat=2", "-O1"]
 
 
@@ -44,9 +61,10 @@ def run_host() -> int:
     print("host compiler:", cc, "|", (ver.stdout.splitlines() or ["?"])[0])
     failed = 0
     with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "board_seam.inc").write_text(board_seam_source(), encoding="utf-8", newline="\n")
         for test in TESTS:
             exe = Path(tmp) / (test.stem + ".exe")
-            cmd = [cc, *FLAGS, f"-I{INCLUDE}", str(test), *map(str, SOURCES), "-o", str(exe)]
+            cmd = [cc, *FLAGS, f"-I{INCLUDE}", f"-I{STUBS}", f"-I{tmp}", str(test), *map(str, SOURCES), "-o", str(exe)]
             print("+", " ".join(cmd))
             if subprocess.run(cmd).returncode != 0:
                 failed += 1
@@ -64,9 +82,10 @@ def run_cross() -> int:
         return 2
     failed = 0
     with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "board_seam.inc").write_text(board_seam_source(), encoding="utf-8", newline="\n")
         for src in [*SOURCES, *TESTS]:
             obj = Path(tmp) / (src.stem + ".o")
-            cmd = [cc, *FLAGS, "-mlongcalls", f"-I{INCLUDE}", "-c", str(src), "-o", str(obj)]
+            cmd = [cc, *FLAGS, "-mlongcalls", f"-I{INCLUDE}", f"-I{STUBS}", f"-I{tmp}", "-c", str(src), "-o", str(obj)]
             print("+", " ".join(cmd))
             if subprocess.run(cmd).returncode != 0:
                 failed += 1

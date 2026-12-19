@@ -1,0 +1,328 @@
+Amusant v2 seam 0002: board-owned PMIC lock and the StickS3 IR rail/amp seam (CONFIG_AMUSANT_IR).
+
+ADR-6: with CONFIG_AMUSANT_IR every PMIC read-modify-write in
+board_m5stack_sticks3.c runs under one board-owned mutex (PWR_CFG 0x06 holds
+charge enable, 3.3 V DCDC, EXT_5V boost and LED; GPIO_OUT 0x11 the amp and
+LCD/audio power). The board implements amusant_board.h: a reference-counted
+EXT_5V claim with a 5VINOUT topology check and read-back (a failed switch-off keeps the
+claim for a retry and latches a fault), and a speaker-amp
+exclusion for IR RX that speaker audio ends at once (hook in
+muse_audio_write_chained). muse PRIV_REQUIRES the amusant overlay for that
+header (requirements cannot depend on Kconfig). Feature off: no code change.
+Applies to muse-gadget-sdk 66497341 after seam 0001.
+diff --git a/esp32/components/muse/CMakeLists.txt b/esp32/components/muse/CMakeLists.txt
+index 67a4947..6974c4d 100644
+--- a/esp32/components/muse/CMakeLists.txt
++++ b/esp32/components/muse/CMakeLists.txt
+@@ -409,6 +409,7 @@ if(IDF_TARGET STREQUAL "esp32s31")
+     list(APPEND muse_priv_requires esp_driver_jpeg esp_driver_ppa)
+ endif()
+ list(APPEND muse_priv_requires muse_wakeword)   # registers empty unless MUSE_WAKEWORD_ENABLE
++list(APPEND muse_priv_requires amusant)   # Amusant v2 overlay: the StickS3 IR seam's header (amusant_board.h); no code unless CONFIG_AMUSANT_IR
+ 
+ idf_component_register(
+     SRCS ${srcs}
+diff --git a/esp32/components/muse/boards/board_m5stack_sticks3.c b/esp32/components/muse/boards/board_m5stack_sticks3.c
+index c9d482a..2498000 100644
+--- a/esp32/components/muse/boards/board_m5stack_sticks3.c
++++ b/esp32/components/muse/boards/board_m5stack_sticks3.c
+@@ -108,6 +108,39 @@ static esp_err_t pmic_write(uint8_t reg, uint8_t val)
+     return err;
+ }
+ 
++#if CONFIG_AMUSANT_IR
++/* Amusant v2 (ADR-6): one board-owned lock around every PMIC read-modify-write.
++ * PWR_CFG (0x06) holds charge enable, the 3.3 V DCDC, the 5 V boost (EXT_5V)
++ * and the LED; GPIO_OUT (0x11) the amp and the LCD/audio power. The codec,
++ * power_off() and the Amusant IR seam below write them from different tasks. */
++#include "amusant_board.h"
++#include "esp_timer.h"
++#include "freertos/semphr.h"
++#define PMIC_PWR_SRC 0x04          /* bit 1: a source on 5VINOUT (valid while the boost is off) */
++#define PMIC_SRC_5VINOUT BIT(1)
++#define PMIC_LOCK_WAIT_MS 500      /* > one RMW with all retries (2 x 3 x 50 ms) */
++static StaticSemaphore_t s_pmic_lock_buf;
++static SemaphoreHandle_t s_pmic_lock;
++static bool pmic_lock(void)
++{
++    return s_pmic_lock && xSemaphoreTake(s_pmic_lock, pdMS_TO_TICKS(PMIC_LOCK_WAIT_MS)) == pdTRUE;
++}
++static void pmic_unlock(void)
++{
++    xSemaphoreGive(s_pmic_lock);
++}
++static esp_err_t pmic_update_raw(uint8_t reg, uint8_t mask, bool on);
++static esp_err_t pmic_update(uint8_t reg, uint8_t mask, bool on)
++{
++    if (!pmic_lock()) {
++        return s_pmic_lock ? ESP_ERR_TIMEOUT : ESP_ERR_INVALID_STATE;
++    }
++    esp_err_t err = pmic_update_raw(reg, mask, on);
++    pmic_unlock();
++    return err;
++}
++#define pmic_update pmic_update_raw   /* the upstream body below is the unlocked RMW */
++#endif
+ static esp_err_t pmic_update(uint8_t reg, uint8_t mask, bool on)
+ {
+     uint8_t v;
+@@ -115,6 +148,215 @@ static esp_err_t pmic_update(uint8_t reg, uint8_t mask, bool on)
+     uint8_t want = on ? v | mask : v & ~mask;
+     return want == v ? ESP_OK : pmic_write(reg, want);
+ }
++#if CONFIG_AMUSANT_IR
++#undef pmic_update
++
++/* The codec owns the amp's desired state; an IR exclusion only holds the pin
++ * low while no speaker audio runs, and audio ends it (amusant_board.h). */
++static bool s_amp_want;
++static volatile bool s_amp_excluded;
++static volatile uint32_t s_amp_preempts;
++static volatile uint32_t s_spk_last_ms;   /* last speaker write, ms since boot; 0: never */
++static uint8_t s_rail_claims;
++static volatile bool s_rail_fault;
++
++static uint32_t board_ms(void)
++{
++    uint32_t ms = (uint32_t)(esp_timer_get_time() / 1000);
++    return ms ? ms : 1;
++}
++
++static esp_err_t amp_from_codec(bool high)
++{
++    if (!pmic_lock()) {
++        return ESP_ERR_TIMEOUT;
++    }
++    s_amp_want = high;
++    if (s_amp_excluded && high) {
++        s_amp_excluded = false;   /* the codec opened during an IR exclusion: audio wins */
++        s_amp_preempts++;
++    }
++    esp_err_t err = s_amp_excluded ? ESP_OK : pmic_update_raw(PMIC_GPIO_OUT, PMIC_SPK, high);
++    pmic_unlock();
++    return err;
++}
++
++void amusant_board_speaker_activity(void)
++{
++    s_spk_last_ms = board_ms();
++    if (!s_amp_excluded || !pmic_lock()) {
++        return;   /* nothing to end, or retried at the next write */
++    }
++    if (s_amp_excluded) {
++        s_amp_excluded = false;
++        s_amp_preempts++;
++        if (s_amp_want) {
++            pmic_update_raw(PMIC_GPIO_OUT, PMIC_SPK, true);
++        }
++    }
++    pmic_unlock();
++}
++
++esp_err_t amusant_board_amp_exclusion_begin(uint32_t *epoch)
++{
++    if (!epoch) {
++        return ESP_ERR_INVALID_ARG;
++    }
++    if (!pmic_lock()) {
++        return ESP_ERR_TIMEOUT;
++    }
++    esp_err_t err = ESP_OK;
++    uint32_t last = s_spk_last_ms;
++    if (s_amp_excluded || (last && board_ms() - last < AMUSANT_BOARD_AMP_QUIET_MS)) {
++        err = ESP_ERR_INVALID_STATE;
++    } else {
++        err = s_amp_want ? pmic_update_raw(PMIC_GPIO_OUT, PMIC_SPK, false) : ESP_OK;
++        if (err == ESP_OK) {
++            s_amp_excluded = true;
++            *epoch = s_amp_preempts;
++        }
++    }
++    pmic_unlock();
++    return err;
++}
++
++void amusant_board_amp_exclusion_end(void)
++{
++    for (int i = 0; i < 3; i++) {
++        if (!pmic_lock()) {
++            continue;
++        }
++        if (s_amp_excluded && (!s_amp_want || pmic_update_raw(PMIC_GPIO_OUT, PMIC_SPK, true) == ESP_OK)) {
++            s_amp_excluded = false;
++        }
++        pmic_unlock();
++        return;
++    }
++    /* Not restored: stays excluded, so the next speaker write restores the amp. */
++}
++
++bool amusant_board_amp_preempted(uint32_t epoch)
++{
++    return s_amp_preempts != epoch;
++}
++
++esp_err_t amusant_board_rail_claim(void)
++{
++    if (!pmic_lock()) {
++        return ESP_ERR_TIMEOUT;
++    }
++    esp_err_t err = ESP_OK;
++    bool first = s_rail_claims == 0;
++    if (s_rail_fault || s_rail_claims == UINT8_MAX) {
++        err = ESP_ERR_INVALID_STATE;
++    } else if (first) {
++        uint8_t cfg = 0, src = 0;
++        err = pmic_read(PMIC_PWR_CFG, &cfg, 1);
++        if (err == ESP_OK && (cfg & PMIC_PWR_5V_OUT)) {
++            err = ESP_ERR_INVALID_STATE;   /* already on, not by us: not ours to manage */
++        }
++        if (err == ESP_OK) {
++            err = pmic_read(PMIC_PWR_SRC, &src, 1);
++        }
++        if (err == ESP_OK && (src & PMIC_SRC_5VINOUT)) {
++            err = ESP_ERR_NOT_ALLOWED;     /* external 5 V on Grove/Hat: never drive against it */
++        }
++        if (err == ESP_OK) {
++            err = pmic_update_raw(PMIC_PWR_CFG, PMIC_PWR_5V_OUT, true);
++            if (err == ESP_OK) {
++                err = pmic_read(PMIC_PWR_CFG, &cfg, 1);
++                if (err == ESP_OK && !(cfg & PMIC_PWR_5V_OUT)) {
++                    err = ESP_ERR_INVALID_RESPONSE;
++                }
++            }
++            if (err != ESP_OK && pmic_update_raw(PMIC_PWR_CFG, PMIC_PWR_5V_OUT, false) != ESP_OK) {
++                s_rail_fault = true;       /* state unknown: fail closed until reboot */
++            }
++        }
++    }
++    if (err == ESP_OK) {
++        s_rail_claims++;
++    }
++    pmic_unlock();
++    /* No settle here: the caller waits for its load (the IR binding times the receiver's power-up itself). */
++    return err;
++}
++
++esp_err_t amusant_board_rail_release(void)
++{
++    for (int i = 0; i < 3; i++) {
++        if (!pmic_lock()) {
++            continue;
++        }
++        esp_err_t err = ESP_OK;
++        if (s_rail_claims == 0) {
++            err = ESP_ERR_INVALID_STATE;
++        } else if (s_rail_claims > 1) {
++            s_rail_claims--;
++        } else {
++            /* The last claim is dropped only once the boost is confirmed off. A failed switch-off keeps it (the
++             * rail may still be on) so the caller can retry, and latches the fault: no new claim until reboot. */
++            err = pmic_update_raw(PMIC_PWR_CFG, PMIC_PWR_5V_OUT, false);
++            if (err == ESP_OK) {
++                s_rail_claims = 0;
++            } else {
++                s_rail_fault = true;
++            }
++        }
++        pmic_unlock();
++        return err;
++    }
++    s_rail_fault = true;   /* no lock: the claim is kept and nothing was switched; the caller can retry */
++    return ESP_ERR_TIMEOUT;
++}
++
++void amusant_board_state(amusant_board_state_t *out)
++{
++    out->rail_claims = s_rail_claims;
++    out->rail_fault = s_rail_fault;
++    out->amp_want = s_amp_want;
++    out->amp_excluded = s_amp_excluded;
++    out->amp_preempts = s_amp_preempts;
++}
++
++/* Read-only snapshot of the PMIC registers on the EXT_5V / IR path under the board lock, for the
++ * wired bench diagnostic. No write. Stops at the first failed read (the rest stay -1), so the lock
++ * is held for at most one failed read's retries. ESP_ERR_TIMEOUT: PMIC lock; other: I2C. */
++esp_err_t amusant_board_pmic_snapshot(amusant_board_pmic_snap_t *out)
++{
++    if (!out) {
++        return ESP_ERR_INVALID_ARG;
++    }
++    static const uint8_t regs[] = { PMIC_PWR_SRC, PMIC_PWR_CFG, 0x09 /* I2C_CFG */, PMIC_GPIO_DIR, PMIC_GPIO_OUT,
++                                    PMIC_GPIO_OD, 0x16 /* GPIO_FUNC0 */ };
++    int16_t *const dst[] = { &out->pwr_src, &out->pwr_cfg, &out->i2c_cfg, &out->gpio_mode, &out->gpio_out,
++                             &out->gpio_drv, &out->gpio_func0 };
++    for (size_t i = 0; i < sizeof(regs); i++) {
++        *dst[i] = -1;
++    }
++    out->vin_mv = out->vout5_mv = -1;
++    if (!pmic_lock()) {
++        return ESP_ERR_TIMEOUT;
++    }
++    esp_err_t err = ESP_OK;
++    for (size_t i = 0; i < sizeof(regs) && err == ESP_OK; i++) {
++        uint8_t v = 0;
++        err = pmic_read(regs[i], &v, 1);
++        if (err == ESP_OK) {
++            *dst[i] = v;
++        }
++    }
++    uint8_t mv[2] = { 0 };
++    if (err == ESP_OK && (err = pmic_read(PMIC_VIN_MV, mv, 2)) == ESP_OK) {
++        out->vin_mv = mv[0] | mv[1] << 8;
++    }
++    if (err == ESP_OK && (err = pmic_read(0x26 /* 5VOUT, the EXT_5V/GROVE_5V ADC */, mv, 2)) == ESP_OK) {
++        out->vout5_mv = mv[0] | mv[1] << 8;
++    }
++    pmic_unlock();
++    return err;
++}
++#endif
+ 
+ static int pmic_mv(uint8_t reg)
+ {
+@@ -134,6 +376,9 @@ static int pmic_gpio_setup(int16_t gpio, audio_gpio_dir_t dir, audio_gpio_mode_t
+ static int pmic_gpio_set(int16_t gpio, bool high)
+ {
+     (void)gpio;
++#if CONFIG_AMUSANT_IR
++    return amp_from_codec(high) == ESP_OK ? ESP_CODEC_DEV_OK : ESP_CODEC_DEV_WRITE_FAIL;
++#endif
+     return pmic_update(PMIC_GPIO_OUT, PMIC_SPK, high) == ESP_OK ? ESP_CODEC_DEV_OK : ESP_CODEC_DEV_WRITE_FAIL;
+ }
+ 
+@@ -153,6 +398,9 @@ static const audio_codec_gpio_if_t s_pmic_gpio = {
+ 
+ static esp_err_t init(void)
+ {
++#if CONFIG_AMUSANT_IR
++    s_pmic_lock = xSemaphoreCreateMutexStatic(&s_pmic_lock_buf);   /* before the first PMIC write */
++#endif
+     const i2c_master_bus_config_t i2c_cfg = {
+         .i2c_port = I2C_NUM_0,
+         .sda_io_num = I2C_SDA,
+diff --git a/esp32/components/muse/muse_audio.c b/esp32/components/muse/muse_audio.c
+index 5f3e699..c734d87 100644
+--- a/esp32/components/muse/muse_audio.c
++++ b/esp32/components/muse/muse_audio.c
+@@ -39,6 +39,9 @@
+ #endif
+ #include "muse_motion.h"
+ #include "muse_spk_dsp.h"   /* the speech chain, on a board with muse_board_t.speaker_speech_chain */
++#if CONFIG_AMUSANT_IR
++#include "amusant_board.h"   /* Amusant v2: speaker audio ends an IR amp exclusion (board_m5stack_sticks3.c) */
++#endif
+ 
+ static const char *TAG = "muse_audio";
+ 
+@@ -676,6 +679,9 @@ esp_err_t muse_audio_write_chained(const int16_t *mono, size_t frames)
+     if (!ensure_open()) {
+         return closed_wait(frames);
+     }
++#if CONFIG_AMUSANT_IR
++    amusant_board_speaker_activity();   /* audio wins over an IR receive: the amp comes back on */
++#endif
+     /* Speaker off still plays silence at the same pace, so captions timed to
+      * the audio scroll as if it were heard. */
+     while (frames) {

@@ -1,0 +1,727 @@
+/*
+ * Amusant v2: ESP-IDF binding of the IR service and the action broker.
+ * Compiled only with CONFIG_AMUSANT_IR (components/amusant/CMakeLists.txt).
+ *
+ * Ownership (docs/v2/ir-service.md section 3):
+ * - PMIC, EXT_5V and the speaker amp: the board (amusant_board.h), never here.
+ * - RMT TX (GPIO46) and RX (GPIO42) channels, their encoder and symbol
+ *   buffers: created by port_*_open at the start of one learn or send and
+ *   deleted by port_*_close on every path (the service's cleanup).
+ * - Broker, IR service and lease state: one PSRAM allocation on first use.
+ * - Worker task: started by the first submit, exits when idle.
+ * Lock order: worker lock -> broker lock -> lease lock. No lock is held
+ * across I2C or RMT calls except the board's own PMIC lock inside the board.
+ */
+#include "amusant_ir_esp.h"
+
+#include <string.h>
+
+#include "amusant_board.h"
+#include "amusant_records.h"
+#if CONFIG_AMUSANT_IR_BENCH
+#include "amusant_ir_bench.h"
+#endif
+#include "driver/gpio.h"
+#include "driver/rmt_encoder.h"
+#include "driver/rmt_rx.h"
+#include "driver/rmt_tx.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#include "sdkconfig.h"
+
+_Static_assert(sizeof(rmt_symbol_word_t) == sizeof(uint32_t), "amusant_nec packs rmt_symbol_word_t words");
+
+static const char *TAG = "amusant_ir";
+
+#define IR_RESOLUTION_HZ 1000000u /* 1 us per tick, as the vendor example */
+#define IR_RX_MEM_SYMBOLS 128u    /* vendor RX example: 128 (3 RX blocks on the S3, so a 34-symbol NEC frame needs no ping-pong) */
+#define IR_TX_MEM_SYMBOLS 48u     /* one ESP32-S3 RMT block (SOC_RMT_MEM_WORDS_PER_CHANNEL); the TX path is unchanged */
+#define IR_RX_MIN_NS 1000u        /* glitch filter, vendor example */
+#define IR_RX_MAX_NS 20000000u    /* vendor example: idle after 20 ms ends a capture (longest NEC level is 9 ms) */
+#define IR_CARRIER_HZ 38000u
+#define IR_CARRIER_DUTY 0.33f
+#define LOCK_WAIT_MS 100u
+#define WORKER_PRIORITY 2
+
+#if CONFIG_AMUSANT_IR_RAIL_ALLOWED
+#define IR_RAIL_ALLOWED true
+#else
+#define IR_RAIL_ALLOWED false
+#endif
+
+typedef struct {
+    amusant_lease_mgr_t leases;
+    amusant_ir_t ir;
+    amusant_broker_t broker;
+} ir_state_t;
+
+static ir_state_t *s_st;
+static StaticSemaphore_t s_lease_lock_buf, s_broker_lock_buf, s_worker_lock_buf;
+static SemaphoreHandle_t s_lease_lock, s_broker_lock, s_worker_lock;
+static TaskHandle_t s_worker;
+static portMUX_TYPE s_init_mux = portMUX_INITIALIZER_UNLOCKED;
+static volatile int s_init; /* 0 none, 1 in progress, 2 done, -1 failed */
+/* Record resolvers (amusant_records.h has the concurrency intent): registered from any task, possibly before the IR
+ * state exists, so the table is static and guarded by a spinlock (a copy of three pairs, never held across a call). */
+static portMUX_TYPE s_rec_mux = portMUX_INITIALIZER_UNLOCKED;
+static bool rec_lock(void *ctx)
+{
+    (void)ctx;
+    portENTER_CRITICAL(&s_rec_mux);
+    return true;
+}
+static void rec_unlock(void *ctx)
+{
+    (void)ctx;
+    portEXIT_CRITICAL(&s_rec_mux);
+}
+static amusant_records_t s_records = {.lk = {rec_lock, rec_unlock, NULL}};
+
+/* RMT: valid only between a port_*_open and its port_*_close. */
+static rmt_channel_handle_t s_rx_ch, s_tx_ch;
+static rmt_encoder_handle_t s_tx_enc;
+static rmt_symbol_word_t *s_rx_buf, *s_tx_buf;
+static bool s_rx_enabled, s_tx_enabled;
+static volatile bool s_rx_done;
+static volatile size_t s_rx_n;
+/* esp_timer time at which the current transaction's EXT_5V claim succeeded; 0: no claim. The settles count from it. */
+static int64_t s_rail_on_us;
+/* Internal pull-up on the IR receiver output pin (GPIO42). The VSOP38338 output reaches the pad through a 10 k / 20 k
+ * divider (ir-service.md 2.1), so the idle level is marginal without a pull-up; the vendor stack enables one for this
+ * pad. The RMT driver does not touch pulls: the pull is applied after the channel exists (the driver has just set the
+ * pad function) and restored in port_rx_close. Never applied to the TX pin (GPIO46: strapping pin, external pull-down). */
+static bool s_rx_pull_applied, s_rx_prev_pu, s_rx_prev_pd;
+#if CONFIG_AMUSANT_IR_BENCH
+/* Wired bench diagnostic state, reset at the first port call of each learn (bench_reset) and read by the summary. */
+static const uint16_t k_pin_sample_ms[AMUSANT_IR_PIN_SAMPLES] = {1, 10, 50, 100, 200, 500};
+static volatile int8_t s_pin_open = -1, s_pin_close = -1; /* GPIO42 level after the receiver settled / just before close */
+static int8_t s_pin_pre = -1, s_pin_ms[AMUSANT_IR_PIN_SAMPLES];
+static volatile uint32_t s_rmt_syms, s_pin_toggles;
+static volatile int8_t s_pin_last = -1;
+static volatile bool s_pull_up_on;
+static uint32_t s_settle_ms, s_settle_discards, s_settle_syms, s_settle_edges;
+static amusant_ir_esp_pad_t s_pad_pre, s_pad_rx;
+static amusant_board_pmic_snap_t s_pmic_pre, s_pmic_open, s_pmic_close; /* -1 fields: not read */
+static void bench_reset(void)
+{
+    s_pin_open = s_pin_close = s_pin_pre = -1;
+    memset(s_pin_ms, 0xFF, sizeof(s_pin_ms)); /* -1 */
+    s_rmt_syms = s_pin_toggles = 0;
+    s_pin_last = -1;
+    s_pull_up_on = false;
+    s_settle_ms = s_settle_discards = s_settle_syms = s_settle_edges = 0;
+    memset(&s_pad_pre, 0xFF, sizeof(s_pad_pre));
+    memset(&s_pad_rx, 0xFF, sizeof(s_pad_rx));
+    memset(&s_pmic_pre, 0xFF, sizeof(s_pmic_pre)); /* every int16_t / int32_t field -1 */
+    memset(&s_pmic_open, 0xFF, sizeof(s_pmic_open));
+    memset(&s_pmic_close, 0xFF, sizeof(s_pmic_close));
+}
+/* Read-only PMIC snapshot under the board lock (ADR-6); fields it could not read stay -1. */
+static void pmic_snap(amusant_board_pmic_snap_t *s)
+{
+    (void)amusant_board_pmic_snapshot(s);
+}
+static void pad_read(amusant_ir_esp_pad_t *p)
+{
+    gpio_io_config_t c;
+    if (gpio_get_io_config(AMUSANT_IR_RX_GPIO, &c) == ESP_OK) {
+        p->pu = c.pu;
+        p->pd = c.pd;
+        p->ie = c.ie;
+        p->fun = (int8_t)(c.fun_sel > 127u ? 127u : c.fun_sel);
+    } else {
+        memset(p, 0xFF, sizeof(*p));
+    }
+}
+/* Level segments (each starts with an edge) in a capture; a symbol's zero duration is the end marker. */
+static uint32_t count_edges(const rmt_symbol_word_t *w, size_t n)
+{
+    uint32_t e = 0;
+    for (size_t i = 0; i < n; i++) {
+        e += (w[i].duration0 ? 1u : 0u) + (w[i].duration1 ? 1u : 0u);
+    }
+    return e;
+}
+#endif
+
+uint32_t amusant_ir_esp_now_ms(void)
+{
+    return (uint32_t)(esp_timer_get_time() / 1000);
+}
+
+static bool mtx_lock(void *ctx)
+{
+    return xSemaphoreTake((SemaphoreHandle_t)ctx, pdMS_TO_TICKS(LOCK_WAIT_MS)) == pdTRUE;
+}
+
+static void mtx_unlock(void *ctx)
+{
+    xSemaphoreGive((SemaphoreHandle_t)ctx);
+}
+
+/* ------------------------------------------------------------ board seam */
+
+static amusant_status_t map_board(esp_err_t e)
+{
+    switch (e) {
+    case ESP_OK: return AMUSANT_OK;
+    case ESP_ERR_NOT_ALLOWED: return AMUSANT_DENIED;      /* external 5 V present */
+    case ESP_ERR_INVALID_STATE: return AMUSANT_UNAVAILABLE;
+    case ESP_ERR_TIMEOUT: return AMUSANT_BUSY;
+    case ESP_ERR_NO_MEM: return AMUSANT_RESOURCE_LOW;
+    default: return AMUSANT_IO_ERROR;
+    }
+}
+
+static amusant_status_t port_rail_claim(void *ctx)
+{
+    (void)ctx;
+#if CONFIG_AMUSANT_IR_BENCH
+    pmic_snap(&s_pmic_pre); /* boost still off here: PWR_SRC is meaningful (USB/VBUS present?) */
+    pad_read(&s_pad_pre);   /* the pad as found, before any IR code configured it */
+    if (s_pad_pre.ie == 0) {
+        gpio_input_enable(AMUSANT_IR_RX_GPIO); /* input only (no pull, no output): makes the level readable */
+    }
+    s_pin_pre = (int8_t)gpio_get_level(AMUSANT_IR_RX_GPIO); /* receiver unpowered */
+#endif
+    s_rail_on_us = 0;
+    esp_err_t e = amusant_board_rail_claim();
+    if (e != ESP_OK) {
+        ESP_LOGW(TAG, "EXT_5V claim refused: %s", esp_err_to_name(e));
+    } else {
+        s_rail_on_us = esp_timer_get_time();
+    }
+    return map_board(e);
+}
+
+/* Waits until `ms` after the rail came on (no wait without a claim or once that time has passed). */
+static void wait_after_rail(uint32_t ms)
+{
+    if (!s_rail_on_us) {
+        return;
+    }
+    int64_t left_us = s_rail_on_us + (int64_t)ms * 1000 - esp_timer_get_time();
+    if (left_us > 0) {
+        vTaskDelay(pdMS_TO_TICKS((uint32_t)((left_us + 999) / 1000)));
+    }
+}
+
+static amusant_status_t port_rail_release(void *ctx)
+{
+    (void)ctx;
+    esp_err_t e = amusant_board_rail_release();
+    if (e == ESP_ERR_INVALID_STATE) {
+        s_rail_on_us = 0; /* no claim was held: nothing to retry */
+        return AMUSANT_OK;
+    }
+    if (e != ESP_OK) {
+        /* The board kept the claim (the rail may still be on) and latched the fault; the service keeps the
+         * transaction's rail bit and retries (amusant_ir.c cleanup, amusant_broker.c release_retry). */
+        ESP_LOGE(TAG, "EXT_5V release failed: %s (claim kept, rail fault latched, will retry)", esp_err_to_name(e));
+        amusant_status_t st = map_board(e);
+        return st == AMUSANT_OK ? AMUSANT_IO_ERROR : st;
+    }
+    s_rail_on_us = 0;
+    return AMUSANT_OK;
+}
+
+static amusant_status_t port_audio_begin(void *ctx, uint32_t *epoch)
+{
+    (void)ctx;
+#if CONFIG_AMUSANT_IR_BENCH
+    bench_reset(); /* first port call of a learn: the summary never shows an earlier learn */
+#endif
+    esp_err_t e = amusant_board_amp_exclusion_begin(epoch);
+    return e == ESP_ERR_INVALID_STATE ? AMUSANT_BUSY : map_board(e); /* speaker in use: audio wins */
+}
+
+static void port_audio_end(void *ctx)
+{
+    (void)ctx;
+    amusant_board_amp_exclusion_end();
+}
+
+static bool port_audio_preempted(void *ctx, uint32_t epoch)
+{
+    (void)ctx;
+    return amusant_board_amp_preempted(epoch);
+}
+
+/* ------------------------------------------------------------ RMT RX */
+
+static bool rx_done_cb(rmt_channel_handle_t ch, const rmt_rx_done_event_data_t *ed, void *ctx)
+{
+    (void)ch;
+    (void)ctx;
+    s_rx_n = ed->num_symbols;
+#if CONFIG_AMUSANT_IR_BENCH
+    s_rmt_syms += (uint32_t)ed->num_symbols;
+#endif
+    s_rx_done = true;
+    return false; /* the worker polls; nothing to wake */
+}
+
+static amusant_status_t map_rmt(esp_err_t e)
+{
+    return e == ESP_OK ? AMUSANT_OK : e == ESP_ERR_NO_MEM ? AMUSANT_RESOURCE_LOW
+                                    : e == ESP_ERR_NOT_FOUND ? AMUSANT_BUSY /* no free channel */
+                                    : e == ESP_ERR_TIMEOUT ? AMUSANT_TIMEOUT : AMUSANT_IO_ERROR;
+}
+
+static void port_rx_close(void *ctx)
+{
+    (void)ctx;
+    if (s_rx_ch) {
+#if CONFIG_AMUSANT_IR_BENCH
+        s_pin_close = (int8_t)gpio_get_level(AMUSANT_IR_RX_GPIO);
+        pmic_snap(&s_pmic_close);
+#endif
+        if (s_rx_enabled) {
+            rmt_disable(s_rx_ch); /* also stops a pending receive */
+            s_rx_enabled = false;
+        }
+        rmt_del_channel(s_rx_ch);
+        s_rx_ch = NULL;
+    }
+    if (s_rx_pull_applied) {
+        /* back to the state found at open: no pull is left behind once IR is off */
+        gpio_set_pull_mode(AMUSANT_IR_RX_GPIO, s_rx_prev_pu ? (s_rx_prev_pd ? GPIO_PULLUP_PULLDOWN : GPIO_PULLUP_ONLY)
+                                                              : (s_rx_prev_pd ? GPIO_PULLDOWN_ONLY : GPIO_FLOATING));
+        s_rx_pull_applied = false;
+    }
+    heap_caps_free(s_rx_buf);
+    s_rx_buf = NULL;
+    s_rx_done = false;
+    s_rx_n = 0;
+}
+
+static const rmt_receive_config_t k_rx_cfg = {
+    .signal_range_min_ns = IR_RX_MIN_NS,
+    .signal_range_max_ns = IR_RX_MAX_NS,
+};
+
+/* Receiver power-up with the channel already listening: until AMUSANT_IR_RX_SETTLE_MS after the rail came on, every
+ * capture is discarded (bench: counted as the no-remote noise baseline, GPIO42 sampled at fixed times), then the
+ * channel is stopped (rmt_disable also ends a pending receive) and enabled again, so the service's first rx_arm starts
+ * from a clean channel and nothing captured during the power-up reaches the decoder. */
+static esp_err_t rx_settle(void)
+{
+    if (!s_rail_on_us) {
+        s_rail_on_us = esp_timer_get_time(); /* not expected (the claim comes first): settle from now */
+    }
+    const int64_t until = s_rail_on_us + (int64_t)AMUSANT_IR_RX_SETTLE_MS * 1000;
+    const size_t bytes = AMUSANT_IR_RX_MAX_WORDS * sizeof(rmt_symbol_word_t);
+#if CONFIG_AMUSANT_IR_BENCH
+    unsigned next = 0;
+#endif
+    s_rx_done = false;
+    esp_err_t e = rmt_receive(s_rx_ch, s_rx_buf, bytes, &k_rx_cfg);
+    while (e == ESP_OK) {
+        int64_t now = esp_timer_get_time();
+#if CONFIG_AMUSANT_IR_BENCH
+        while (next < AMUSANT_IR_PIN_SAMPLES && now >= s_rail_on_us + (int64_t)k_pin_sample_ms[next] * 1000) {
+            s_pin_ms[next++] = (int8_t)gpio_get_level(AMUSANT_IR_RX_GPIO);
+        }
+#endif
+        if (s_rx_done) {
+#if CONFIG_AMUSANT_IR_BENCH
+            size_t n = s_rx_n > AMUSANT_IR_RX_MAX_WORDS ? AMUSANT_IR_RX_MAX_WORDS : s_rx_n;
+            s_settle_discards++;
+            s_settle_syms += (uint32_t)n;
+            s_settle_edges += count_edges(s_rx_buf, n);
+#endif
+            s_rx_done = false;
+            e = rmt_receive(s_rx_ch, s_rx_buf, bytes, &k_rx_cfg); /* discarded: keep listening */
+            continue;
+        }
+        if (now >= until) {
+            break;
+        }
+        vTaskDelay(1);
+    }
+    if (s_rx_enabled) {
+        rmt_disable(s_rx_ch);
+        s_rx_enabled = false;
+    }
+    if (e == ESP_OK) {
+        e = rmt_enable(s_rx_ch);
+        s_rx_enabled = e == ESP_OK;
+    }
+    s_rx_done = false;
+    s_rx_n = 0;
+#if CONFIG_AMUSANT_IR_BENCH
+    s_settle_ms = (uint32_t)((esp_timer_get_time() - s_rail_on_us) / 1000);
+#endif
+    return e;
+}
+
+static amusant_status_t port_rx_open(void *ctx)
+{
+    s_rx_buf = heap_caps_calloc(AMUSANT_IR_RX_MAX_WORDS, sizeof(rmt_symbol_word_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (!s_rx_buf) {
+        return AMUSANT_RESOURCE_LOW;
+    }
+    const rmt_rx_channel_config_t cfg = {
+        .gpio_num = AMUSANT_IR_RX_GPIO,
+        .clk_src = RMT_CLK_SRC_DEFAULT,
+        .resolution_hz = IR_RESOLUTION_HZ,
+        .mem_block_symbols = IR_RX_MEM_SYMBOLS,
+    };
+    gpio_io_config_t prev = {0};
+    bool have_prev = gpio_get_io_config(AMUSANT_IR_RX_GPIO, &prev) == ESP_OK;
+    esp_err_t e = rmt_new_rx_channel(&cfg, &s_rx_ch);
+    if (e == ESP_OK) {
+        /* after the channel exists: the pad is configured and nothing resets the pull again */
+        s_rx_prev_pu = have_prev && prev.pu;
+        s_rx_prev_pd = have_prev && prev.pd;
+        s_rx_pull_applied = true; /* restored by port_rx_close even if a later step fails */
+        e = gpio_set_pull_mode(AMUSANT_IR_RX_GPIO, GPIO_PULLUP_ONLY);
+    }
+    if (e == ESP_OK) {
+        const rmt_rx_event_callbacks_t cbs = {.on_recv_done = rx_done_cb};
+        e = rmt_rx_register_event_callbacks(s_rx_ch, &cbs, NULL);
+    }
+    if (e == ESP_OK) {
+        e = rmt_enable(s_rx_ch);
+        s_rx_enabled = e == ESP_OK;
+    }
+#if CONFIG_AMUSANT_IR_BENCH
+    pad_read(&s_pad_rx); /* proves the pull-up survived the channel setup */
+    s_pull_up_on = s_rx_pull_applied;
+#endif
+    if (e == ESP_OK) {
+        e = rx_settle();
+    }
+#if CONFIG_AMUSANT_IR_BENCH
+    s_pin_open = (int8_t)gpio_get_level(AMUSANT_IR_RX_GPIO);
+    s_pin_close = -1;
+    s_pin_last = s_pin_open;
+    pmic_snap(&s_pmic_open);
+#endif
+    if (e != ESP_OK) {
+        ESP_LOGW(TAG, "RX open failed: %s", esp_err_to_name(e));
+        port_rx_close(ctx);
+    }
+    return map_rmt(e);
+}
+
+static amusant_status_t port_rx_arm(void *ctx)
+{
+    (void)ctx;
+    s_rx_done = false;
+    s_rx_n = 0;
+    return map_rmt(rmt_receive(s_rx_ch, s_rx_buf, AMUSANT_IR_RX_MAX_WORDS * sizeof(rmt_symbol_word_t), &k_rx_cfg));
+}
+
+static amusant_status_t port_rx_take(void *ctx, const uint32_t **words, size_t *n)
+{
+    (void)ctx;
+#if CONFIG_AMUSANT_IR_BENCH
+    int lvl = gpio_get_level(AMUSANT_IR_RX_GPIO); /* coarse activity count: level changes between polls */
+    if (s_pin_last >= 0 && lvl != s_pin_last) {
+        s_pin_toggles++;
+    }
+    s_pin_last = (int8_t)lvl;
+#endif
+    if (!s_rx_done) {
+        return AMUSANT_PENDING;
+    }
+    size_t got = s_rx_n;
+    *words = (const uint32_t *)s_rx_buf;
+    *n = got > AMUSANT_IR_RX_MAX_WORDS ? AMUSANT_IR_RX_MAX_WORDS : got;
+    return AMUSANT_OK;
+}
+
+/* ------------------------------------------------------------ RMT TX */
+
+static void port_tx_close(void *ctx)
+{
+    (void)ctx;
+    if (s_tx_ch) {
+        if (s_tx_enabled) {
+            rmt_disable(s_tx_ch);
+            s_tx_enabled = false;
+        }
+        rmt_del_channel(s_tx_ch); /* output disabled, pin released (rmt_tx.c) */
+        s_tx_ch = NULL;
+    }
+    if (s_tx_enc) {
+        rmt_del_encoder(s_tx_enc);
+        s_tx_enc = NULL;
+    }
+    heap_caps_free(s_tx_buf);
+    s_tx_buf = NULL;
+}
+
+static amusant_status_t port_tx_open(void *ctx)
+{
+    wait_after_rail(AMUSANT_IR_TX_SETTLE_MS); /* boost up before the first mark (was the board's settle) */
+    s_tx_buf = heap_caps_calloc(AMUSANT_IR_TX_MAX_WORDS, sizeof(rmt_symbol_word_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (!s_tx_buf) {
+        return AMUSANT_RESOURCE_LOW;
+    }
+    const rmt_tx_channel_config_t cfg = {
+        .gpio_num = AMUSANT_IR_TX_GPIO,
+        .clk_src = RMT_CLK_SRC_DEFAULT,
+        .resolution_hz = IR_RESOLUTION_HZ,
+        .mem_block_symbols = IR_TX_MEM_SYMBOLS,
+        .trans_queue_depth = 1,
+        .flags = {.invert_out = false, .with_dma = false, .init_level = 0}, /* idle low: LED off */
+    };
+    esp_err_t e = rmt_new_tx_channel(&cfg, &s_tx_ch);
+    if (e == ESP_OK) {
+        const rmt_carrier_config_t car = {.frequency_hz = IR_CARRIER_HZ, .duty_cycle = IR_CARRIER_DUTY};
+        e = rmt_apply_carrier(s_tx_ch, &car);
+    }
+    if (e == ESP_OK) {
+        const rmt_copy_encoder_config_t enc = {}; /* empty struct in ESP-IDF v6.0.3 */
+        e = rmt_new_copy_encoder(&enc, &s_tx_enc);
+    }
+    if (e == ESP_OK) {
+        e = rmt_enable(s_tx_ch);
+        s_tx_enabled = e == ESP_OK;
+    }
+    if (e != ESP_OK) {
+        ESP_LOGW(TAG, "TX open failed: %s", esp_err_to_name(e));
+        port_tx_close(ctx);
+    }
+    return map_rmt(e);
+}
+
+static amusant_status_t port_tx_send(void *ctx, const uint32_t *words, size_t n, uint32_t timeout_ms)
+{
+    (void)ctx;
+    if (n == 0 || n > AMUSANT_IR_TX_MAX_WORDS) {
+        return AMUSANT_INVALID;
+    }
+    memcpy(s_tx_buf, words, n * sizeof(rmt_symbol_word_t));
+    const rmt_transmit_config_t cfg = {.loop_count = 0, .flags = {.eot_level = 0}};
+    esp_err_t e = rmt_transmit(s_tx_ch, s_tx_enc, s_tx_buf, n * sizeof(rmt_symbol_word_t), &cfg);
+    if (e == ESP_OK) {
+        e = rmt_tx_wait_all_done(s_tx_ch, (int)timeout_ms);
+    }
+    return map_rmt(e);
+}
+
+static uint32_t port_now(void *ctx)
+{
+    (void)ctx;
+    return amusant_ir_esp_now_ms();
+}
+
+static const amusant_ir_port_t k_port = {
+    .rail_claim = port_rail_claim,
+    .rail_release = port_rail_release,
+    .audio_excl_begin = port_audio_begin,
+    .audio_excl_end = port_audio_end,
+    .audio_preempted = port_audio_preempted,
+    .rx_open = port_rx_open,
+    .rx_arm = port_rx_arm,
+    .rx_take = port_rx_take,
+    .rx_close = port_rx_close,
+    .tx_open = port_tx_open,
+    .tx_send = port_tx_send,
+    .tx_close = port_tx_close,
+    .now_ms = port_now,
+    .ctx = NULL,
+#if CONFIG_AMUSANT_IR_BENCH
+    .rx_diag = amusant_ir_bench_rx_diag,       /* wired console only (amusant_ir_console.c) */
+    .rx_summary = amusant_ir_bench_rx_summary, /* one line per learn, any source (Tools UI included) */
+#endif
+};
+
+/* ------------------------------------------------------------ records */
+
+/* The broker's resolver is the shared table (amusant_records.h): each resolver owns its own IDs ("bench",
+ * "preview", "ir<N>"); the first answer other than NOT_FOUND wins. Lookups use a copy of the table taken under
+ * the table lock, so a function is never paired with another registration's context. */
+bool amusant_ir_esp_set_records(amusant_record_port_t records)
+{
+    return amusant_records_add(&s_records, records);
+}
+
+/* ------------------------------------------------------------ state + worker */
+
+static bool init_once(void)
+{
+    portENTER_CRITICAL(&s_init_mux);
+    int st = s_init;
+    if (st == 0) {
+        s_init = 1;
+    }
+    portEXIT_CRITICAL(&s_init_mux);
+    if (st == 2) {
+        return true;
+    }
+    if (st == 1) {
+        for (int i = 0; i < 100 && s_init == 1; i++) {
+            vTaskDelay(1);
+        }
+        return s_init == 2;
+    }
+    if (st == -1) {
+        return false;
+    }
+    ir_state_t *p = heap_caps_calloc(1, sizeof(*p), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!p) {
+        ESP_LOGE(TAG, "no PSRAM for the IR state (%u B)", (unsigned)sizeof(*p));
+        s_init = 0; /* may try again later */
+        return false;
+    }
+    s_lease_lock = xSemaphoreCreateMutexStatic(&s_lease_lock_buf);
+    s_broker_lock = xSemaphoreCreateMutexStatic(&s_broker_lock_buf);
+    s_worker_lock = xSemaphoreCreateMutexStatic(&s_worker_lock_buf);
+    amusant_lease_init(&p->leases, (amusant_lock_port_t){mtx_lock, mtx_unlock, s_lease_lock});
+    const amusant_ir_policy_t policy = {.enabled = true, .rail_allowed = IR_RAIL_ALLOWED, .rx_mark_level = false};
+    amusant_ir_init(&p->ir, &k_port, &p->leases, policy);
+    const amusant_broker_policy_t bpol = {.remote_enabled = false}; /* off at every boot (amusant_ir_esp_set_remote) */
+    amusant_broker_init(&p->broker, (amusant_lock_port_t){mtx_lock, mtx_unlock, s_broker_lock}, &p->ir,
+                        (amusant_record_port_t){amusant_records_resolve, &s_records}, bpol);
+    s_st = p;
+    s_init = 2;
+    return true;
+}
+
+static void worker(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        uint32_t wait = 0;
+        if (amusant_broker_step(&s_st->broker, &wait)) {
+            if (wait) {
+                ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(wait));
+            }
+            continue;
+        }
+        if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(AMUSANT_IR_WORKER_IDLE_MS)) > 0) {
+            continue;
+        }
+        /* Idle: exit, unless a submit got in (it holds the worker lock while queueing). */
+        if (xSemaphoreTake(s_worker_lock, pdMS_TO_TICKS(LOCK_WAIT_MS)) != pdTRUE) {
+            continue;
+        }
+        if (!amusant_broker_busy(&s_st->broker)) {
+            s_worker = NULL;
+            xSemaphoreGive(s_worker_lock);
+            vTaskDeleteWithCaps(NULL);
+            return;
+        }
+        xSemaphoreGive(s_worker_lock);
+    }
+}
+
+amusant_status_t amusant_ir_esp_submit(const amusant_request_t *req)
+{
+    if (!init_once()) {
+        return AMUSANT_RESOURCE_LOW;
+    }
+    if (xSemaphoreTake(s_worker_lock, pdMS_TO_TICKS(LOCK_WAIT_MS)) != pdTRUE) {
+        return AMUSANT_BUSY;
+    }
+    if (!s_worker) {
+        /* Stack and TCB in PSRAM: the internal (DMA-capable) heap is the scarce one. */
+        if (xTaskCreatePinnedToCoreWithCaps(worker, "amusant_ir", AMUSANT_IR_WORKER_STACK, NULL, WORKER_PRIORITY,
+                                            &s_worker, tskNO_AFFINITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+            s_worker = NULL;
+            xSemaphoreGive(s_worker_lock);
+            return AMUSANT_RESOURCE_LOW;
+        }
+    }
+    amusant_status_t st = amusant_broker_submit(&s_st->broker, req);
+    if (st == AMUSANT_PENDING) {
+        xTaskNotifyGive(s_worker);
+    }
+    xSemaphoreGive(s_worker_lock);
+    return st;
+}
+
+amusant_status_t amusant_ir_esp_cancel(uint32_t request_id)
+{
+    if (s_init != 2) {
+        return AMUSANT_NOT_FOUND;
+    }
+    amusant_status_t st = amusant_broker_cancel(&s_st->broker, request_id);
+    if (st == AMUSANT_OK && xSemaphoreTake(s_worker_lock, pdMS_TO_TICKS(LOCK_WAIT_MS)) == pdTRUE) {
+        if (s_worker) {
+            xTaskNotifyGive(s_worker);
+        }
+        xSemaphoreGive(s_worker_lock);
+    }
+    return st;
+}
+
+bool amusant_ir_esp_set_remote(bool enabled)
+{
+    if (!init_once()) {
+        return false;
+    }
+    amusant_broker_set_remote(&s_st->broker, enabled);
+    return true;
+}
+
+bool amusant_ir_esp_session_changed(uint32_t session_gen)
+{
+    if (!init_once()) {
+        return false;
+    }
+    amusant_broker_session_changed(&s_st->broker, session_gen);
+    return true;
+}
+
+uint32_t amusant_ir_esp_leases(void)
+{
+    return s_init == 2 ? amusant_lease_held(&s_st->leases) : 0;
+}
+
+void amusant_ir_esp_status(amusant_ir_esp_status_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    out->policy = (amusant_ir_policy_t){.enabled = true, .rail_allowed = IR_RAIL_ALLOWED, .rx_mark_level = false};
+    if (s_init != 2) {
+        return;
+    }
+    out->initialized = true;
+    out->worker_running = s_worker != NULL;
+    out->state = amusant_ir_state(&s_st->ir);
+    out->ir = s_st->ir.stats;
+    out->broker = s_st->broker.stats;
+    out->leases = amusant_lease_held(&s_st->leases);
+    out->queued = s_st->broker.count;
+}
+
+#if CONFIG_AMUSANT_IR_BENCH
+void amusant_ir_esp_rx_pins(int *at_open, int *at_close)
+{
+    *at_open = s_pin_open;
+    *at_close = s_pin_close;
+}
+
+void amusant_ir_esp_rx_info(amusant_ir_esp_rx_info_t *out)
+{
+    out->pin_open = s_pin_open;
+    out->pin_close = s_pin_close;
+    out->pin_pre = s_pin_pre;
+    memcpy(out->pin_ms, s_pin_ms, sizeof(out->pin_ms));
+    out->pwr_src_pre = s_pmic_pre.pwr_src;
+    out->cfg_open = s_pmic_open.pwr_cfg;
+    out->src_open = s_pmic_open.pwr_src;
+    out->cfg_close = s_pmic_close.pwr_cfg;
+    out->rmt_syms = (uint32_t)s_rmt_syms;
+    out->pin_toggles = (uint32_t)s_pin_toggles;
+    out->pull_up = s_pull_up_on;
+    out->settle_ms = s_settle_ms;
+    out->settle_discards = s_settle_discards;
+    out->settle_syms = s_settle_syms;
+    out->settle_edges = s_settle_edges;
+    out->pad_pre = s_pad_pre;
+    out->pad_rx = s_pad_rx;
+    out->pmic_pre = s_pmic_pre;
+    out->pmic_open = s_pmic_open;
+    out->pmic_close = s_pmic_close;
+}
+#endif
