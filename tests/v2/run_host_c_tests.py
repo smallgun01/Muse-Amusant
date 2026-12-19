@@ -27,10 +27,13 @@ INCLUDE = ROOT / "components" / "amusant" / "include"
 # amusant_ir_console.c, amusant_store_esp.c, amusant_muse_esp.c and amusant_tools_menu.c are not host code).
 SOURCES = [ROOT / "components" / "amusant" / name for name in (
     "amusant_diag_format.c", "amusant_nec.c", "amusant_lease.c", "amusant_records.c", "amusant_ir.c", "amusant_broker.c",
-    "amusant_store.c", "amusant_tools.c", "amusant_muse.c")]
+    "amusant_store.c", "amusant_tools.c", "amusant_muse.c", "amusant_ir_presets.c")]
 # The Muse adapter parses and builds JSON: its test uses the SDK's own cJSON (the copy the device links).
 CJSON_DIR = ROOT / ".cache" / "v2" / "sdk" / "esp32" / "managed_components" / "espressif__cjson" / "cJSON"
 CJSON_TESTS = {"amusant_muse_test"}
+# Tests that build the sources with the preset gate on (the other tests build them with it off, as the default image does).
+PRESET_DEFINE = "-DCONFIG_AMUSANT_IR_PRESETS=1"
+PRESET_TESTS = {"amusant_presets_test"}
 MUSE_JSON = ROOT / "components" / "amusant" / "amusant_muse_json.c"
 TESTS = sorted((ROOT / "tests" / "v2").glob("*_test.c"))
 STUBS = ROOT / "tests" / "v2" / "host_stubs"  # ESP-IDF header stand-ins for the board seam test only
@@ -83,7 +86,8 @@ def run_host() -> int:
                     failed += 1
                     continue
                 extra = [f"-I{CJSON_DIR}", str(MUSE_JSON), str(cj), "-lm"]
-            cmd = [cc, *FLAGS, f"-I{INCLUDE}", f"-I{STUBS}", f"-I{tmp}", str(test), *map(str, SOURCES), *extra, "-o", str(exe)]
+            defs = [PRESET_DEFINE] if test.stem in PRESET_TESTS else []
+            cmd = [cc, *FLAGS, *defs, f"-I{INCLUDE}", f"-I{STUBS}", f"-I{tmp}", str(test), *map(str, SOURCES), *extra, "-o", str(exe)]
             print("+", " ".join(cmd))
             if subprocess.run(cmd).returncode != 0:
                 failed += 1
@@ -108,7 +112,7 @@ def run_cross() -> int:
             print("SKIPPED: amusant_muse_json.c and amusant_muse_test.c need the git-ignored SDK cache for cJSON")
         for src in [*SOURCES, *([MUSE_JSON] if have_cjson else []), *[t for t in TESTS if have_cjson or t.stem not in CJSON_TESTS]]:
             obj = Path(tmp) / (src.stem + ".o")
-            cmd = [cc, *FLAGS, "-mlongcalls", f"-I{INCLUDE}", f"-I{STUBS}", f"-I{tmp}", f"-I{CJSON_DIR}", "-c", str(src), "-o", str(obj)]
+            cmd = [cc, *FLAGS, PRESET_DEFINE, "-mlongcalls", f"-I{INCLUDE}", f"-I{STUBS}", f"-I{tmp}", f"-I{CJSON_DIR}", "-c", str(src), "-o", str(obj)]
             print("+", " ".join(cmd))
             if subprocess.run(cmd).returncode != 0:
                 failed += 1

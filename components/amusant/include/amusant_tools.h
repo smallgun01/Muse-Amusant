@@ -61,6 +61,7 @@ typedef enum {
     AMUSANT_TOOLS_CONFIRM,
     AMUSANT_TOOLS_WORKING,
     AMUSANT_TOOLS_RESULT,
+    AMUSANT_TOOLS_PRESET_LIST, /* CONFIG_AMUSANT_IR_PRESETS only reaches it */
     AMUSANT_TOOLS_SCREEN_COUNT_
 } amusant_tools_screen_t;
 
@@ -73,6 +74,7 @@ typedef enum {
     AMUSANT_TOOLS_ASK_REMOTE_ON,
     AMUSANT_TOOLS_ASK_REMOTE_OFF,
     AMUSANT_TOOLS_ASK_MUSE_ON, /* the global Muse opt-in (task 6) */
+    AMUSANT_TOOLS_ASK_PRESET,  /* add the picked curated preset as a record (CONFIG_AMUSANT_IR_PRESETS) */
 } amusant_tools_confirm_t;
 
 typedef struct {
@@ -97,7 +99,7 @@ typedef struct {
 } amusant_tools_port_t;
 
 /* Internal: one screen as info lines and selectable items (rebuilt per key and render). */
-#define AMUSANT_TOOLS_MAX_ITEMS (AMUSANT_STORE_CAPACITY + 3u)
+#define AMUSANT_TOOLS_MAX_ITEMS (AMUSANT_STORE_CAPACITY + 4u) /* list: Learn, Add preset, Muse, records, Back */
 #define AMUSANT_TOOLS_MAX_INFO 5u
 typedef struct {
     char text[AMUSANT_TOOLS_LINE_MAX - 1u]; /* after the "> " cursor */
@@ -129,6 +131,7 @@ typedef struct {
     /* the learned frame awaiting Save or Discard (RAM only) */
     bool have_preview;
     amusant_nec_frame_t preview;
+    char preview_label[AMUSANT_STORE_LABEL_MAX + 1]; /* a preset's label; empty for a learned frame */
     uint16_t sel_id; /* RECORD, CONFIRM */
     amusant_tools_confirm_t confirm;
     /* the one operation in flight */

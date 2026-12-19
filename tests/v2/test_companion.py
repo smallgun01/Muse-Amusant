@@ -101,7 +101,8 @@ class CompanionManifestTests(unittest.TestCase):
         self.assertEqual(rail["extra_defaults"][:-1], beta["extra_defaults"])
         self.assertEqual(rail["extra_defaults"][-1], "config/sdkconfig.muse-amusant-v2-rail")
         rcfg = v2.parse_sdkconfig((ROOT / "config" / "sdkconfig.muse-amusant-v2-rail").read_text(encoding="utf-8"))
-        self.assertEqual(dict(rcfg), {"CONFIG_AMUSANT_IR_RAIL_ALLOWED": "y"})
+        # the rail switch, and the curated transmit presets (docs/v2/ir-tx-presets.md) that only a rail image can use
+        self.assertEqual(dict(rcfg), {"CONFIG_AMUSANT_IR_RAIL_ALLOWED": "y", "CONFIG_AMUSANT_IR_PRESETS": "y"})
 
     def test_companion_overlay_turns_on_the_parity_set_and_not_the_ir_rail(self):
         cfg = v2.parse_sdkconfig((ROOT / "config" / "sdkconfig.muse-amusant-v2-companion").read_text(encoding="utf-8"))
@@ -266,8 +267,10 @@ class CompanionToolingTests(unittest.TestCase):
 
     def test_beta_config_passes_and_each_requirement_is_enforced(self):
         self.assertEqual(v2.check_config(self.cfg(), "Beta"), [])
-        railcfg = self.cfg(CONFIG_AMUSANT_IR_RAIL_ALLOWED="y")
-        self.assertEqual(v2.check_config(railcfg, "BetaRail"), [])   # the one switch BetaRail adds
+        railcfg = self.cfg(CONFIG_AMUSANT_IR_RAIL_ALLOWED="y", CONFIG_AMUSANT_IR_PRESETS="y")
+        self.assertEqual(v2.check_config(railcfg, "BetaRail"), [])   # the rail switch and the presets that need it
+        self.assertTrue(v2.check_config(self.cfg(CONFIG_AMUSANT_IR_RAIL_ALLOWED="y"), "BetaRail"))   # both are needed
+        self.assertTrue(v2.check_config(self.cfg(CONFIG_AMUSANT_IR_PRESETS="y"), "Beta"))   # Beta has no presets
         self.assertTrue(v2.check_config(railcfg, "Beta"))            # Beta still refuses the rail
         self.assertTrue(v2.check_config(self.cfg(), "BetaRail"))     # BetaRail needs it
         for key, bad in (("CONFIG_AMUSANT_IR_RAIL_ALLOWED", "y"), ("CONFIG_AMUSANT_COMPANION_HEDGEHOG", "n"),

@@ -440,7 +440,7 @@ class FeatureOffSeamTests(unittest.TestCase):
                 sources += 1
                 self.assertGreater(depth, 0, f"{src} is compiled with every Amusant feature off")
         self.assertEqual(depth, 0)
-        self.assertEqual(sources, 17)  # diag 2, IR 6, store 2, tools 2, Muse 3, bench console 1 and its diag_format fallback 1
+        self.assertEqual(sources, 18)  # diag 2, IR 6, store 2, tools 2, presets 1, Muse 3, bench console 1 and its diag_format fallback 1
         on_disk = {p.name for p in (ROOT / "components" / "amusant").glob("*.c")}
         self.assertEqual(on_disk, set(re.findall(r'"([^"]+\.c)"', cmake)))
 
@@ -640,7 +640,7 @@ class ImageReportTests(unittest.TestCase):
               "4200c000 T amusant_ir_send\n4200d000 T amusant_board_rail_claim\n4200e000 T rmt_transmit\n"
               "4200f000 T amusant_nec_decode\n         U printf\n")
         self.assertEqual(v2.symbol_counts(nm), {"amusant": 4, "wamr": 1, "hid": 1, "amusant_ir": 3, "rmt": 1,
-                                                "amusant_store": 0, "amusant_tools": 0, "amusant_muse": 0,
+                                                "amusant_store": 0, "amusant_tools": 0, "amusant_presets": 0, "amusant_muse": 0,
                           "companion_eleven": 0, "companion_hedgehog": 0, "companion_tc_font": 0,
                           "companion_lifecycle": 0})
         nm2 = "1 T amusant_store_save\n2 T amusant_owner_forget\n3 T amusant_tools_key\n4 T amusant_ir_esp_submit\n"
@@ -1606,5 +1606,108 @@ class HostCPortabilityTests(unittest.TestCase):
                 if m:
                     hits.append(f"{path.relative_to(ROOT).as_posix()}:{no}: {m.group(1)}")
         self.assertEqual(hits, [], "POSIX-only function in host-compiled C (not ISO C11):\n" + "\n".join(hits))
+class PresetGateTests(unittest.TestCase):
+    """Curated transmit presets (docs/v2/ir-tx-presets.md): CONFIG_AMUSANT_IR_PRESETS is a fixed table linked and shown
+    only where the 5 V rail can be allowed (the only images that can transmit), and nothing of it exists in any other build."""
+    SYM = "CONFIG_AMUSANT_IR_PRESETS"
+    def test_gate_is_derived_from_overlays_and_only_where_transmit_is_possible(self):
+        rail = "CONFIG_AMUSANT_IR_RAIL_ALLOWED"
+        with_presets = v2.variants_with(self.SYM)
+        self.assertTrue(with_presets, "no variant offers the presets")
+        self.assertEqual(with_presets, v2.variants_with(rail))   # presets exactly where the rail switch is on
+        for name in with_presets:                                 # and they need the store and the Tools pages
+            self.assertIn("CONFIG_AMUSANT_IR_STORE", v2.V2_VARIANT_SYMBOLS[name])
+            self.assertIn("CONFIG_AMUSANT_TOOLS", v2.V2_VARIANT_SYMBOLS[name])
+        self.assertEqual(len(with_presets), 1)                    # one image, never the default or Beta
+        for name, spec in MANIFEST["variants"].items():
+            if name not in with_presets:
+                for rel in spec["extra_defaults"]:
+                    cfg = v2.parse_sdkconfig((ROOT / rel).read_text(encoding="utf-8"))
+                    self.assertNotEqual(cfg.get(self.SYM), "y", f"{name}: {rel}")
+    def test_kconfig_default_off_and_dependencies(self):
+        text = (ROOT / "components" / "amusant" / "Kconfig").read_text(encoding="utf-8")
+        block = text[text.index("    config AMUSANT_IR_PRESETS"):]
+        block = block[:block.index("\n    config ", 10)]
+        self.assertIn("default n", block)
+        self.assertIn("depends on AMUSANT_IR_STORE && AMUSANT_TOOLS", block)
+    def test_cmake_lists_the_table_only_under_its_gate(self):
+        text = (ROOT / "components" / "amusant" / "CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertEqual(text.count("amusant_ir_presets.c"), 1)
+        self.assertRegex(text, r'if\(CONFIG_AMUSANT_IR_PRESETS\)\s+list\(APPEND amusant_srcs "amusant_ir_presets\.c"\)\s+endif\(\)')
+    def test_check_config_rejects_the_gate_outside_its_variant(self):
+        for name in v2.V2_VARIANT_SYMBOLS:
+            on = {k: "y" for k in v2.V2_VARIANT_SYMBOLS[name]}
+            ok = {k: "n" for k in v2.IR_ON_MUST_BE_OFF if k not in on} if name in v2.IR_VARIANTS else {}
+            needs = {k: (v or "n") for k, v in v2.COMPANION_REQUIRED.items()} if v2.COMPANION_SYMBOL in on else {}
+            good = base_cfg(**on, **ok, **needs)
+            self.assertEqual(v2.check_config(good, name), [], name)
+            if name in v2.variants_with(self.SYM):
+                self.assertTrue(v2.check_config({k: v for k, v in good.items() if k != self.SYM}, name), name)
+            else:
+                self.assertTrue(v2.check_config(dict(good, **{self.SYM: "y"}), name), f"{name} accepts the presets")
+    def test_link_rules(self):
+        keys = ("amusant", "wamr", "hid", "amusant_ir", "rmt", "amusant_store", "amusant_tools", "amusant_muse",
+                "amusant_presets", "companion_eleven", "companion_hedgehog", "companion_tc_font", "companion_lifecycle")
+        for name, symbols in v2.V2_VARIANT_SYMBOLS.items():
+            counts = {k: 0 for k in keys}
+            if v2.DIAG_SYMBOL in symbols:
+                counts["amusant"] = 80
+            if v2.IR_SYMBOL in symbols:
+                counts.update(amusant_ir=30, rmt=12)
+            if "CONFIG_AMUSANT_TOOLS" in symbols:
+                counts.update(amusant_store=12, amusant_tools=9)
+            if "CONFIG_AMUSANT_IR_MUSE" in symbols:
+                counts["amusant_muse"] = 14
+            if v2.COMPANION_SYMBOL in symbols:
+                counts.update({k: 3 for k in ("companion_eleven", "companion_hedgehog", "companion_tc_font", "companion_lifecycle")})
+            diag, ir = v2.DIAG_SYMBOL in symbols, v2.IR_SYMBOL in symbols
+            muse = name in v2.MUSE_VARIANTS
+            tts = name in v2.COMPANION_VARIANTS
+            if self.SYM in symbols:
+                good = dict(counts, amusant_presets=2)
+                self.assertEqual(v2.link_problems(name, good, diag, ir, muse, tts), [], name)
+                self.assertTrue(v2.link_problems(name, dict(good, amusant_presets=0), diag, ir, muse, tts), name)
+            else:
+                self.assertEqual(v2.link_problems(name, dict(counts, amusant_presets=0), diag, ir, muse, tts), [], name)
+                self.assertTrue(v2.link_problems(name, dict(counts, amusant_presets=1), diag, ir, muse, tts), name)
+    def test_symbol_pattern_matches_the_table_functions_only(self):
+        nm = "1 T amusant_preset_count\n2 T amusant_preset_get\n3 T amusant_preset_frame\n4 T amusant_tools_key\n5 T amusant_store_save\n"
+        self.assertEqual(v2.symbol_counts(nm)["amusant_presets"], 3)
+    def test_off_build_of_the_tools_model_has_no_preset_code(self):
+        """Compiles amusant_tools.c as the gate-off image does and as the gate-on image does, and compares the objects."""
+        cc = shutil.which("gcc") or shutil.which("cc") or shutil.which("clang")
+        nm = shutil.which("nm")
+        if not cc or not nm:
+            self.skipTest("NOT RUN: needs a host C compiler and nm on PATH")
+        inc = ROOT / "components" / "amusant" / "include"
+        src = ROOT / "components" / "amusant" / "amusant_tools.c"
+        with tempfile.TemporaryDirectory() as tmp:
+            objs = {}
+            for tag, defs in (("off", []), ("on", ["-DCONFIG_AMUSANT_IR_PRESETS=1"])):
+                out = Path(tmp) / f"{tag}.o"
+                r = subprocess.run([cc, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror", *defs, f"-I{inc}", "-c", str(src), "-o", str(out)],
+                                   capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                objs[tag] = (subprocess.run([nm, str(out)], capture_output=True, text=True, check=True).stdout, out.read_bytes())
+            self.assertNotIn("amusant_preset", objs["off"][0])
+            self.assertNotIn(b"Add preset", objs["off"][1])
+            self.assertNotIn(b"PRESETS", objs["off"][1])
+            self.assertIn("amusant_preset_get", objs["on"][0])
+            self.assertIn(b"Add preset", objs["on"][1])
+    def test_only_the_gated_sources_name_the_table(self):
+        """No other firmware source reaches the table: the store, broker, Muse and console code never include it."""
+        for path in (ROOT / "components" / "amusant").glob("*.c"):
+            if path.name in ("amusant_ir_presets.c", "amusant_tools.c"):
+                continue
+            self.assertNotIn("preset", path.read_text(encoding="utf-8").lower(), path.name)
+        tools = (ROOT / "components" / "amusant" / "amusant_tools.c").read_text(encoding="utf-8")
+        self.assertEqual(tools.count('#include "amusant_ir_presets.h"'), 1)
+        self.assertIn('#if CONFIG_AMUSANT_IR_PRESETS\n#include "amusant_ir_presets.h"', tools.replace("\r\n", "\n"))
+    def test_table_has_no_raw_timings_or_input_path(self):
+        text = (ROOT / "components" / "amusant" / "amusant_ir_presets.c").read_text(encoding="utf-8")
+        code = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+        for banned in ("mark_us", "space_us", "uint32_t *", "char *buf", "scanf", "strtol", "for (uint16_t", "address++"):
+            self.assertNotIn(banned, code)
+        self.assertLessEqual(len(re.findall(r"^\s*\{\"", code, flags=re.M)), 8)
 if __name__ == "__main__":
     unittest.main()

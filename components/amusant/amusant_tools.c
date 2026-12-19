@@ -7,6 +7,9 @@
 
 #include <stdio.h>
 #include <string.h>
+#if CONFIG_AMUSANT_IR_PRESETS
+#include "amusant_ir_presets.h"
+#endif
 
 #define ITEM_TEXT_MAX (AMUSANT_TOOLS_LINE_MAX - 2u) /* after the "> " cursor */
 #define MAX_ITEMS AMUSANT_TOOLS_MAX_ITEMS
@@ -18,6 +21,7 @@
 typedef enum {
     A_NONE = 0, A_OPEN_IR, A_EXIT, A_LEARN, A_RECORD, A_HOME, A_SAVE, A_REPLACE, A_TEST, A_DISCARD,
     A_PICK, A_PICK_BACK, A_SEND, A_REMOTE, A_DELETE, A_LIST, A_NO, A_YES, A_CANCEL, A_OK, A_MUSE,
+    A_PRESETS, A_PRESET_PICK, /* CONFIG_AMUSANT_IR_PRESETS: "Add preset" and one table entry (arg = index) */
 } act_t;
 
 typedef amusant_tools_item_t item_t;
@@ -118,6 +122,12 @@ static void result(amusant_tools_t *t, const char *m1, const char *m2, amusant_t
     go(t, AMUSANT_TOOLS_RESULT);
 }
 
+/* The frame awaiting Save is gone; so is the label a preset gave it (a learned frame has none). */
+static void drop_preview(amusant_tools_t *t)
+{
+    t->have_preview = false;
+    t->preview_label[0] = '\0';
+}
 static void refresh_store(amusant_tools_t *t)
 {
     amusant_store_state_t s = AMUSANT_STORE_UNLOADED;
@@ -188,7 +198,7 @@ static void start_learn(amusant_tools_t *t)
     req.arg.learn.timeout_ms = AMUSANT_TOOLS_LEARN_MS;
     req.done = t->port.ir_done;
     req.done_ctx = t->port.ir_done_ctx;
-    t->have_preview = false;
+    drop_preview(t);
     amusant_status_t r = t->port.ir_submit(t->port.ctx, &req);
     if (r == AMUSANT_PENDING) {
         begin_op(t, AMUSANT_TOOLS_OP_LEARN, req.id, LEARN_LIMIT_MS, AMUSANT_TOOLS_IR_LIST);
@@ -233,6 +243,7 @@ static void start_store(amusant_tools_t *t, amusant_store_job_kind_t kind, uint1
     job.remote_allowed = allowed;
     if (kind == AMUSANT_STORE_JOB_SAVE) {
         job.frame = t->preview;
+        copy_trunc(job.label, AMUSANT_STORE_LABEL_MAX, t->preview_label); /* empty: the store's default label */
     }
     amusant_status_t r = t->port.store_submit(t->port.ctx, &job);
     if (r == AMUSANT_PENDING) {
@@ -264,6 +275,9 @@ static void build(amusant_tools_t *t, view_t *v)
             info(v, "No signals");
         }
         item(v, "Learn new", "Learn", A_LEARN, 0);
+#if CONFIG_AMUSANT_IR_PRESETS
+        item(v, "Add preset", "Open", A_PRESETS, 0);
+#endif
         if (t->port.muse_get && t->port.muse_set) {
             item(v, t->port.muse_get(t->port.ctx) ? "Muse: ON" : "Muse: off", "Change", A_MUSE, 0);
         }
@@ -277,6 +291,17 @@ static void build(amusant_tools_t *t, view_t *v)
         v->back = A_HOME;
         break;
     }
+#if CONFIG_AMUSANT_IR_PRESETS
+    case AMUSANT_TOOLS_PRESET_LIST:
+        set_title(v, "PRESETS");
+        info(v, "Pick one:");
+        for (size_t i = 0; i < amusant_preset_count() && i < AMUSANT_PRESET_MAX; i++) {
+            item(v, amusant_preset_get(i)->label, "Pick", A_PRESET_PICK, (uint16_t)i);
+        }
+        item(v, "Back", "Back", A_LIST, 0);
+        v->back = A_LIST;
+        break;
+#endif
     case AMUSANT_TOOLS_LEARNING: {
         set_title(v, "LEARN");
         if (t->cancelling) {
@@ -341,6 +366,15 @@ static void build(amusant_tools_t *t, view_t *v)
             info(v, "the signals");
             info(v, "you allowed?");
             info(v, "(off at boot)");
+#if CONFIG_AMUSANT_IR_PRESETS
+        } else if (t->confirm == AMUSANT_TOOLS_ASK_PRESET) {
+            char name[AMUSANT_TOOLS_LINE_MAX];
+            copy_trunc(name, AMUSANT_TOOLS_LINE_MAX - 1u, t->preview_label);
+            info(v, "Add preset");
+            snprintf(line, sizeof(line), "%s?", name);
+            info(v, line);
+            info(v, "(Muse off)");
+#endif
         } else {
             const amusant_store_entry_t *e = entry(t, t->sel_id);
             char name[AMUSANT_TOOLS_LINE_MAX];
@@ -401,6 +435,28 @@ static void do_act(amusant_tools_t *t, const view_t *v, act_t act, uint16_t arg,
         t->sel_id = arg;
         go(t, AMUSANT_TOOLS_RECORD);
         break;
+#if CONFIG_AMUSANT_IR_PRESETS
+    case A_PRESETS:
+        go(t, AMUSANT_TOOLS_PRESET_LIST);
+        break;
+    case A_PRESET_PICK: {
+        amusant_nec_frame_t f;
+        const amusant_preset_t *p = amusant_preset_get(arg);
+        if (t->op != AMUSANT_TOOLS_OP_NONE) {
+            break;
+        }
+        if (!p || !amusant_preset_frame(arg, &f)) {
+            result(t, "Bad preset", NULL, AMUSANT_TOOLS_PRESET_LIST);
+            break;
+        }
+        t->preview = f; /* the frame waits for the owner's Yes, like a learned one waits for Save */
+        t->have_preview = true;
+        copy_trunc(t->preview_label, AMUSANT_STORE_LABEL_MAX, p->label);
+        t->confirm = AMUSANT_TOOLS_ASK_PRESET;
+        go(t, AMUSANT_TOOLS_CONFIRM);
+        break;
+    }
+#endif
     case A_HOME:
         go(t, AMUSANT_TOOLS_HOME);
         break;
@@ -429,7 +485,7 @@ static void do_act(amusant_tools_t *t, const view_t *v, act_t act, uint16_t arg,
         }
         break;
     case A_DISCARD:
-        t->have_preview = false;
+        drop_preview(t);
         go(t, AMUSANT_TOOLS_IR_LIST);
         break;
     case A_SEND:
@@ -461,6 +517,12 @@ static void do_act(amusant_tools_t *t, const view_t *v, act_t act, uint16_t arg,
         }
         break;
     case A_NO:
+        if (t->confirm == AMUSANT_TOOLS_ASK_PRESET) {
+            drop_preview(t); /* nothing was written */
+            go(t, AMUSANT_TOOLS_PRESET_LIST);
+            t->confirm = AMUSANT_TOOLS_ASK_NONE;
+            break;
+        }
         go(t, t->confirm == AMUSANT_TOOLS_ASK_REPLACE  ? AMUSANT_TOOLS_PREVIEW
               : t->confirm == AMUSANT_TOOLS_ASK_MUSE_ON ? AMUSANT_TOOLS_IR_LIST
                                                         : AMUSANT_TOOLS_RECORD);
@@ -477,6 +539,16 @@ static void do_act(amusant_tools_t *t, const view_t *v, act_t act, uint16_t arg,
             }
             t->confirm = AMUSANT_TOOLS_ASK_NONE;
             go(t, AMUSANT_TOOLS_IR_LIST);
+            break;
+        case AMUSANT_TOOLS_ASK_PRESET:
+            t->confirm = AMUSANT_TOOLS_ASK_NONE;
+            if (!t->have_preview) {
+                go(t, AMUSANT_TOOLS_PRESET_LIST);
+            } else if (t->n_entries >= AMUSANT_STORE_CAPACITY) {
+                go(t, AMUSANT_TOOLS_PICK_REPLACE); /* full: the same replace pick and confirmation as a learned signal */
+            } else {
+                start_store(t, AMUSANT_STORE_JOB_SAVE, 0, false, AMUSANT_TOOLS_PRESET_LIST);
+            }
             break;
         case AMUSANT_TOOLS_ASK_REPLACE:
             if (t->have_preview) {
@@ -517,7 +589,7 @@ static void do_act(amusant_tools_t *t, const view_t *v, act_t act, uint16_t arg,
 bool amusant_tools_key(amusant_tools_t *t, amusant_tools_key_t key)
 {
     if (t->screen == AMUSANT_TOOLS_IR_LIST || t->screen == AMUSANT_TOOLS_RECORD ||
-        t->screen == AMUSANT_TOOLS_PICK_REPLACE || t->screen == AMUSANT_TOOLS_PREVIEW ||
+        t->screen == AMUSANT_TOOLS_PICK_REPLACE || t->screen == AMUSANT_TOOLS_PREVIEW || t->screen == AMUSANT_TOOLS_PRESET_LIST ||
         t->screen == AMUSANT_TOOLS_CONFIRM) {
         refresh_store(t);
     }
@@ -567,6 +639,7 @@ void amusant_tools_ir_result(amusant_tools_t *t, const amusant_reply_t *r)
         if (r->status == AMUSANT_OK && amusant_nec_frame_valid(&r->frame)) {
             t->preview = r->frame;
             t->have_preview = true;
+            t->preview_label[0] = '\0'; /* a learned signal gets the store's default label */
             refresh_store(t);
             go(t, AMUSANT_TOOLS_PREVIEW);
         } else {
@@ -597,6 +670,9 @@ void amusant_tools_store_result(amusant_tools_t *t, const amusant_store_job_resu
     end_op(t);
     refresh_store(t);
     if (res->status != AMUSANT_OK) {
+        if (ret_fail == AMUSANT_TOOLS_PRESET_LIST) {
+            drop_preview(t); /* a failed preset add leaves no pending frame; the owner picks again */
+        }
         result(t, amusant_tools_status_text(AMUSANT_TOOLS_OP_STORE, res->status), NULL, ret_fail);
         return;
     }
@@ -604,7 +680,7 @@ void amusant_tools_store_result(amusant_tools_t *t, const amusant_store_job_resu
     const amusant_store_entry_t *e = entry(t, res->record);
     switch (res->kind) {
     case AMUSANT_STORE_JOB_SAVE:
-        t->have_preview = false;
+        drop_preview(t);
         copy_trunc(line, AMUSANT_TOOLS_LINE_MAX, e ? e->label : "");
         result(t, "Saved as", line, AMUSANT_TOOLS_IR_LIST);
         break;
@@ -629,6 +705,9 @@ void amusant_tools_tick(amusant_tools_t *t)
     }
     amusant_tools_screen_t ret = t->working_return;
     end_op(t);
+    if (ret == AMUSANT_TOOLS_PRESET_LIST) {
+        drop_preview(t);
+    }
     result(t, "No reply", op == AMUSANT_TOOLS_OP_STORE ? "Check list" : NULL, ret);
 }
 
@@ -646,7 +725,7 @@ void amusant_tools_render(amusant_tools_t *t, amusant_tools_text_t *out)
 {
     memset(out, 0, sizeof(*out));
     if (t->screen == AMUSANT_TOOLS_IR_LIST || t->screen == AMUSANT_TOOLS_RECORD ||
-        t->screen == AMUSANT_TOOLS_PICK_REPLACE || t->screen == AMUSANT_TOOLS_PREVIEW ||
+        t->screen == AMUSANT_TOOLS_PICK_REPLACE || t->screen == AMUSANT_TOOLS_PREVIEW || t->screen == AMUSANT_TOOLS_PRESET_LIST ||
         t->screen == AMUSANT_TOOLS_CONFIRM) {
         refresh_store(t);
     }
@@ -687,7 +766,7 @@ uint32_t amusant_tools_close(amusant_tools_t *t)
         t->port.ir_cancel(t->port.ctx, t->op_id); /* the IR service cleans up; its reply is dropped */
     }
     end_op(t); /* a send cannot be stopped once started and a store write completes; their results are dropped */
-    t->have_preview = false;
+    drop_preview(t);
     go(t, AMUSANT_TOOLS_HOME);
     return t->next_id;
 }

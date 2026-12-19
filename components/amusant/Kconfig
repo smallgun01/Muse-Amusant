@@ -72,6 +72,18 @@ menu "Amusant v2 (Jellii Unleashed)"
             prompt and the talk key keep upstream's priority, as for the
             rest of the menu. Works offline; nothing is sent to Muse.
 
+    config AMUSANT_IR_PRESETS
+        bool "Built-in curated IR transmit presets (bench check of the send path)"
+        default n
+        depends on AMUSANT_IR_STORE && AMUSANT_TOOLS
+        help
+            Adds "Add preset" to Tools > IR remote: a fixed, compile-time
+            table of a few NEC signals (a camera-visible test frame and
+            two keys of an openly published code set). The owner picks one,
+            confirms it, and it becomes an ordinary store record whose Muse
+            permission is off. No address or command is entered anywhere,
+            nothing is swept, and no raw timing exists. Only for checking
+            the transmit path on a bench; off: no table, no menu row.
     config AMUSANT_IR_MUSE
         bool "Muse commands ir.list and ir.send (G1 task 6)"
         default n
