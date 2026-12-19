@@ -87,3 +87,48 @@ a v1-pinned SDK via `MUSE_SDK` still cannot run here, their host checks are port
 - v1 `Build-StickS3.ps1` still fails on this workstation's CRLF patch copies (ADR-4 fixed only for v2).
 - Presence-driven hedgehog states (section 3); fonts README hunk; the v1 BLE-forget hunk (upstream has it).
 - IR rail on: separate image, owner approval (E3) at the session.
+
+## 7. Independent builds and tests of this tree (2026-12-19)
+Built from the PR 4 branch tree, not the combined tree of sections 1 to 6. Source SHA `49f0ce7` (`git status` clean; the SDK cache and
+`.cache/v2` are fresh, in a separate worktree; the only reused artifact is the Noto TC font, below). Windows, ESP-IDF v6.0.3
+(`76f5dedd9950a3012fee8fb7d5586df21fc67802`), xtensa-esp-elf-gcc 15.2.0 (crosstool-NG esp-15.2.0_20251204), Python 3.13.15, ccache 4.12.1,
+pinned SDK `6649734181e019e242607db6569e344e70c6f59a`, `dependencies.lock` SHA-256 `88b8e37b76d042bc22aa3c9c4895357bdc2c8e06bb38a19374d13def87747655`.
+Built with `Invoke-AmusantBuildAwake.ps1 -Variant <name>`; no device was touched, nothing was flashed. Attribution: the numbers below
+belong to `49f0ce7`. Later commits of this PR change documentation only; if a firmware input changes later, the build rows for
+the new head are NOT RUN.
+| | `Beta` | `BetaRail` |
+|---|---|---|
+| configure + build | PASS (4,047 s, cold cache) | PASS (1,989 s, warm ccache) |
+| `config_problems` / `link_problems` / `signature_problems` | `[]` / `[]` / `[]` | `[]` / `[]` / `[]` |
+| `CONFIG_AMUSANT_IR_RAIL_ALLOWED` | `n` (not set) | `y` |
+| sdkconfig difference to the other image | none other than the rail line (`# CONFIG_AMUSANT_IR_RAIL_ALLOWED is not set` against `=y`) | same |
+| companion symbols (eleven / hedgehog / TC font / lifecycle) | 6 / 9 / 1 / 1 (also `tts.set=`, `tts.clear` in the image) | 6 / 9 / 1 / 1 (same) |
+| other symbols (amusant / IR / rmt / store / Tools / Muse; WAMR, HID) | 109 / 49 / 48 / 18 / 15 / 20; 0, 0 | same |
+| device guide | 2,841 B (limit 4,096) | 2,841 B |
+| signed app | 3,411,968 B | 3,411,968 B |
+| slot headroom (slot 4,063,232 B) | **651,264 B = 636.0 KiB** (16.0 %; target 512 KiB) | 651,264 B = 636.0 KiB |
+| static memory (`idf.py size`): flash code / flash data / DIRAM | 1,686,868 / 1,542,684 / 169,609 B | 1,686,860 / 1,542,700 / 169,609 B |
+| app SHA-256 | `609a4028eec90eafc79e730ee584ee189b611e35399a34793068dcdd288e3280` | `49ed9f964a392d4a8ef306350908be8f7299aec35f16581e1254d007fce41025` |
+Muse registration (host test, the SDK's cJSON; unchanged by this PR): 2,821 + 548 = 3,369 B, limit 8,192, target 7,168.
+Historical against current: the combined-tree `Beta` (section 4) had the same signed size and headroom (3,411,968 B, 636 KiB) but another
+app SHA-256 and DIRAM (166,846 B). Those came from a different tree (before the reviewed IR core, store and Muse code), so
+the section 4 table is context only; the numbers in this section are the ones for this PR.
+Noto TC font: the generated source was reused from an earlier generated artifact, not regenerated. SHA-256
+`ab0e0fb91e3ba734ad2ffcf05894cbf8924e16fd3a2b8d9a386bf2702cd7d868`, 6,776,006 B, copied into the worktree's `.cache/v2/fonts/`
+and checked against `cjk_tc_font.generated_sha256` / `generated_bytes` in `config/v2/sources.json` (the build refuses any other file; the
+tooling that produced it is the pinned pipeline above: notofonts/noto-cjk commit `f8d157532fbfaeda587e826d4cd5b21a49186f7c`, OTF SHA-256
+`dce08bd4fd91aa8aa76ed8fea4b694c2dfb8550f67871e326843212ddbeb88b4`). The generator `Prepare-NotoTcFont.ps1` was NOT RUN for this PR.
+Tests at this head, with the SDK cache in the Beta/BetaRail patched state (stage-matched): Python `tests/v2` 179 run, 0 failed, 10 skipped (the
+`NOT RUN` build-evidence tests of variants not built in this session); clean clone without any cache: 179 run, 0 failed, 32 skipped; Linux-like
+(`sys.platform` forced to `linux`): 179 run, 0 failed, 51 skipped. Host C: 6 programs PASS with the SDK cache (diag 59,835 checks, IR 93,348, Muse 403,
+store 3,772, Tools 204,264, board rail 108; 0 failures); without the cache `amusant_muse_test` is SKIPPED with its reason, 5 programs PASS.
+`compile_check.py`: PASS against the BetaRail build tree (compile only; it covers the PR 2 and PR 3 sources and seam files, not the companion
+patches, which the full builds compiled and linked).
+Not run: any hardware test of this tree, the lazy-BLE heap A/B, ElevenLabs with a key, an IR transmit or receive. **IR receive is BLOCKED by hardware**
+on the owner's unit (isolation probe, gate record in PR 5); transmit has never been exercised on hardware.
+
+## 8. BetaRail: purpose, limits and safety contract
+- Purpose: a second session image that allows the IR service to switch EXT_5V on for a learn or a send, so future TX presets can be tried. It is `Beta` plus one line (`config/sdkconfig.muse-amusant-v2-rail`).
+- Limits: IR receive is BLOCKED by hardware on the owner's unit (isolation probe); transmit was never exercised on hardware. Bench rule: a bare StickS3 on USB only, nothing on Grove or the Hat bus. It is built only with owner approval and flashed only with a separate owner approval (the owner runs the flash).
+- Contract (AGENTS.md invariant 4): the rail is allowed only in `BetaRail`. `v2_tools.py check_config` rejects `CONFIG_AMUSANT_IR_RAIL_ALLOWED=y` in every variant whose overlay set does not itself turn it on, `Beta` included, and fails a `BetaRail` image that lacks it (`test_rail_allowed_is_rejected_in_every_variant`). The claim, release, retry and fault-latch semantics are PR 2's reviewed code (`amusant_ir_esp.c`, seam 0002, `tests/v2/board_rail_test.c`); this PR adds no rail code.
+- Dropping it: `BetaRail`, its overlay and its manifest entry can be removed without affecting `Beta`.
