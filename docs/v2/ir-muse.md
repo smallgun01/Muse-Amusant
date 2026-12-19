@@ -126,9 +126,16 @@ DMA reference 29,523 B (G0, Link up idle): static DIRAM +1,068 B takes it to abo
 4. Tools strings stay English only (G2 captions deferred).
 
 ## 9. Independent PR 3 build and tests (branch tree, restacked on `main`), 2026-12-19
+**Build evidence scope.** The IrTools and IrMuse full firmware builds below are VERIFIED at `5a9bf7e` only
+(local, branch tree). At the current head `d290164` (and any later documentation-only commit) the full
+firmware build is **NOT RUN**: `d290164` changed `amusant_store.c` after that build and neither variant was
+rebuilt. The only firmware change since `5a9bf7e` is the ISO C `bounded_len` helper in `amusant_store.c`;
+`compile_check.py` PASS at `d290164`, host C tests PASS (Linux CI and Windows). The size, SHA-256 and symbol
+rows in this section describe `5a9bf7e`, not `d290164`.
+
 Builds of this PR's own tree after the restack on `main` @ `0c76f18` (PR 2 merged), at `5a9bf7e`.
-The head adds only documentation and a `compile_check.py` include path on top of it (the firmware
-sources are those of `5a9bf7e`). Clean environment: a separate git worktree with its own empty
+The later commits add documentation, a `compile_check.py` include path and the `amusant_store.c` change
+above. Clean environment: a separate git worktree with its own empty
 `.cache/v2`, the pinned SDK fetched there (tree guard PASS: HEAD + 6 seam patches, nothing else;
 0001 to 0006 applied in order; 0004 to 0006 are unchanged by PR 2's review of 0002 and touch other
 files). ccache on. No device access, nothing flashed. Author: Kiro session, **not an independent
@@ -165,7 +172,7 @@ superseded by the row above. Diag, IrOn, FeatureOff and Upstream were not rebuil
 
 Post-build change (Linux CI fix, after `89f4460`): `amusant_store.c` replaced the POSIX `strnlen` (not declared by
 glibc under `-std=c11`) with an ISO C `memchr` helper of the same semantics, used by `amusant_store_label_valid`
-and the record encode/decode. The builds above are of the pre-fix SHA `5a9bf7e` and were not repeated; the changed
+and the record encode/decode. The builds above are of the pre-fix SHA `5a9bf7e`; the full firmware build at `d290164` is NOT RUN. The changed
 file passed `scripts/v2/compile_check.py` (target compiler, real build flags) and the host C tests. A new static test
 (`HostCPortabilityTests`) rejects POSIX-only string functions in host-compiled C.
 
