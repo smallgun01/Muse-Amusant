@@ -29,7 +29,7 @@ v2 work ("Jellii Unleashed", experimental, in progress). Details and evidence:
    (`CONFIG_AMUSANT_IR_RAIL_ALLOWED` stays `n`) and is released on every path (success, error, timeout, cancel).
    A release that fails keeps the claim (the rail may still be on), latches the rail fault (no new claim until reboot) and
    is retried; the claim is dropped only after the boost is confirmed off (`tests/v2/board_rail_test.c`).
-   (The board lock and the rail code arrive in PR 2: `amusant_ir_esp.c` and seam 0002. No variant in PR 2 allows the rail.
+   (The board lock and the rail code arrive in PR 2: `amusant_ir_esp.c` and seam 0002. No variant in PR 2 or PR 3 allows the rail.
    `v2_tools.py check_config` rejects `CONFIG_AMUSANT_IR_RAIL_ALLOWED=y` in every declared variant: in a variant whose overlay
    turns `CONFIG_AMUSANT_IR` on, also through the must-stay-off list it derives from that overlay (the rail and the IRAM RMT
    options); in every other variant through its exact Amusant symbol set. `test_rail_allowed_is_rejected_in_every_variant`.)

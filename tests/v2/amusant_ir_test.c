@@ -15,6 +15,7 @@
 #include "amusant_lease.h"
 #include "amusant_records.h"
 #include "amusant_nec.h"
+#include "amusant_tools.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -1402,6 +1403,134 @@ static void test_record_table_pairs_function_and_context(void)
     CHECK(lk.held == 0);
 }
 
+/* ======================================================================= per-learn summary (rx3) */
+
+/* The rx2 summary was printed from the bench word's reply only, so a learn started from the Tools menu (the owner's
+ * path on the device) never printed it. Now the IR service calls the rx_summary hook once per learn, whatever the
+ * source, after everything was released, without the decoded frame. Driven here through the real Tools UI, the
+ * real broker and the real IR service; only the hardware port is fake. */
+typedef struct {
+    int calls;
+    amusant_status_t last;
+    uint16_t rejected;
+    bool frame_seen, released;
+} sum_rec_t;
+static sum_rec_t g_sum;
+
+static void rec_summary(void *ctx, const amusant_ir_learn_result_t *res)
+{
+    fake_hw_t *h = ctx;
+    g_sum.released = !h->rx_is_open && !h->rail_on && !h->amp_excluded;
+    g_sum.calls++;
+    g_sum.last = res->status;
+    g_sum.rejected = res->rejected;
+    g_sum.frame_seen = g_sum.frame_seen || res->frame.address || res->frame.command;
+}
+
+typedef struct {
+    brig_t t;
+    amusant_tools_t tools;
+    uint32_t next_id;
+} ui_rig_t;
+
+static amusant_status_t ui_submit(void *ctx, const amusant_request_t *req)
+{
+    return amusant_broker_submit(&((ui_rig_t *)ctx)->t.b, req);
+}
+static amusant_status_t ui_cancel(void *ctx, uint32_t id)
+{
+    return amusant_broker_cancel(&((ui_rig_t *)ctx)->t.b, id);
+}
+static amusant_status_t ui_store_submit(void *ctx, const amusant_store_job_t *job)
+{
+    (void)ctx;
+    (void)job;
+    return AMUSANT_BUSY; /* never asked: the list below reports a loaded, empty store */
+}
+static size_t ui_list(void *ctx, amusant_store_entry_t *out, size_t cap, amusant_store_state_t *state)
+{
+    (void)ctx;
+    (void)out;
+    (void)cap;
+    *state = AMUSANT_STORE_READY;
+    return 0;
+}
+static uint32_t ui_now(void *ctx)
+{
+    return ((ui_rig_t *)ctx)->t.rig.hw.now;
+}
+static void ui_done(void *ctx, const amusant_reply_t *r)
+{
+    amusant_tools_ir_result(&((ui_rig_t *)ctx)->tools, r);
+}
+
+/* Tools opened from the menu, IR remote, Learn new: as the owner does it on the device. */
+static void ui_start_learn(ui_rig_t *u)
+{
+    const amusant_tools_port_t port = {.ir_submit = ui_submit, .ir_cancel = ui_cancel, .store_submit = ui_store_submit,
+                                       .store_list = ui_list, .now_ms = ui_now, .ir_done = ui_done, .ir_done_ctx = u,
+                                       .ctx = u};
+    amusant_tools_open(&u->tools, &port, u->next_id);
+    u->next_id += 50;
+    CHECK(u->tools.screen == AMUSANT_TOOLS_HOME);
+    CHECK(amusant_tools_key(&u->tools, AMUSANT_TOOLS_KEY_SELECT)); /* IR remote */
+    CHECK(u->tools.screen == AMUSANT_TOOLS_IR_LIST);
+    u->tools.cursor = 0;
+    CHECK(amusant_tools_key(&u->tools, AMUSANT_TOOLS_KEY_SELECT)); /* Learn new */
+    CHECK(u->tools.screen == AMUSANT_TOOLS_LEARNING);
+}
+
+static void test_summary_once_per_learn_from_the_ui(void)
+{
+    static ui_rig_t u; /* large: off the stack */
+    memset(&u, 0, sizeof(u));
+    memset(&g_sum, 0, sizeof(g_sum));
+    brig_init(&u.t, false);
+    u.t.rig.ir.port.rx_summary = rec_summary;
+    u.next_id = 1;
+    /* 1. a frame */
+    ui_start_learn(&u);
+    CHECK(amusant_broker_step(&u.t.b, NULL)); /* learn started */
+    CHECK(g_sum.calls == 0);                  /* nothing before the learn ends */
+    script(&u.t.rig.hw, g_vendor_words, 34);
+    drain(&u.t);
+    CHECK(g_sum.calls == 1 && g_sum.last == AMUSANT_OK && g_sum.released && !g_sum.frame_seen);
+    CHECK(u.tools.screen == AMUSANT_TOOLS_PREVIEW);
+    /* 2. noise only, then the 10 s timeout */
+    ui_start_learn(&u);
+    script(&u.t.rig.hw, g_noise_words, 5);
+    script(&u.t.rig.hw, g_noise_words, 5);
+    drain(&u.t);
+    CHECK(g_sum.calls == 2 && g_sum.last == AMUSANT_TIMEOUT && g_sum.rejected == 2 && g_sum.released);
+    /* 3. the owner cancels from the screen */
+    ui_start_learn(&u);
+    CHECK(amusant_broker_step(&u.t.b, NULL));
+    CHECK(amusant_tools_key(&u.tools, AMUSANT_TOOLS_KEY_SELECT)); /* Cancel */
+    drain(&u.t);
+    CHECK(g_sum.calls == 3 && g_sum.last == AMUSANT_CANCELLED && g_sum.released);
+    /* 4. the start fails (EXT_5V refused): still exactly one summary */
+    u.t.rig.hw.fail_at = F_RAIL;
+    u.t.rig.hw.fail_status = AMUSANT_DENIED;
+    ui_start_learn(&u);
+    drain(&u.t);
+    CHECK(g_sum.calls == 4 && g_sum.last == AMUSANT_DENIED && g_sum.released);
+    u.t.rig.hw.fail_at = F_NONE;
+    /* 5. a send is not a learn: no summary; 6. a bench-word learn: one */
+    u.t.rig.hw.now += AMUSANT_IR_MIN_INTERVAL_MS;
+    amusant_request_t s = req_send(&u.t, 400, AMUSANT_SRC_BENCH);
+    CHECK(amusant_broker_submit(&u.t.b, &s) == AMUSANT_PENDING);
+    drain(&u.t);
+    CHECK(g_sum.calls == 4 && u.t.log.last[400] == AMUSANT_SENT);
+    amusant_request_t l = req_learn(&u.t, 401);
+    l.source = AMUSANT_SRC_BENCH;
+    CHECK(amusant_broker_submit(&u.t.b, &l) == AMUSANT_PENDING);
+    CHECK(amusant_broker_step(&u.t.b, NULL));
+    script(&u.t.rig.hw, g_vendor_words, 34);
+    drain(&u.t);
+    CHECK(g_sum.calls == 5 && g_sum.last == AMUSANT_OK && u.t.log.replies[401] == 1);
+    check_released(&u.t.rig);
+}
+
 static void test_sizes_are_bounded(void)
 {
     /* Fixed-size state, no allocation anywhere in the pure core. */
@@ -1434,6 +1563,7 @@ int main(void)
     RUN(test_leases);
     RUN(test_rx_hardware_shapes);
     RUN(test_rx_diag_hook);
+    RUN(test_summary_once_per_learn_from_the_ui);
     RUN(test_learn_happy_path);
     RUN(test_learn_terminal_paths);
     RUN(test_failure_injection);
@@ -1447,7 +1577,7 @@ int main(void)
     RUN(test_broker_release_retry_and_locked_active_clear);
     RUN(test_record_table_pairs_function_and_context);
     RUN(test_sizes_are_bounded);
-    /* the count is counted, not typed: 18 at c913362, 22 with the round 1 tests */
+    /* the count is counted, not typed */
     printf("amusant_ir_test: %d test functions, %d checks, %d failures\n", g_tests, g_checks, g_failures);
     return g_failures ? 1 : 0;
 }
