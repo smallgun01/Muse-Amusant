@@ -1,5 +1,5 @@
 # Jellii Unleashed (Amusant v2): G1 task 4 build and size report (IR off / IR on)
-> **Status of this document in the PR stack (PR 2).** The build numbers below come from builds of the combined development tree, taken before the tree was split into stacked PRs (image SHA-256 values are in section 2). Builds of this PR's own tree (variants `Diag` and `IrOn`) are NOT RUN; run them with the commands in section 1. Nothing here was measured on a device: the runtime items in sections 6 and 8 are NOT RUN, and IR receive is BLOCKED (hardware), see `ir-service.md` section 13.
+> **Status of this document in the PR stack (PR 2).** The build numbers below come from builds of the combined development tree, taken before the tree was split into stacked PRs (image SHA-256 values are in section 2). Builds of this PR's own tree (variants `Diag` and `IrOn`) are recorded in section 9 (VERIFIED, local, no device). Nothing here was measured on a device: the runtime items in sections 6 and 8 are NOT RUN, and IR receive is BLOCKED (hardware), see `ir-service.md` section 13.
 
 Task 4 of `.kiro/specs/jellii-unleashed/tasks.md`. Recorded 2026-12-15
 (workstation clock, +08:00). Author: Kiro implementation session; **not an
@@ -171,3 +171,54 @@ under test is the real code):
   reasoning in section 4).
 - Optional size work if flash gets tight later: none needed now (1,724 KiB
   free).
+
+## 9. Independent PR 2 build (branch tree), 2026-12-19
+Builds of the PR 2 branch itself (head `013d513`, on top of pushed `80e93c1`; the two commits after
+`80e93c1` change only `docs/v2/ir-service.md` and `scripts/v2/Invoke-AmusantBuildAwake.ps1`, so
+the firmware sources are those of `80e93c1`). Clean environment: a separate git worktree with its
+own empty `.cache/v2`, SDK fetched and pinned there (tree guard PASS: HEAD + 3 seam patches,
+nothing else), ccache on. No device access, nothing flashed. Author: Kiro session, **not an
+independent human review**; the commands below reproduce it.
+
+```powershell
+Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue
+. C:\esp\v6.0.3\esp-idf\export.ps1
+.\scripts\v2\Invoke-AmusantBuildAwake.ps1 -Variant Diag     # wraps Build-AmusantV2.ps1; log in .cache/v2/evidence/
+.\scripts\v2\Invoke-AmusantBuildAwake.ps1 -Variant IrOn
+```
+
+| Item | Diag (IR off) | IrOn (IR on) | Label |
+|---|---|---|---|
+| Build git SHA (`build-info.txt` `repo_head`, tracked changes none) | `013d513` | `013d513` | VERIFIED |
+| CMake configure / build | PASS (`Configuring done`, 2,369 build steps, no CMake error) | PASS (`Configuring done`, 2,376 steps, no CMake error) | VERIFIED |
+| `report check` | PASS | PASS | VERIFIED |
+| `config_problems` | `[]` | `[]` | VERIFIED |
+| `link_problems` / `signature_problems` | `[]` / `[]` | `[]` / `[]` | VERIFIED |
+| `bin_contains_amusant_ir_word` | false | **true** | VERIFIED |
+| `CONFIG_AMUSANT_IR_RAIL_ALLOWED` (build `sdkconfig`) | absent | `# ... is not set` (summary: `n`; not `y`) | VERIFIED |
+| `CONFIG_AMUSANT_IR` / `_BENCH` | `n` / absent | `y` / `y` | VERIFIED |
+| Symbol counts (amusant / amusant_ir / rmt) | 5 / 0 / 0 | 51 / 44 / 48 | VERIFIED |
+| Register-then-link order | RMT driver not linked | `amusant_ir_esp.c.obj` and RMT driver symbols in the link map; no missing-target error in the configure log | VERIFIED (IrOn map); Diag by `rmt` count 0 |
+| Signed app size | 2,297,856 B | 2,363,392 B | VERIFIED |
+| Slot headroom (slot 4,063,232 B; target >= 512 KiB) | 1,724 KiB (43.4 %) | 1,660 KiB (41.8 %) | VERIFIED |
+| Signature block (CRC, digest, 4 KiB aligned) | ok | ok | VERIFIED |
+| App SHA-256 | `0f8ae8eb366da68b60cec63f02f43e2b1eb019886a3b996ab5e2f7922aed1643` | `81b4178ba216af4b618eafc8c16fd3171b51105f4879f7c6d0348c456e3ce4dc` | VERIFIED |
+| `dependencies.lock` LF SHA-256 | `88b8e37b...747655` (unchanged) | same | VERIFIED |
+| Compiler warnings in `components/amusant/`, seam files | 0 | 0 | VERIFIED |
+| ESP-IDF | v6.0.3, commit `76f5dedd9950a3012fee8fb7d5586df21fc67802` | same | VERIFIED |
+| Toolchain | `xtensa-esp-elf-gcc` esp-15.2.0_20251204 (15.2.0), Python 3.13.15, ccache 4.12.1 | same | VERIFIED |
+| Build time | 4,010 s (cold: first configure of the fresh cache) | 2,097 s | VERIFIED |
+
+The Diag image differs from the section 2 numbers (combined tree, earlier SHA); section 2 stays as
+a historical record of that tree. FeatureOff and Upstream were not rebuilt (NOT RUN).
+
+Tests on the same tree and cache (stage-matched):
+
+| Test | Command | Result |
+|---|---|---|
+| Python suite | `python -m unittest discover -s tests/v2 -p "test_*.py" -v` | PASS: 125 tests, 4 skipped (FeatureOff and Upstream evidence NOT RUN); `test_cache_is_in_a_clean_variant_state` passes |
+| Host C tests | `powershell -NoProfile`, then `$env:PATH = "C:\tools\winlibs-mingw64\mingw64\bin;" + $env:PATH; python tests/v2/run_host_c_tests.py` | PASS: gcc 16.2.0; `amusant_diag_test` 10 functions, 59,835 checks; `amusant_ir_test` 22 functions, 93,264 checks; `board_rail_test` 4 functions, 108 checks; 0 failures |
+| Compile check | `python scripts/v2/compile_check.py` | PASS (compiled only; not linked, sized or run) |
+
+NOT RUN after this section: every device behaviour (RAM at runtime, IR receive, power), FeatureOff
+and Upstream builds, builds on a second machine.
