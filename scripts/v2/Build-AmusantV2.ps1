@@ -156,7 +156,7 @@ foreach ($p in $manifest.seam_patches) {
     $sha = (Invoke-Tool python $tools lf $src $lf | Out-String).Trim()
     if ($LASTEXITCODE -ne 0) { throw "Unable to normalize $($p.file)" }
     if ($sha -ne $p.sha256_lf) { throw "Seam patch $($p.file) SHA-256 (LF) $sha does not match the manifest $($p.sha256_lf)." }
-    $patches += [pscustomobject]@{ File = $p.file; Lf = $lf; Applied = $false; Sha = $sha }
+    $patches += [pscustomobject]@{ File = $p.file; Lf = $lf; Applied = $false; Sha = $sha; Group = $(if ($p.group) { $p.group } else { "seam" }) }
 }
 
 $overlaySrc = Join-Path $repoRoot ($manifest.overlay_component.source -replace "/", "\")
@@ -167,9 +167,12 @@ if ((Test-Path $overlayDst) -and -not (Test-Path $marker)) {
     throw "$overlayDst exists but was not created by this script; not touching it."
 }
 
-# How many leading patches this variant wants: none (Upstream) or the whole series.
+# How many leading patches this variant wants: none (Upstream), the seam group, or seam + companion.
 $wanted = 0
-if ($variantSpec.seam_patches) { $wanted = $patches.Count }
+if ($variantSpec.seam_patches) {
+    $wanted = @($patches | Where-Object { $_.Group -eq "seam" }).Count
+    if ($variantSpec.companion_patches) { $wanted = $patches.Count }
+}
 # Which leading seam patches are applied: the checkout must equal HEAD plus exactly the
 # first k patches (content compare, v2_tools.py applied-prefix). Stacked patches that touch
 # the same file cannot be detected one by one with `git apply --reverse --check`.
@@ -219,6 +222,19 @@ if ($variantSpec.overlay_component) {
     Copy-Item -LiteralPath $overlaySrc -Destination $overlayDst -Recurse
     Set-Content -LiteralPath $marker -Value "Materialized from $($manifest.overlay_component.source) by scripts/v2/Build-AmusantV2.ps1" -Encoding ascii
     Write-Host "Materialized $($manifest.overlay_component.source) -> $($manifest.overlay_component.destination)"
+    if ($variantSpec.cjk_tc_font) {
+        # The generated Noto TC font source is not committed: it comes from Prepare-NotoTcFont.ps1.
+        $fontSrc = Join-Path $repoRoot ($manifest.cjk_tc_font.generated_source -replace "/", "\")
+        if (-not (Test-Path -LiteralPath $fontSrc)) { throw "Missing $($manifest.cjk_tc_font.generated_source); run $($manifest.cjk_tc_font.script) first (needs the owner's approval: it installs Node.js, lv_font_conv and fonttools into .cache)." }
+        # The font is a generated, git-ignored artifact: only the exact bytes the manifest pins are staged.
+        $fontSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $fontSrc).Hash.ToLowerInvariant()
+        if ($fontSha -ne $manifest.cjk_tc_font.generated_sha256) { throw "$($manifest.cjk_tc_font.generated_source) SHA-256 $fontSha does not match the manifest $($manifest.cjk_tc_font.generated_sha256); refusing to stage it." }
+        if ((Get-Item -LiteralPath $fontSrc).Length -ne [int64]$manifest.cjk_tc_font.generated_bytes) { throw "$($manifest.cjk_tc_font.generated_source) size does not match the manifest; refusing to stage it." }
+        $fontDst = Join-Path $overlayDst ($manifest.cjk_tc_font.overlay_destination -replace "/", "\")
+        New-Item -ItemType Directory -Force -Path (Split-Path $fontDst) | Out-Null
+        Copy-Item -LiteralPath $fontSrc -Destination $fontDst -Force
+        Write-Host "Staged the generated Noto TC font into the overlay ($($manifest.cjk_tc_font.overlay_destination))"
+    }
 }
 Invoke-Git diff --check
 if ($LASTEXITCODE -ne 0) { throw "Seam patches produced whitespace errors." }
@@ -243,6 +259,7 @@ foreach ($d in $defaults) {
 # Kconfig-relevant inputs besides the defaults: the overlay's Kconfig, the seam patches, the lock.
 $fpLines += "overlay_kconfig=$((Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $overlaySrc 'Kconfig')).Hash)"
 foreach ($p in $patches) { $fpLines += "seam $($p.File)=$($p.Sha)" }
+if ($variantSpec.cjk_tc_font) { $fpLines += "tc_font=$((Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $repoRoot ($manifest.cjk_tc_font.generated_source -replace '/', '\'))).Hash)" }
 $repoLockFp = Join-Path $repoRoot "config\v2\dependencies.lock"
 if (Test-Path $repoLockFp) { $fpLines += "lock=$((Get-FileHash -Algorithm SHA256 -LiteralPath $repoLockFp).Hash)" }
 $fingerprint = $fpLines -join "`n"

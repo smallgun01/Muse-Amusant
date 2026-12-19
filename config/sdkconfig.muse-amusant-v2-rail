@@ -1,0 +1,5 @@
+# Amusant v2 (Jellii Unleashed): IR rail overlay, applied last for the BetaRail build
+# variant (the second image of the combined gate session). It is the Beta image plus
+# one switch: the IR service may turn EXT_5V on for a learn or a send. Owner approval E3
+# is required to build and, separately, to flash it. Bare StickS3 on USB only.
+CONFIG_AMUSANT_IR_RAIL_ALLOWED=y

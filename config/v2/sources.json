@@ -82,7 +82,47 @@
         "config/sdkconfig.muse-amusant-v2-tools",
         "config/sdkconfig.muse-amusant-v2-muse"
       ]
+    },
+    "Beta": {
+      "description": "IrMuse plus the ported v1 companion patches (task 10): lazy BLE, Noto TC captions, optional ElevenLabs speech, hedgehog avatar, speaking/error lifecycle. EXT_5V rail NOT allowed; MUSE_REALTIME_VOICE not set",
+      "overlay_component": true,
+      "seam_patches": true,
+      "companion_patches": true,
+      "cjk_tc_font": true,
+      "extra_defaults": [
+        "config/sdkconfig.muse-amusant-v2",
+        "config/sdkconfig.muse-amusant-v2-diag",
+        "config/sdkconfig.muse-amusant-v2-ir",
+        "config/sdkconfig.muse-amusant-v2-tools",
+        "config/sdkconfig.muse-amusant-v2-muse",
+        "config/sdkconfig.muse-amusant-v2-companion"
+      ]
+    },
+    "BetaRail": {
+      "description": "Beta plus CONFIG_AMUSANT_IR_RAIL_ALLOWED=y: the second image of the combined gate session (IR learn/send may switch EXT_5V on; bare StickS3 on USB only; flash only after separate owner approval)",
+      "overlay_component": true,
+      "seam_patches": true,
+      "companion_patches": true,
+      "cjk_tc_font": true,
+      "extra_defaults": [
+        "config/sdkconfig.muse-amusant-v2",
+        "config/sdkconfig.muse-amusant-v2-diag",
+        "config/sdkconfig.muse-amusant-v2-ir",
+        "config/sdkconfig.muse-amusant-v2-tools",
+        "config/sdkconfig.muse-amusant-v2-muse",
+        "config/sdkconfig.muse-amusant-v2-companion",
+        "config/sdkconfig.muse-amusant-v2-rail"
+      ]
     }
+  },
+  "cjk_tc_font": {
+    "generated_source": ".cache/v2/fonts/muse_font_cjk_tc_16.c",
+    "overlay_destination": "fonts/muse_font_cjk_tc_16.c",
+    "script": "scripts/v2/Prepare-NotoTcFont.ps1",
+    "license": "licenses/NotoSansCJKtc-OFL.txt",
+    "generated_sha256": "ab0e0fb91e3ba734ad2ffcf05894cbf8924e16fd3a2b8d9a386bf2702cd7d868",
+    "generated_bytes": 6776006,
+    "source": "Noto Sans CJK TC Regular, notofonts/noto-cjk commit f8d157532fbfaeda587e826d4cd5b21a49186f7c, OTF SHA-256 dce08bd4fd91aa8aa76ed8fea4b694c2dfb8550f67871e326843212ddbeb88b4 (the v1 pin; scripts/fonts/*.py and lv_font_conv 1.5.3 unchanged)"
   },
   "overlay_component": {
     "source": "components/amusant",
@@ -113,6 +153,31 @@
     {
       "file": "patches/v2/0006-amusant-muse-commands-seam.patch",
       "sha256_lf": "e67c41d6ad85a1d26e6f8cbbfb75b010529f5efd1b6a024afa6954e47cf908dc"
+    },
+    {
+      "group": "companion",
+      "file": "patches/v2/0007-amusant-companion-lazy-ble.patch",
+      "sha256_lf": "b4f0588ca249316de5cc075c06d7b37d741f406e21417e685575ef2237861937"
+    },
+    {
+      "group": "companion",
+      "file": "patches/v2/0008-amusant-companion-noto-tc.patch",
+      "sha256_lf": "0413f52ad5d8fe8d9a5ebaeb5dd358c18ac38cbd5ad497e8bc4615c40e7f254d"
+    },
+    {
+      "group": "companion",
+      "file": "patches/v2/0009-amusant-companion-elevenlabs.patch",
+      "sha256_lf": "100fb6be70d02be209daafbafd1da775e560cd06ce80338ac3b787a245ec2dbd"
+    },
+    {
+      "group": "companion",
+      "file": "patches/v2/0010-amusant-companion-hedgehog.patch",
+      "sha256_lf": "c52abba7deb5ce081e1f644744333dfabec9ab3c27b8c2e7cb8dcb0baf00f7ca"
+    },
+    {
+      "group": "companion",
+      "file": "patches/v2/0011-amusant-companion-lifecycle.patch",
+      "sha256_lf": "89df983bd0d96d67d9306222022b6060494f14aa9df02db51bed33229e37e14a"
     }
   ]
 }
