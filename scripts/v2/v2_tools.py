@@ -36,10 +36,11 @@ SIG_VERSION_RSA = 0x02
 # 2 reserved, image_digest[32], RSA-3072 key (776), signature[384], block_crc, 16 padding = 1216 B.
 SIG_DIGEST_OFF = 4
 SIG_CRC_OFF = 1196
-REPORT_SCHEMA = 7  # 2: signature CRC/digest checks; 3: rmt / amusant_ir symbol counts and the amusant.ir word (IR core);
+REPORT_SCHEMA = 8  # 2: signature CRC/digest checks; 3: rmt / amusant_ir symbol counts and the amusant.ir word (IR core);
                    # 4: store / tools symbol counts; 5: Muse command counts and words, device guide size;
                    # 6: companion symbol counts and the tts provisioning words;
                    # 7: curated transmit preset symbol count (CONFIG_AMUSANT_IR_PRESETS)
+                   # 8: raw IR dump symbol count (CONFIG_AMUSANT_IR_RAW_DUMP)
 
 
 # --------------------------------------------------------------------------- patches
@@ -389,6 +390,8 @@ SYMBOL_PATTERNS = {
     "amusant_tools": re.compile(r"^amusant_tools_"),
     # The curated transmit presets (table and accessors) link only with CONFIG_AMUSANT_IR_PRESETS.
     "amusant_presets": re.compile(r"^amusant_preset_"),
+    # The raw IR timing dump (formatter, session, broker action hook) links only with CONFIG_AMUSANT_IR_RAW_DUMP.
+    "amusant_ir_dump": re.compile(r"^amusant_ir_(dump_|set_dump_)"),
     # The Muse command core, its cJSON adapter and its ESP binding link only with CONFIG_AMUSANT_IR_MUSE.
     "amusant_muse": re.compile(r"^amusant_muse_"),
     # The ported companion patches. Each links only with its gate (companion variants only).
@@ -468,6 +471,13 @@ def link_problems(variant: str, counts: dict[str, int] | None, has_diag_word: bo
                 problems.append(f"{variant} build links no preset symbol (gate on)")
         elif counts["amusant_presets"]:
             problems.append(f"{variant} build links {counts['amusant_presets']} preset symbols (gate off must link none)")
+    # The raw dump code only with its gate (schema 8); checked whenever the count is present.
+    if "amusant_ir_dump" in counts:
+        if "CONFIG_AMUSANT_IR_RAW_DUMP" in symbols:
+            if not counts["amusant_ir_dump"]:
+                problems.append(f"{variant} build links no raw dump symbol (gate on)")
+        elif counts["amusant_ir_dump"]:
+            problems.append(f"{variant} build links {counts['amusant_ir_dump']} raw dump symbols (gate off must link none)")
     # The Muse command code and the two registered command names only with the Muse gate (schema 5).
     if "amusant_muse" in counts or has_muse_words is not None:
         if "CONFIG_AMUSANT_IR_MUSE" in symbols:
@@ -555,7 +565,7 @@ def cmd_report(args) -> int:
             "CONFIG_HOMEHUB_OTA_ENABLED", "CONFIG_CAPABILITIES_REGISTRY",
             "CONFIG_MUSE_WASM_APPS", "CONFIG_MUSE_GADGET_BLE_HID", "CONFIG_MUSE_BMI270_DRIVER",
 "CONFIG_MUSE_APP_VIEW", "CONFIG_AMUSANT", "CONFIG_AMUSANT_DIAG", "CONFIG_AMUSANT_IR", "CONFIG_AMUSANT_IR_BENCH",
-            "CONFIG_AMUSANT_IR_STORE", "CONFIG_AMUSANT_TOOLS", "CONFIG_AMUSANT_IR_PRESETS", "CONFIG_AMUSANT_IR_MUSE", "CONFIG_MUSE_DEVICE_GUIDE",
+            "CONFIG_AMUSANT_IR_STORE", "CONFIG_AMUSANT_TOOLS", "CONFIG_AMUSANT_IR_PRESETS", "CONFIG_AMUSANT_IR_RAW_DUMP", "CONFIG_AMUSANT_IR_MUSE", "CONFIG_MUSE_DEVICE_GUIDE",
             "CONFIG_AMUSANT_COMPANION", "CONFIG_AMUSANT_COMPANION_LAZY_BLE", "CONFIG_AMUSANT_COMPANION_HEDGEHOG",
             "CONFIG_AMUSANT_COMPANION_CJK_TC", "CONFIG_AMUSANT_COMPANION_ELEVENLABS",
             "CONFIG_AMUSANT_COMPANION_LIFECYCLE", "CONFIG_MUSE_CJK_FONT", "CONFIG_MUSE_CJK_FONT_NOTO",

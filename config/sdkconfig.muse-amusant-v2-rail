@@ -6,3 +6,5 @@ CONFIG_AMUSANT_IR_RAIL_ALLOWED=y
 # Curated transmit presets (docs/v2/ir-tx-presets.md): the BetaRail image is the only one that can transmit, so it is the
 # only one that offers them (Beta cannot reach the rail). scripts/v2/v2_tools.py derives the variant's symbol set from here.
 CONFIG_AMUSANT_IR_PRESETS=y
+# Raw IR timing dump (docs/v2/ir-raw-dump.md): wired bench word for capturing full remote frames; BetaRail only (needs the rail).
+CONFIG_AMUSANT_IR_RAW_DUMP=y

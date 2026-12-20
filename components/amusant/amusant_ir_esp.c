@@ -21,6 +21,10 @@
 #if CONFIG_AMUSANT_IR_BENCH
 #include "amusant_ir_bench.h"
 #endif
+#if CONFIG_AMUSANT_IR_RAW_DUMP
+#include <stdio.h>
+#include "amusant_ir_dump.h"
+#endif
 #include "driver/gpio.h"
 #include "driver/rmt_encoder.h"
 #include "driver/rmt_rx.h"
@@ -89,6 +93,16 @@ static rmt_symbol_word_t *s_rx_buf, *s_tx_buf;
 static bool s_rx_enabled, s_tx_enabled;
 static volatile bool s_rx_done;
 static volatile size_t s_rx_n;
+/* Receive buffer size in symbols of the open channel: AMUSANT_IR_RX_MAX_WORDS for a learn, AMUSANT_IR_DUMP_RX_WORDS for
+ * the raw dump (set by the open that allocated s_rx_buf). */
+static size_t s_rx_cap = AMUSANT_IR_RX_MAX_WORDS;
+#if CONFIG_AMUSANT_IR_RAW_DUMP
+/* Raw dump: one stashed capture and one chunk line, allocated by port_rx_open_dump, freed by port_rx_close. */
+static uint32_t *s_dump_words;
+static char *s_dump_line;
+static size_t s_dump_n;
+static uint32_t s_dump_t_ms;
+#endif
 /* esp_timer time at which the current transaction's EXT_5V claim succeeded; 0: no claim. The settles count from it. */
 static int64_t s_rail_on_us;
 /* Internal pull-up on the IR receiver output pin (GPIO42). The VSOP38338 output reaches the pad through a 10 k / 20 k
@@ -296,6 +310,14 @@ static void port_rx_close(void *ctx)
     }
     heap_caps_free(s_rx_buf);
     s_rx_buf = NULL;
+#if CONFIG_AMUSANT_IR_RAW_DUMP
+    heap_caps_free(s_dump_words);
+    heap_caps_free(s_dump_line);
+    s_dump_words = NULL;
+    s_dump_line = NULL;
+    s_dump_n = 0;
+#endif
+    s_rx_cap = AMUSANT_IR_RX_MAX_WORDS;
     s_rx_done = false;
     s_rx_n = 0;
 }
@@ -315,7 +337,7 @@ static esp_err_t rx_settle(void)
         s_rail_on_us = esp_timer_get_time(); /* not expected (the claim comes first): settle from now */
     }
     const int64_t until = s_rail_on_us + (int64_t)AMUSANT_IR_RX_SETTLE_MS * 1000;
-    const size_t bytes = AMUSANT_IR_RX_MAX_WORDS * sizeof(rmt_symbol_word_t);
+    const size_t bytes = s_rx_cap * sizeof(rmt_symbol_word_t);
 #if CONFIG_AMUSANT_IR_BENCH
     unsigned next = 0;
 #endif
@@ -330,7 +352,7 @@ static esp_err_t rx_settle(void)
 #endif
         if (s_rx_done) {
 #if CONFIG_AMUSANT_IR_BENCH
-            size_t n = s_rx_n > AMUSANT_IR_RX_MAX_WORDS ? AMUSANT_IR_RX_MAX_WORDS : s_rx_n;
+            size_t n = s_rx_n > s_rx_cap ? s_rx_cap : s_rx_n;
             s_settle_discards++;
             s_settle_syms += (uint32_t)n;
             s_settle_edges += count_edges(s_rx_buf, n);
@@ -362,7 +384,7 @@ static esp_err_t rx_settle(void)
 
 static amusant_status_t port_rx_open(void *ctx)
 {
-    s_rx_buf = heap_caps_calloc(AMUSANT_IR_RX_MAX_WORDS, sizeof(rmt_symbol_word_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    s_rx_buf = heap_caps_calloc(s_rx_cap, sizeof(rmt_symbol_word_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     if (!s_rx_buf) {
         return AMUSANT_RESOURCE_LOW;
     }
@@ -410,12 +432,60 @@ static amusant_status_t port_rx_open(void *ctx)
     return map_rmt(e);
 }
 
+#if CONFIG_AMUSANT_IR_RAW_DUMP
+/* The dump's receive buffer (internal RAM, no DMA, AMUSANT_IR_DUMP_RX_WORDS symbols) plus a stash for one capture and one
+ * chunk line (PSRAM: only read by the worker). Learn keeps its own, unchanged buffer. */
+static amusant_status_t port_rx_open_dump(void *ctx)
+{
+    s_dump_words = heap_caps_calloc(AMUSANT_IR_DUMP_RX_WORDS, sizeof(uint32_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    s_dump_line = heap_caps_calloc(AMUSANT_IR_DUMP_LINE_MAX, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    s_dump_n = 0;
+    if (!s_dump_words || !s_dump_line) {
+        port_rx_close(ctx); /* frees what exists */
+        return AMUSANT_RESOURCE_LOW;
+    }
+    s_rx_cap = AMUSANT_IR_DUMP_RX_WORDS; /* port_rx_close puts the learn size back */
+    amusant_status_t st = port_rx_open(ctx); /* closes the channel by itself on failure */
+    if (st != AMUSANT_OK) {
+        port_rx_close(ctx); /* the stash and the capacity (the service does not close an open that failed) */
+    }
+    return st;
+}
+
+static bool port_dump_stash(void *ctx, const uint32_t *words, size_t n, uint32_t t_ms)
+{
+    (void)ctx;
+    if (!s_dump_words || n == 0 || n > AMUSANT_IR_DUMP_RX_WORDS) {
+        return false;
+    }
+    memcpy(s_dump_words, words, n * sizeof(uint32_t));
+    s_dump_n = n;
+    s_dump_t_ms = t_ms;
+    return true;
+}
+
+static void dump_write(void *ctx, const char *line)
+{
+    (void)ctx;
+    fputs(line, stdout); /* wired console only (amusant_ir_console.c checks the source before it submits) */
+}
+
+static void port_dump_emit(void *ctx, uint32_t seq)
+{
+    (void)ctx;
+    if (s_dump_words && s_dump_line && s_dump_n) {
+        amusant_ir_dump_emit(seq, s_dump_t_ms, s_dump_words, s_dump_n, s_dump_line, AMUSANT_IR_DUMP_LINE_MAX, dump_write, NULL);
+        fflush(stdout);
+    }
+}
+#endif
+
 static amusant_status_t port_rx_arm(void *ctx)
 {
     (void)ctx;
     s_rx_done = false;
     s_rx_n = 0;
-    return map_rmt(rmt_receive(s_rx_ch, s_rx_buf, AMUSANT_IR_RX_MAX_WORDS * sizeof(rmt_symbol_word_t), &k_rx_cfg));
+    return map_rmt(rmt_receive(s_rx_ch, s_rx_buf, s_rx_cap * sizeof(rmt_symbol_word_t), &k_rx_cfg));
 }
 
 static amusant_status_t port_rx_take(void *ctx, const uint32_t **words, size_t *n)
@@ -433,7 +503,7 @@ static amusant_status_t port_rx_take(void *ctx, const uint32_t **words, size_t *
     }
     size_t got = s_rx_n;
     *words = (const uint32_t *)s_rx_buf;
-    *n = got > AMUSANT_IR_RX_MAX_WORDS ? AMUSANT_IR_RX_MAX_WORDS : got;
+    *n = got > s_rx_cap ? s_rx_cap : got;
     return AMUSANT_OK;
 }
 
@@ -534,6 +604,14 @@ static const amusant_ir_port_t k_port = {
     .rx_summary = amusant_ir_bench_rx_summary, /* one line per learn, any source (Tools UI included) */
 #endif
 };
+#if CONFIG_AMUSANT_IR_RAW_DUMP
+/* Wired bench word only: the broker admits AMUSANT_SRC_BENCH alone for the dump action. */
+static const amusant_ir_dump_port_t k_dump_port = {
+    .rx_open_dump = port_rx_open_dump,
+    .dump_stash = port_dump_stash,
+    .dump_emit = port_dump_emit,
+};
+#endif
 
 /* ------------------------------------------------------------ records */
 
@@ -579,6 +657,9 @@ static bool init_once(void)
     amusant_lease_init(&p->leases, (amusant_lock_port_t){mtx_lock, mtx_unlock, s_lease_lock});
     const amusant_ir_policy_t policy = {.enabled = true, .rail_allowed = IR_RAIL_ALLOWED, .rx_mark_level = false};
     amusant_ir_init(&p->ir, &k_port, &p->leases, policy);
+#if CONFIG_AMUSANT_IR_RAW_DUMP
+    amusant_ir_set_dump_port(&p->ir, &k_dump_port);
+#endif
     const amusant_broker_policy_t bpol = {.remote_enabled = false}; /* off at every boot (amusant_ir_esp_set_remote) */
     amusant_broker_init(&p->broker, (amusant_lock_port_t){mtx_lock, mtx_unlock, s_broker_lock}, &p->ir,
                         (amusant_record_port_t){amusant_records_resolve, &s_records}, bpol);

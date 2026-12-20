@@ -79,6 +79,7 @@ static void cleanup(amusant_ir_t *ir)
         }
     }
     ir->cancel = false;
+    ir->dump = false;
     ir->state = AMUSANT_IR_OFF;
 }
 
@@ -120,6 +121,7 @@ static amusant_status_t admit(amusant_ir_t *ir, uint32_t lease_mask)
     ir->have = AMUSANT_IR_HAVE_LEASES;
     ir->state = AMUSANT_IR_ACQUIRING;
     ir->cancel = false;
+    ir->dump = false;
     return AMUSANT_OK;
 }
 
@@ -204,6 +206,109 @@ static amusant_status_t learn_end(amusant_ir_t *ir, amusant_ir_learn_result_t *o
     return st;
 }
 
+#if CONFIG_AMUSANT_IR_RAW_DUMP
+void amusant_ir_set_dump_port(amusant_ir_t *ir, const amusant_ir_dump_port_t *port)
+{
+    ir->dump_port = *port;
+}
+
+amusant_status_t amusant_ir_dump_begin(amusant_ir_t *ir, uint32_t duration_ms)
+{
+    if (duration_ms < AMUSANT_IR_DUMP_MIN_MS || duration_ms > AMUSANT_IR_DUMP_MAX_MS) {
+        return AMUSANT_INVALID;
+    }
+    if (!ir->dump_port.rx_open_dump || !ir->dump_port.dump_stash || !ir->dump_port.dump_emit) {
+        return AMUSANT_UNSUPPORTED;
+    }
+    amusant_status_t st = admit(ir, LEARN_LEASES);
+    if (st != AMUSANT_OK) {
+        return st;
+    }
+    ir->dump_captures = ir->dump_dropped = 0;
+    st = ir->port.audio_excl_begin(ir->port.ctx, &ir->audio_epoch);
+    if (st != AMUSANT_OK) {
+        return fail(ir, st);
+    }
+    ir->have |= AMUSANT_IR_HAVE_AUDIO;
+    st = ir->port.rail_claim(ir->port.ctx);
+    if (st != AMUSANT_OK) {
+        return fail(ir, st);
+    }
+    ir->have |= AMUSANT_IR_HAVE_RAIL;
+    st = ir->dump_port.rx_open_dump(ir->port.ctx);
+    if (st != AMUSANT_OK) {
+        return fail(ir, st);
+    }
+    ir->have |= AMUSANT_IR_HAVE_RX;
+    st = ir->port.rx_arm(ir->port.ctx);
+    if (st != AMUSANT_OK) {
+        return fail(ir, st);
+    }
+    ir->dump_start_ms = ir->port.now_ms(ir->port.ctx);
+    ir->deadline_ms = ir->dump_start_ms + duration_ms;
+    ir->dump = true;
+    ir->state = AMUSANT_IR_RX_LEARN;
+    return AMUSANT_PENDING;
+}
+
+/* Ends a dump: everything is released first, then the result (the reply prints the end line after the release). */
+static amusant_status_t dump_end(amusant_ir_t *ir, amusant_ir_learn_result_t *out, amusant_status_t st,
+                                 amusant_ir_dump_reason_t reason)
+{
+    out->status = st;
+    out->dump_captures = ir->dump_captures;
+    out->dump_dropped = ir->dump_dropped;
+    out->dump_reason = reason;
+    cleanup(ir);
+    return st;
+}
+
+static amusant_status_t dump_poll(amusant_ir_t *ir, amusant_ir_learn_result_t *out)
+{
+    if (ir->cancel) {
+        return dump_end(ir, out, AMUSANT_CANCELLED, AMUSANT_IR_DUMP_END_CANCELLED);
+    }
+    if (ir->port.audio_preempted(ir->port.ctx, ir->audio_epoch)) {
+        return dump_end(ir, out, AMUSANT_PREEMPTED, AMUSANT_IR_DUMP_END_PREEMPTED);
+    }
+    const uint32_t *words = NULL;
+    size_t n = 0;
+    amusant_status_t st = ir->port.rx_take(ir->port.ctx, &words, &n);
+    if (st == AMUSANT_PENDING) {
+        if (amusant_time_reached(ir->port.now_ms(ir->port.ctx), ir->deadline_ms)) {
+            return dump_end(ir, out, AMUSANT_OK, AMUSANT_IR_DUMP_END_TIME);
+        }
+        return AMUSANT_PENDING;
+    }
+    if (st != AMUSANT_OK) {
+        return dump_end(ir, out, AMUSANT_IO_ERROR, AMUSANT_IR_DUMP_END_IO_ERROR);
+    }
+    /* A capture: stash it (the receiver reuses the buffer), re-arm at once, then print the stash. A capture that
+     * filled the buffer was cut by the receiver, and a stash that failed lost it: both count as dropped. */
+    bool stashed = n > 0 && ir->dump_port.dump_stash(ir->port.ctx, words, n, ir->port.now_ms(ir->port.ctx) - ir->dump_start_ms);
+    bool cut = n >= AMUSANT_IR_DUMP_RX_WORDS;
+    if ((n > 0 && !stashed) || cut) {
+        ir->dump_dropped++;
+    }
+    uint32_t seq = 0;
+    if (stashed) {
+        seq = ++ir->dump_captures;
+    }
+    bool last = ir->dump_captures >= AMUSANT_IR_DUMP_MAX_CAPTURES;
+    bool armed = last || ir->port.rx_arm(ir->port.ctx) == AMUSANT_OK;
+    if (stashed) {
+        ir->dump_port.dump_emit(ir->port.ctx, seq);
+    }
+    if (!armed) {
+        return dump_end(ir, out, AMUSANT_IO_ERROR, AMUSANT_IR_DUMP_END_IO_ERROR);
+    }
+    if (last) {
+        return dump_end(ir, out, AMUSANT_OK, AMUSANT_IR_DUMP_END_MAX);
+    }
+    return AMUSANT_PENDING;
+}
+#endif
+
 amusant_status_t amusant_ir_learn_poll(amusant_ir_t *ir, amusant_ir_learn_result_t *out)
 {
     amusant_ir_learn_result_t scratch;
@@ -215,6 +320,11 @@ amusant_status_t amusant_ir_learn_poll(amusant_ir_t *ir, amusant_ir_learn_result
         out->status = AMUSANT_INVALID;
         return AMUSANT_INVALID; /* no learn session */
     }
+#if CONFIG_AMUSANT_IR_RAW_DUMP
+    if (ir->dump) {
+        return dump_poll(ir, out);
+    }
+#endif
     if (ir->cancel) {
         return learn_end(ir, out, AMUSANT_CANCELLED, NULL);
     }

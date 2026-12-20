@@ -22,6 +22,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "amusant_ir_dump.h"
 #include "amusant_lease.h"
 #include "amusant_nec.h"
 #include "amusant_types.h"
@@ -66,6 +67,18 @@ typedef struct {
     void (*rx_summary)(void *ctx, const struct amusant_ir_learn_result *res);
 } amusant_ir_port_t;
 
+/* The raw dump's extra hardware seam (CONFIG_AMUSANT_IR_RAW_DUMP, amusant_ir_dump.h), set with amusant_ir_set_dump_port;
+ * all three are required, none set = the dump is unsupported. It shares the ctx of amusant_ir_port_t.
+ * rx_open_dump is rx_open with a receive buffer of AMUSANT_IR_DUMP_RX_WORDS symbols (rx_take then reports up to that
+ * many) and room for one stashed capture. dump_stash copies one capture (false: it could not, the capture is counted as
+ * dropped); dump_emit prints the stashed capture (called after the receiver was re-armed, so printing does not stop the
+ * capture). */
+typedef struct {
+    amusant_status_t (*rx_open_dump)(void *ctx);
+    bool (*dump_stash)(void *ctx, const uint32_t *words, size_t n, uint32_t t_ms);
+    void (*dump_emit)(void *ctx, uint32_t seq);
+} amusant_ir_dump_port_t;
+
 typedef struct {
     bool enabled;      /* feature compiled in and locally enabled */
     bool rail_allowed; /* CONFIG_AMUSANT_IR_RAIL_ALLOWED: owner confirmed a bare-device bench */
@@ -99,6 +112,9 @@ typedef struct amusant_ir_learn_result {
     amusant_nec_frame_t frame;        /* valid only with AMUSANT_OK */
     uint16_t rejected;                /* captures rejected during this learn */
     amusant_nec_result_t last_reject; /* reason of the last rejected capture */
+    /* Raw dump (amusant_ir_dump_begin) only: status is OK for an ended dump (time or max), else the failure. */
+    uint16_t dump_captures, dump_dropped;
+    amusant_ir_dump_reason_t dump_reason;
 } amusant_ir_learn_result_t;
 
 typedef struct {
@@ -114,6 +130,10 @@ typedef struct {
     uint16_t rejected;
     amusant_nec_result_t last_reject;
     amusant_ir_stats_t stats;
+    amusant_ir_dump_port_t dump_port; /* all NULL until amusant_ir_set_dump_port */
+    bool dump;                    /* the running RX_LEARN session is a raw dump */
+    uint32_t dump_start_ms;
+    uint16_t dump_captures, dump_dropped;
 } amusant_ir_t;
 
 void amusant_ir_init(amusant_ir_t *ir, const amusant_ir_port_t *port, amusant_lease_mgr_t *leases,
@@ -127,6 +147,18 @@ void amusant_ir_init(amusant_ir_t *ir, const amusant_ir_port_t *port, amusant_le
  * Disabled, rail not allowed, or a bad timeout: refused before any port call.
  */
 amusant_status_t amusant_ir_learn_begin(amusant_ir_t *ir, uint32_t timeout_ms);
+
+#if CONFIG_AMUSANT_IR_RAW_DUMP
+/*
+ * Raw timing dump (amusant_ir_dump.h): same gates, leases (IR_RX + RAIL_5V + AUDIO_EXCL), rail claim, cleanup and retry
+ * semantics as amusant_ir_learn_begin, but the receiver is opened with the larger dump buffer and every capture is
+ * handed to the port. duration_ms is AMUSANT_IR_DUMP_MIN_MS..MAX_MS (else INVALID before any port call); a port without
+ * the dump hooks answers UNSUPPORTED. AMUSANT_PENDING: running, advance with amusant_ir_learn_poll (it ends with OK and
+ * dump_reason time or max, or CANCELLED, PREEMPTED, IO_ERROR). Nothing is decoded.
+ */
+amusant_status_t amusant_ir_dump_begin(amusant_ir_t *ir, uint32_t duration_ms);
+void amusant_ir_set_dump_port(amusant_ir_t *ir, const amusant_ir_dump_port_t *port);
+#endif
 
 /* Advances a learn session. AMUSANT_PENDING while waiting; any other value is
  * terminal, *out is filled and the service is back in OFF with everything

@@ -108,6 +108,19 @@ menu "Amusant v2 (Jellii Unleashed)"
             amusant.diag). Learned frames stay in RAM for this boot and are
             never saved; the output shows a 16-bit tag, not the code.
 
+    config AMUSANT_IR_RAW_DUMP
+        bool "Raw IR timing dump on the wired bench console (>amusant.ir dump <seconds>)"
+        default n
+        depends on AMUSANT_IR_BENCH && AMUSANT_IR_RAIL_ALLOWED
+        help
+            Bench diagnostic for the built-in receiver: ">amusant.ir dump 5..60"
+            claims the same leases and the EXT_5V rail as a learn, listens with
+            a larger receive buffer (512 symbols), re-arms after every capture
+            and prints each capture in full as bounded "@amusant.ir.raw" lines
+            (levels and microsecond durations only, at most 80 captures), then
+            releases everything. Wired console only; never on BLE, Link or Muse.
+            Nothing is decoded on the device. Off: no code, no buffer, no word.
+
     config AMUSANT_COMPANION
         bool "v1 companion parity set (hedgehog, Noto TC, ElevenLabs, lifecycle, lazy BLE)"
         default n

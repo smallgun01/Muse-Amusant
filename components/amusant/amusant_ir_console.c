@@ -21,6 +21,9 @@
 #if CONFIG_AMUSANT_IR_STORE
 #include "amusant_store_esp.h"
 #endif
+#if CONFIG_AMUSANT_IR_RAW_DUMP
+#include "amusant_ir_dump.h"
+#endif
 
 #define BENCH_RECORD_ID "bench"
 #define BENCH_LEARN_MS AMUSANT_IR_LEARN_TIMEOUT_MAX_MS
@@ -155,9 +158,37 @@ void amusant_ir_bench_rx_summary(void *ctx, const struct amusant_ir_learn_result
     s_rx_rejects = 0;
 }
 
+#if CONFIG_AMUSANT_IR_RAW_DUMP
+/* The end of a raw dump, printed after everything was released. A refused or failed start prints its status; the end
+ * line follows for a session that ended or was cut short (reason from the status when the service never set it). */
+static void dump_reply(const amusant_reply_t *r)
+{
+    amusant_ir_dump_reason_t reason = r->dump_reason;
+    bool end = true;
+    if (r->status != AMUSANT_OK) {
+        printf("@" AMUSANT_IR_WORD " dump %s\n", amusant_status_name(r->status));
+        end = r->status == AMUSANT_CANCELLED || r->status == AMUSANT_PREEMPTED || r->status == AMUSANT_IO_ERROR;
+        reason = r->status == AMUSANT_CANCELLED   ? AMUSANT_IR_DUMP_END_CANCELLED
+                 : r->status == AMUSANT_PREEMPTED ? AMUSANT_IR_DUMP_END_PREEMPTED
+                                                  : AMUSANT_IR_DUMP_END_IO_ERROR;
+    }
+    char line[96];
+    if (end && amusant_ir_dump_format_end(line, sizeof(line), r->dump_captures, r->dump_dropped, reason) > 0) {
+        fputs(line, stdout);
+    }
+}
+#endif
+
 static void on_reply(void *ctx, const amusant_reply_t *r)
 {
     (void)ctx;
+#if CONFIG_AMUSANT_IR_RAW_DUMP
+    if (r->kind == AMUSANT_ACT_IR_DUMP) {
+        dump_reply(r);
+        fflush(stdout);
+        return;
+    }
+#endif
     if (r->kind == AMUSANT_ACT_IR_LEARN) {
         /* the per-learn summary comes from the IR service (amusant_ir_bench_rx_summary), for every source */
         if (r->status == AMUSANT_OK) {
@@ -237,6 +268,37 @@ static void submit(amusant_action_t kind)
     }
 }
 
+#if CONFIG_AMUSANT_IR_RAW_DUMP
+/* ">amusant.ir dump <seconds>": 5..60, digits only. The service itself re-checks the range. */
+static void submit_dump(const char *arg)
+{
+    unsigned secs = 0;
+    size_t digits = 0;
+    for (; arg[digits] >= '0' && arg[digits] <= '9' && digits < 3; digits++) {
+        secs = secs * 10u + (unsigned)(arg[digits] - '0');
+    }
+    if (digits == 0 || arg[digits] != '\0' || secs * 1000u < AMUSANT_IR_DUMP_MIN_MS || secs * 1000u > AMUSANT_IR_DUMP_MAX_MS) {
+        printf("@" AMUSANT_IR_WORD " error usage: dump <5..60>\n");
+        return;
+    }
+    amusant_request_t req;
+    memset(&req, 0, sizeof(req));
+    req.id = s_next_id++;
+    req.source = AMUSANT_SRC_BENCH;
+    req.kind = AMUSANT_ACT_IR_DUMP;
+    req.expires_ms = amusant_ir_esp_now_ms() + BENCH_EXPIRY_MS;
+    req.done = on_reply;
+    req.arg.learn.timeout_ms = secs * 1000u;
+    amusant_status_t st = amusant_ir_esp_submit(&req);
+    if (st == AMUSANT_PENDING) {
+        s_learn_id = req.id; /* ">amusant.ir cancel" ends the dump */
+        printf("@" AMUSANT_IR_WORD " dump pending seconds=%u (point the remote, press keys; >" AMUSANT_IR_WORD " cancel)\n", secs);
+    } else {
+        printf("@" AMUSANT_IR_WORD " dump %s\n", amusant_status_name(st));
+    }
+}
+#endif
+
 bool amusant_ir_bench_console(const char *line, bool not_wireless)
 {
     const size_t wl = sizeof(AMUSANT_IR_WORD) - 1;
@@ -255,6 +317,10 @@ bool amusant_ir_bench_console(const char *line, bool not_wireless)
         submit(AMUSANT_ACT_IR_LEARN);
     } else if (!strcmp(arg, "send")) {
         submit(AMUSANT_ACT_IR_SEND);
+#if CONFIG_AMUSANT_IR_RAW_DUMP
+    } else if (!strncmp(arg, "dump", 4) && (arg[4] == '\0' || arg[4] == ' ')) {
+        submit_dump(arg[4] ? arg + 5 : arg + 4);
+#endif
     } else if (!strcmp(arg, "cancel")) {
         printf("@" AMUSANT_IR_WORD " cancel %s\n", amusant_status_name(amusant_ir_esp_cancel(s_learn_id)));
     } else {

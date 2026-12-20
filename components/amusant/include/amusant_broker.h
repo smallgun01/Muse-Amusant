@@ -51,6 +51,7 @@ typedef enum {
 typedef enum {
     AMUSANT_ACT_IR_LEARN = 0, /* local physical flows only */
     AMUSANT_ACT_IR_SEND,
+    AMUSANT_ACT_IR_DUMP, /* raw timing dump (CONFIG_AMUSANT_IR_RAW_DUMP): wired bench source only; timeout_ms is the duration */
     AMUSANT_ACT_COUNT_
 } amusant_action_t;
 
@@ -64,6 +65,9 @@ typedef struct {
     amusant_nec_frame_t frame;
     uint16_t rejected;
     amusant_nec_result_t last_reject;
+    /* AMUSANT_ACT_IR_DUMP: the session's counts and why it ended (amusant_ir_dump.h) */
+    uint16_t dump_captures, dump_dropped;
+    amusant_ir_dump_reason_t dump_reason;
     /* AMUSANT_ACT_IR_SEND: always false. AMUSANT_SENT is the driver result. */
     bool appliance_state_known;
 } amusant_reply_t;
