@@ -58,3 +58,11 @@ and time ends, dropped counts, refusals (rail not allowed, bad range, busy, audi
 failure injection with exact release, a failed rail release and its retry, broker source and range rules.
 `RawDumpGateTests` in `tests/v2/test_v2_tooling.py`: gate placement, Kconfig, CMake, link rules, off-build objects, wired-only
 and bench-only static checks, timing-only output. The BLE allow-list test includes the dump word.
+## Build evidence (BetaRail, repo head 217b5a3ab21f0c11bca3d99213b4b061c0e0b21e)
+Report schema 8: config_problems and link_problems empty, no tracked changes in the repo. `CONFIG_AMUSANT_IR_RAW_DUMP=y`,
+`CONFIG_AMUSANT_IR_PRESETS=y`, `CONFIG_AMUSANT_IR_RAIL_ALLOWED=y`; `amusant_ir_dump` symbols linked (4).
+Signed app 3411968 bytes in a 4063232-byte slot, free 651264 bytes (636.0 KiB, 16.0 %).
+SHA-256: app `ec4ea13368cac33d3d55e4bae3e5cf2186db76e223759f0eb1b8c70b06dcae27`, bootloader
+`e12abaa56f6debe2f3daafb7d7f8f40526a36d6938ba7e17ea209e59b75f8c7f`, partition table
+`67b8fece16bf24b7ce2acacbfeeb6fbbfb643437f039931c0a153dbc155340b2`, otadata
+`7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f`.
