@@ -680,7 +680,7 @@ static amusant_status_t lo_new_copy(void *c, void **enc)
 static amusant_status_t lo_new_bytes(void *c, uint32_t bit0, uint32_t bit1, void **enc)
 {
     (void)c;
-    rmt_bytes_encoder_config_t cfg = {.flags = {.msb_bit_first = 0}}; /* LSB first */
+    rmt_bytes_encoder_config_t cfg = {.flags = {.msb_first = 0}}; /* LSB first */
     memcpy(&cfg.bit0, &bit0, sizeof(bit0));
     memcpy(&cfg.bit1, &bit1, sizeof(bit1));
     return map_rmt(rmt_new_bytes_encoder(&cfg, (rmt_encoder_handle_t *)enc));
