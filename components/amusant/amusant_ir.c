@@ -384,12 +384,23 @@ void amusant_ir_cancel(amusant_ir_t *ir)
 amusant_status_t amusant_ir_send(amusant_ir_t *ir, const amusant_nec_frame_t *frame, unsigned repeats)
 {
     uint32_t words[AMUSANT_IR_TX_MAX_WORDS];
-    if (!frame || !amusant_nec_frame_valid(frame) || repeats > AMUSANT_NEC_MAX_REPEATS) {
-        return AMUSANT_INVALID;
-    }
-    int n = amusant_nec_build_tx(frame, repeats, words, AMUSANT_IR_TX_MAX_WORDS);
-    if (n <= 0) {
-        return AMUSANT_INVALID;
+    int n = 0;
+    const bool is_long = amusant_frame_is_long_ref(frame);
+    if (is_long) {
+        if (repeats != 0) {
+            return AMUSANT_INVALID; /* a built-in long frame is sent once */
+        }
+        if (!ir->port.tx_send_long) {
+            return AMUSANT_UNSUPPORTED; /* this image has none: refused before any port call */
+        }
+    } else {
+        if (!frame || !amusant_nec_frame_valid(frame) || repeats > AMUSANT_NEC_MAX_REPEATS) {
+            return AMUSANT_INVALID;
+        }
+        n = amusant_nec_build_tx(frame, repeats, words, AMUSANT_IR_TX_MAX_WORDS);
+        if (n <= 0) {
+            return AMUSANT_INVALID;
+        }
     }
     amusant_status_t st = admit(ir, SEND_LEASES);
     if (st != AMUSANT_OK) {
@@ -408,7 +419,8 @@ amusant_status_t amusant_ir_send(amusant_ir_t *ir, const amusant_nec_frame_t *fr
     }
     ir->have |= AMUSANT_IR_HAVE_TX;
     ir->state = AMUSANT_IR_TX_SEND;
-    st = ir->port.tx_send(ir->port.ctx, words, (size_t)n, AMUSANT_IR_TX_TIMEOUT_MS);
+    st = is_long ? ir->port.tx_send_long(ir->port.ctx, frame->address, AMUSANT_IR_TX_LONG_TIMEOUT_MS)
+                 : ir->port.tx_send(ir->port.ctx, words, (size_t)n, AMUSANT_IR_TX_TIMEOUT_MS);
     if (st == AMUSANT_OK) {
         st = AMUSANT_SENT;
         ir->stats.sent++;

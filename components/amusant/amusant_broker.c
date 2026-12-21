@@ -187,7 +187,7 @@ static void run_send(amusant_broker_t *b, const amusant_request_t *r)
     if (b->records.resolve) {
         st = b->records.resolve(b->records.ctx, r->arg.send.record_id, r->source, &frame);
     }
-    if (st == AMUSANT_OK && !amusant_nec_frame_valid(&frame)) {
+    if (st == AMUSANT_OK && !amusant_frame_holdable(&frame)) {
         st = AMUSANT_INVALID; /* a damaged record never reaches the driver */
     }
     if (st != AMUSANT_OK) {

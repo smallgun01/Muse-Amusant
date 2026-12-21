@@ -18,6 +18,9 @@
 
 #include "amusant_board.h"
 #include "amusant_records.h"
+#if CONFIG_AMUSANT_IR_PRESETS
+#include "amusant_ir_long.h"
+#endif
 #if CONFIG_AMUSANT_IR_BENCH
 #include "amusant_ir_bench.h"
 #endif
@@ -578,6 +581,171 @@ static amusant_status_t port_tx_send(void *ctx, const uint32_t *words, size_t n,
     return map_rmt(e);
 }
 
+#if CONFIG_AMUSANT_IR_PRESETS
+/* ---- built-in long frames (amusant_ir_long.h): one composite encoder = header copy encoder + bytes encoder + stop copy
+ * encoder, so no symbol buffer is needed. Allocated internal RAM only for the send (the payload copy, 43 bytes, and
+ * the composite, about 80 bytes), released on every path by amusant_long_tx_run. No DMA. */
+typedef struct {
+    rmt_encoder_t base;
+    rmt_encoder_t *hdr, *bytes, *stop;
+    uint32_t header_word;
+    uint32_t stop_words[AMUSANT_LONG_STOP_WORDS_MAX];
+    size_t n_stop;
+    int state;
+} long_encoder_t;
+RMT_ENCODER_FUNC_ATTR
+static size_t long_encode(rmt_encoder_t *encoder, rmt_channel_handle_t channel, const void *primary_data, size_t data_size,
+                          rmt_encode_state_t *ret_state)
+{
+    long_encoder_t *e = __containerof(encoder, long_encoder_t, base);
+    rmt_encode_state_t session = RMT_ENCODING_RESET;
+    rmt_encode_state_t state = RMT_ENCODING_RESET;
+    size_t n = 0;
+    switch (e->state) {
+    case 0: /* header */
+        n += e->hdr->encode(e->hdr, channel, &e->header_word, sizeof(rmt_symbol_word_t), &session);
+        if (session & RMT_ENCODING_COMPLETE) {
+            e->state = 1;
+        }
+        if (session & RMT_ENCODING_MEM_FULL) {
+            state |= RMT_ENCODING_MEM_FULL;
+            goto out;
+        }
+    /* fall through */
+    case 1: /* payload bits */
+        n += e->bytes->encode(e->bytes, channel, primary_data, data_size, &session);
+        if (session & RMT_ENCODING_COMPLETE) {
+            e->state = 2;
+        }
+        if (session & RMT_ENCODING_MEM_FULL) {
+            state |= RMT_ENCODING_MEM_FULL;
+            goto out;
+        }
+    /* fall through */
+    case 2: /* stop mark and gap */
+        n += e->stop->encode(e->stop, channel, e->stop_words, e->n_stop * sizeof(rmt_symbol_word_t), &session);
+        if (session & RMT_ENCODING_COMPLETE) {
+            e->state = RMT_ENCODING_RESET;
+            state |= RMT_ENCODING_COMPLETE;
+        }
+        if (session & RMT_ENCODING_MEM_FULL) {
+            state |= RMT_ENCODING_MEM_FULL;
+        }
+    }
+out:
+    *ret_state = state;
+    return n;
+}
+static esp_err_t long_del(rmt_encoder_t *encoder)
+{
+    long_encoder_t *e = __containerof(encoder, long_encoder_t, base);
+    rmt_del_encoder(e->hdr);
+    rmt_del_encoder(e->bytes);
+    rmt_del_encoder(e->stop);
+    heap_caps_free(e);
+    return ESP_OK;
+}
+RMT_ENCODER_FUNC_ATTR
+static esp_err_t long_reset(rmt_encoder_t *encoder)
+{
+    long_encoder_t *e = __containerof(encoder, long_encoder_t, base);
+    rmt_encoder_reset(e->hdr);
+    rmt_encoder_reset(e->bytes);
+    rmt_encoder_reset(e->stop);
+    e->state = RMT_ENCODING_RESET;
+    return ESP_OK;
+}
+static amusant_status_t lo_set_carrier(void *c, uint32_t hz, uint8_t duty_pct)
+{
+    (void)c;
+    const rmt_carrier_config_t car = {.frequency_hz = hz, .duty_cycle = (float)duty_pct / 100.0f};
+    return map_rmt(rmt_apply_carrier(s_tx_ch, &car));
+}
+static void *lo_alloc(void *c, size_t n)
+{
+    (void)c;
+    return heap_caps_calloc(1, n, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+}
+static void lo_release(void *c, void *p)
+{
+    (void)c;
+    heap_caps_free(p);
+}
+static amusant_status_t lo_new_copy(void *c, void **enc)
+{
+    (void)c;
+    const rmt_copy_encoder_config_t cfg = {};
+    return map_rmt(rmt_new_copy_encoder(&cfg, (rmt_encoder_handle_t *)enc));
+}
+static amusant_status_t lo_new_bytes(void *c, uint32_t bit0, uint32_t bit1, void **enc)
+{
+    (void)c;
+    rmt_bytes_encoder_config_t cfg = {.flags = {.msb_bit_first = 0}}; /* LSB first */
+    memcpy(&cfg.bit0, &bit0, sizeof(bit0));
+    memcpy(&cfg.bit1, &bit1, sizeof(bit1));
+    return map_rmt(rmt_new_bytes_encoder(&cfg, (rmt_encoder_handle_t *)enc));
+}
+static amusant_status_t lo_new_composite(void *c, amusant_long_plan_t *plan, void **enc)
+{
+    (void)c;
+    long_encoder_t *e = heap_caps_calloc(1, sizeof(*e), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (!e) {
+        return AMUSANT_RESOURCE_LOW;
+    }
+    e->base.encode = long_encode;
+    e->base.del = long_del;
+    e->base.reset = long_reset;
+    e->hdr = plan->hdr_enc;
+    e->bytes = plan->bytes_enc;
+    e->stop = plan->stop_enc;
+    e->header_word = plan->header_word;
+    memcpy(e->stop_words, plan->stop_words, sizeof(e->stop_words));
+    e->n_stop = plan->n_stop;
+    *enc = &e->base; /* the composite now owns the three sub-encoders */
+    return AMUSANT_OK;
+}
+static amusant_status_t lo_transmit(void *c, void *enc, const uint8_t *payload, size_t len)
+{
+    (void)c;
+    const rmt_transmit_config_t cfg = {.loop_count = 0, .flags = {.eot_level = 0}};
+    return map_rmt(rmt_transmit(s_tx_ch, (rmt_encoder_handle_t)enc, payload, len, &cfg));
+}
+static amusant_status_t lo_wait(void *c, uint32_t timeout_ms)
+{
+    (void)c;
+    return map_rmt(rmt_tx_wait_all_done(s_tx_ch, (int)timeout_ms));
+}
+static void lo_stop(void *c)
+{
+    (void)c;
+    if (s_tx_ch && s_tx_enabled) {
+        rmt_disable(s_tx_ch); /* stops the transmission before its payload copy is freed; port_tx_close deletes the channel */
+        s_tx_enabled = false;
+    }
+}
+static void lo_del_encoder(void *c, void *enc)
+{
+    (void)c;
+    rmt_del_encoder((rmt_encoder_handle_t)enc);
+}
+static amusant_status_t port_tx_send_long(void *ctx, uint16_t ref, uint32_t timeout_ms)
+{
+    static const amusant_long_tx_ops_t ops = {
+        .set_carrier = lo_set_carrier,
+        .alloc = lo_alloc,
+        .release = lo_release,
+        .new_copy = lo_new_copy,
+        .new_bytes = lo_new_bytes,
+        .new_composite = lo_new_composite,
+        .transmit = lo_transmit,
+        .wait = lo_wait,
+        .stop = lo_stop,
+        .del_encoder = lo_del_encoder,
+    };
+    (void)ctx;
+    return amusant_long_tx_run(&ops, ref, timeout_ms);
+}
+#endif
 static uint32_t port_now(void *ctx)
 {
     (void)ctx;
@@ -597,6 +765,9 @@ static const amusant_ir_port_t k_port = {
     .tx_open = port_tx_open,
     .tx_send = port_tx_send,
     .tx_close = port_tx_close,
+#if CONFIG_AMUSANT_IR_PRESETS
+    .tx_send_long = port_tx_send_long,
+#endif
     .now_ms = port_now,
     .ctx = NULL,
 #if CONFIG_AMUSANT_IR_BENCH

@@ -27,13 +27,13 @@ INCLUDE = ROOT / "components" / "amusant" / "include"
 # amusant_ir_console.c, amusant_store_esp.c, amusant_muse_esp.c and amusant_tools_menu.c are not host code).
 SOURCES = [ROOT / "components" / "amusant" / name for name in (
     "amusant_diag_format.c", "amusant_nec.c", "amusant_lease.c", "amusant_records.c", "amusant_ir.c", "amusant_broker.c",
-    "amusant_store.c", "amusant_tools.c", "amusant_muse.c", "amusant_ir_presets.c", "amusant_ir_dump.c")]
+    "amusant_store.c", "amusant_tools.c", "amusant_muse.c", "amusant_ir_presets.c", "amusant_ir_long.c", "amusant_ir_dump.c")]
 # The Muse adapter parses and builds JSON: its test uses the SDK's own cJSON (the copy the device links).
 CJSON_DIR = ROOT / ".cache" / "v2" / "sdk" / "esp32" / "managed_components" / "espressif__cjson" / "cJSON"
 CJSON_TESTS = {"amusant_muse_test"}
 # Tests that build the sources with the preset gate on (the other tests build them with it off, as the default image does).
 PRESET_DEFINE = "-DCONFIG_AMUSANT_IR_PRESETS=1"
-PRESET_TESTS = {"amusant_presets_test"}
+PRESET_TESTS = {"amusant_presets_test", "amusant_long_test"}
 # The raw dump test builds them with the dump gate on (CONFIG_AMUSANT_IR_RAW_DUMP); the others build with it off.
 DUMP_DEFINE = "-DCONFIG_AMUSANT_IR_RAW_DUMP=1"
 DUMP_TESTS = {"amusant_ir_dump_test"}

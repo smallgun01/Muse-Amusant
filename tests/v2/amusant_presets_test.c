@@ -8,6 +8,7 @@
  * through the store commit path with failure injection, the full-store replace rule, Muse permission off by default,
  * and that the record sends through the same IR request as any other. No hardware, no appliance.
  */
+#include "amusant_ir_long.h"
 #include "amusant_ir_presets.h"
 #include "amusant_tools.h"
 #include <stdint.h>
@@ -288,11 +289,18 @@ static void test_table(void)
         for (const char *c = p->id; *c; c++) {
             CHECK((*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9') || *c == '_');
         }
-        CHECK(p->variant == AMUSANT_NEC_STANDARD || p->variant == AMUSANT_NEC_EXTENDED);
         for (size_t j = 0; j < i; j++) {
             const amusant_preset_t *q = amusant_preset_get(j);
             CHECK(strcmp(p->id, q->id) != 0 && strcmp(p->label, q->label) != 0);
         }
+        if (p->long_proto) {
+            /* A long-frame entry yields only a reference to a built-in frame, never bytes or a NEC frame. */
+            amusant_nec_frame_t g;
+            CHECK(amusant_preset_frame(i, &g) && amusant_frame_is_long_ref(&g) && !amusant_nec_frame_valid(&g));
+            CHECK(g.address == (uint16_t)(p->long_proto << 8 | p->long_id) && amusant_long_find(g.address) != NULL);
+            continue;
+        }
+        CHECK(p->variant == AMUSANT_NEC_STANDARD || p->variant == AMUSANT_NEC_EXTENDED);
         /* The frame is canonical and encodes as 34 pulse pairs that decode back to it. */
         amusant_nec_frame_t g;
         CHECK(amusant_preset_frame(i, &g) && amusant_nec_frame_valid(&g));
@@ -306,14 +314,31 @@ static void test_table(void)
         int w = amusant_nec_build_tx(&g, 0, words, AMUSANT_IR_TX_MAX_WORDS);
         CHECK(w >= (int)AMUSANT_NEC_FRAME_PAIRS && w <= (int)AMUSANT_IR_TX_MAX_WORDS);
     }
-    /* The values the docs name (docs/v2/ir-tx-presets.md): extended 0xBD00 is irdb device 0, subdevice 189. */
+    /* The values the docs name (docs/v2/ir-tx-presets.md). */
+    CHECK(n == 6);
     amusant_nec_frame_t a;
-    CHECK(amusant_preset_frame(1, &a) && !strcmp(amusant_preset_get(1)->label, "AOC POWER") &&
-          a.variant == AMUSANT_NEC_EXTENDED && a.address == 0xBD00 && a.command == 1);
-    CHECK(amusant_preset_frame(2, &a) && !strcmp(amusant_preset_get(2)->label, "AOC MUTE") && a.address == 0xBD00 &&
-          a.command == 4);
     CHECK(amusant_preset_frame(0, &a) && !strcmp(amusant_preset_get(0)->label, "IR TEST") &&
           a.variant == AMUSANT_NEC_STANDARD && a.address == 0 && a.command == 0);
+    /* TV POWER: NEC standard 0x24/0x16; on air 24 DB 16 E9, LSB first. */
+    CHECK(amusant_preset_frame(1, &a) && !strcmp(amusant_preset_get(1)->label, "TV POWER") &&
+          !strcmp(amusant_preset_get(1)->id, "infocus_power") && a.variant == AMUSANT_NEC_STANDARD && a.address == 0x24 &&
+          a.command == 0x16);
+    amusant_ir_pulse_t pl[AMUSANT_NEC_FRAME_PAIRS];
+    CHECK(amusant_nec_encode_pulses(&a, pl, AMUSANT_NEC_FRAME_PAIRS) == AMUSANT_NEC_FRAME_PAIRS);
+    const uint32_t want_bits = 0xE916DB24u;
+    CHECK(pl[0].mark_us == 9000 && pl[0].space_us == 4500 && pl[33].mark_us == 560);
+    for (unsigned i = 0; i < 32; i++) {
+        CHECK(pl[1 + i].mark_us == 560 && pl[1 + i].space_us == (((want_bits >> i) & 1u) ? 1690u : 560u));
+    }
+    CHECK(amusant_preset_frame(2, &a) && !strcmp(amusant_preset_get(2)->label, "AC ON") && amusant_frame_is_long_ref(&a) &&
+          a.address == 0x0101);
+    CHECK(amusant_preset_frame(3, &a) && !strcmp(amusant_preset_get(3)->label, "AC OFF") && amusant_frame_is_long_ref(&a) &&
+          a.address == 0x0102);
+    /* extended 0xBD00 is irdb device 0, subdevice 189. */
+    CHECK(amusant_preset_frame(4, &a) && !strcmp(amusant_preset_get(4)->label, "AOC POWER") &&
+          a.variant == AMUSANT_NEC_EXTENDED && a.address == 0xBD00 && a.command == 1);
+    CHECK(amusant_preset_frame(5, &a) && !strcmp(amusant_preset_get(5)->label, "AOC MUTE") && a.address == 0xBD00 &&
+          a.command == 4);
 }
 static void test_store_labeled_save(void)
 {
@@ -349,7 +374,10 @@ static void test_add_preset_flow(void)
     CHECK(shows("> Learn new") && shows("Add preset"));
     to_presets();
     (void)render();
-    CHECK(!strcmp(g_txt.title, "PRESETS") && shows("IR TEST") && shows("AOC POWER") && shows("AOC MUTE") && shows("Back"));
+    CHECK(!strcmp(g_txt.title, "PRESETS") && shows("IR TEST") && shows("TV POWER") && shows("AC ON") && shows("AC OFF"));
+    CHECK(focus("AOC MUTE") && shows("Back")); /* six entries + Back: the list scrolls */
+    key(AMUSANT_TOOLS_KEY_BACK);
+    to_presets();
     /* Cancel at the confirmation: "No" has focus, so a double press never adds. */
     CHECK(pick("AOC POWER"));
     CHECK(g_t.screen == AMUSANT_TOOLS_CONFIRM && shows("Add preset") && shows("AOC POWER?") && shows("> No"));
@@ -387,6 +415,66 @@ static void test_add_preset_flow(void)
     uint16_t lid = 0;
     CHECK(amusant_store_save(&g_store, AMUSANT_SRC_LOCAL_UI, true, &f, 0, &lid) == AMUSANT_OK);
     CHECK(rec_by_label("IR 2") != NULL);
+}
+/* A long-frame preset becomes a reference record: created through the same store path, reloaded from the image,
+ * resolved to the reference (never bytes), and sent through the same IR request; the built-in table turns it into the
+ * generator's bytes. */
+static void test_long_preset_record(void)
+{
+    store_boot();
+    open_tools();
+    to_list();
+    const int base = g_f.jobs;
+    to_presets();
+    CHECK(pick("AC OFF") && g_t.screen == AMUSANT_TOOLS_CONFIRM && shows("AC OFF?") && shows("(Muse off)"));
+    CHECK(pick("Yes") && g_f.jobs == base + 1 && !g_f.bad_job);
+    CHECK(g_f.last_job.kind == AMUSANT_STORE_JOB_SAVE && !strcmp(g_f.last_job.label, "AC OFF") &&
+          amusant_frame_is_long_ref(&g_f.last_job.frame) && g_f.last_job.frame.address == 0x0102);
+    deliver_job();
+    CHECK(g_t.screen == AMUSANT_TOOLS_RESULT && shows("Saved as") && shows("AC OFF"));
+    key(AMUSANT_TOOLS_KEY_SELECT);
+    to_presets();
+    CHECK(pick("AC ON") && pick("Yes"));
+    deliver_job();
+    key(AMUSANT_TOOLS_KEY_SELECT);
+    const amusant_store_record_t *off = rec_by_label("AC OFF"), *on = rec_by_label("AC ON");
+    CHECK(off && on && !off->remote_allowed && !on->remote_allowed);
+    CHECK(off && off->frame.variant == AMUSANT_FRAME_LONG_REF && off->frame.address == 0x0102 && off->frame.command == 0);
+    /* The list shows the record kind, not bytes. */
+    amusant_store_entry_t ent[AMUSANT_STORE_CAPACITY];
+    CHECK(amusant_store_list(&g_store, ent, AMUSANT_STORE_CAPACITY, NULL) == 2 && ent[0].variant == AMUSANT_FRAME_LONG_REF);
+    /* The record is a reference: same 36-byte record size, the image size (NVS budget) is unchanged. */
+    CHECK(AMUSANT_STORE_RECORD_BYTES == 36u && AMUSANT_STORE_IMAGE_BYTES == 596u);
+    /* Reload: a fresh store reads the committed image back with the references intact. */
+    static amusant_store_t st2;
+    amusant_kv_port_t kv = {kv_get, kv_set, kv_erase, kv_commit, kv_budget, kv_used, NULL};
+    amusant_store_init(&st2, kv, (amusant_lock_port_t){lk, ulk, NULL}, (amusant_lock_port_t){lk, ulk, NULL});
+    CHECK(amusant_store_load(&st2) == AMUSANT_OK && st2.img.count == 2);
+    char id[AMUSANT_RECORD_ID_MAX + 1];
+    amusant_store_format_id(off ? off->id : 0, id);
+    amusant_nec_frame_t out;
+    CHECK(amusant_store_resolve(&st2, id, AMUSANT_SRC_LOCAL_UI, &out) == AMUSANT_OK && amusant_frame_is_long_ref(&out));
+    CHECK(amusant_store_resolve(&st2, id, AMUSANT_SRC_MUSE, &out) == AMUSANT_DENIED); /* Muse permission default off */
+    /* Owner allows it: Muse may send the stored record (by ID only). */
+    CHECK(amusant_store_set_remote(&st2, AMUSANT_SRC_LOCAL_UI, true, off ? off->id : 0, true) == AMUSANT_OK);
+    CHECK(amusant_store_resolve(&st2, id, AMUSANT_SRC_MUSE, &out) == AMUSANT_OK && out.address == 0x0102);
+    /* Send resolves to the generator's bytes (power-off flag clear at byte 27 bit 4). */
+    const amusant_long_frame_t *lf = amusant_long_find(out.address);
+    CHECK(lf && lf->bytes[27] == 0xE1 && lf->bytes[28] == 0x1E && lf->bytes[0] == 0x01 && lf->bytes[42] == 0xFF);
+    CHECK(amusant_long_find(on ? on->frame.address : 0)->bytes[27] == 0xF1);
+    /* Test send from the record page uses the ordinary IR request. */
+    CHECK(pick("AC OFF") && g_t.screen == AMUSANT_TOOLS_RECORD);
+    int submits = g_f.submits;
+    CHECK(pick("Send") && g_f.submits == submits + 1 && g_f.last_req.kind == AMUSANT_ACT_IR_SEND &&
+          g_f.last_req.arg.send.repeats == 0);
+    /* A malformed reference is refused by the store (no port call) and a damaged one fails the image decode. */
+    amusant_nec_frame_t bad = amusant_frame_make_long_ref(AMUSANT_LONG_PROTO_HITACHI_AC344, 0);
+    int sets = g_kv_sets;
+    CHECK(amusant_store_save(&g_store, AMUSANT_SRC_LOCAL_UI, true, &bad, 0, NULL) == AMUSANT_INVALID && g_kv_sets == sets);
+    amusant_store_encode(&g_store.img, g_store.buf);
+    g_store.buf[AMUSANT_STORE_HEADER_BYTES + 7] = 7; /* record 0 variant byte: unknown kind */
+    amusant_store_image_t img;
+    CHECK(amusant_store_decode(g_store.buf, AMUSANT_STORE_IMAGE_BYTES, &img) == AMUSANT_INVALID);
 }
 static void test_failure_injection(void)
 {
@@ -480,6 +568,7 @@ int main(void)
     test_table();
     test_store_labeled_save();
     test_add_preset_flow();
+    test_long_preset_record();
     test_failure_injection();
     test_full_store_replace();
     test_select_only_never_writes();

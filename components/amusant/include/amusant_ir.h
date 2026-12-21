@@ -35,6 +35,7 @@ extern "C" {
 #define AMUSANT_IR_LEARN_TIMEOUT_MAX_MS 10000u /* requirement 4.1: 10 s target */
 #define AMUSANT_IR_LEARN_MAX_CAPTURES 16u      /* rejected captures before the learn fails */
 #define AMUSANT_IR_TX_TIMEOUT_MS 1000u         /* frame + 3 repeats is 432 ms on air */
+#define AMUSANT_IR_TX_LONG_TIMEOUT_MS 1500u    /* one built-in long frame: about 440 ms of marks and spaces + 100 ms gap = 540 ms on air */
 
 struct amusant_ir_learn_result; /* amusant_ir_learn_result_t, below */
 
@@ -65,6 +66,11 @@ typedef struct {
      * no-hardware gates, whatever its source (bench, Tools UI) and outcome (frame, timeout, cancel, preempt,
      * too many rejects, I/O error, or a failed start), after everything was released. Never sees the frame. */
     void (*rx_summary)(void *ctx, const struct amusant_ir_learn_result *res);
+    /* Optional (NULL = this image has no built-in long frames; a send of one answers UNSUPPORTED before any hardware
+     * call). Sends the built-in frame named by `ref` (an amusant_frame_make_long_ref address: protocol << 8 | id) on the
+     * channel tx_open opened, with that frame's own carrier, and returns when the transmission is done or the timeout
+     * passed. AMUSANT_INVALID: no such built-in frame. The caller never supplies waveform or bytes. */
+    amusant_status_t (*tx_send_long)(void *ctx, uint16_t ref, uint32_t timeout_ms);
 } amusant_ir_port_t;
 
 /* The raw dump's extra hardware seam (CONFIG_AMUSANT_IR_RAW_DUMP, amusant_ir_dump.h), set with amusant_ir_set_dump_port;

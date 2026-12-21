@@ -78,12 +78,14 @@ menu "Amusant v2 (Jellii Unleashed)"
         depends on AMUSANT_IR_STORE && AMUSANT_TOOLS
         help
             Adds "Add preset" to Tools > IR remote: a fixed, compile-time
-            table of a few NEC signals (a camera-visible test frame and
-            two keys of an openly published code set). The owner picks one,
+            table of a few built-in signals: NEC frames and built-in fixed
+            long frames (a protocol id plus a payload generated offline and
+            compiled in, with their transmit encoder). The owner picks one,
             confirms it, and it becomes an ordinary store record whose Muse
-            permission is off. No address or command is entered anywhere,
-            nothing is swept, and no raw timing exists. Only for checking
-            the transmit path on a bench; off: no table, no menu row.
+            permission is off; a long frame is stored only as a small
+            reference. No address, command, byte or timing is entered
+            anywhere, nothing is swept, and no waveform comes from outside.
+            Off: no table, no long-frame encoder, no menu row.
     config AMUSANT_IR_MUSE
         bool "Muse commands ir.list and ir.send (G1 task 6)"
         default n

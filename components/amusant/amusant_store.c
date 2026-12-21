@@ -233,7 +233,7 @@ amusant_status_t amusant_store_decode(const uint8_t *buf, size_t len, amusant_st
         r->frame.address = get16(p + 4);
         r->frame.command = p[6];
         r->frame.variant = p[7];
-        if (!amusant_nec_frame_valid(&r->frame)) {
+        if (!amusant_frame_holdable(&r->frame)) {
             return AMUSANT_INVALID;
         }
         size_t ln = bounded_len((const char *)p + 8, AMUSANT_STORE_LABEL_MAX);
@@ -544,7 +544,7 @@ static amusant_status_t locked_write(amusant_store_t *st, amusant_source_t sourc
         st->stats.denied++;
         return AMUSANT_DENIED; /* only the owner's confirmed local action writes */
     }
-    if ((op == OP_SAVE && (!frame || !amusant_nec_frame_valid(frame))) || (op != OP_SAVE && id == 0) ||
+    if ((op == OP_SAVE && (!frame || !amusant_frame_holdable(frame))) || (op != OP_SAVE && id == 0) ||
         (label && !amusant_store_label_valid(label))) {
         return AMUSANT_INVALID;
     }
@@ -600,7 +600,7 @@ amusant_status_t amusant_store_resolve(void *ctx, const char *record_id, amusant
         r = AMUSANT_NOT_FOUND;
     } else if (source != AMUSANT_SRC_LOCAL_UI && !(source == AMUSANT_SRC_MUSE && st->img.rec[at].remote_allowed)) {
         r = AMUSANT_DENIED;
-    } else if (!amusant_nec_frame_valid(&st->img.rec[at].frame)) {
+    } else if (!amusant_frame_holdable(&st->img.rec[at].frame)) {
         r = AMUSANT_INVALID;
     } else {
         *out = st->img.rec[at].frame;

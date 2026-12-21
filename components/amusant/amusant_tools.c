@@ -321,7 +321,8 @@ static void build(amusant_tools_t *t, view_t *v)
     }
     case AMUSANT_TOOLS_PREVIEW:
         set_title(v, "NEW SIGNAL");
-        info(v, t->preview.variant == AMUSANT_NEC_EXTENDED ? "NEC extended" : "NEC standard");
+        info(v, t->preview.variant == AMUSANT_FRAME_LONG_REF ? "Built-in long frame"
+                 : t->preview.variant == AMUSANT_NEC_EXTENDED ? "NEC extended" : "NEC standard");
         snprintf(line, sizeof(line), "Tag %04X", (unsigned)amusant_nec_fingerprint(&t->preview));
         info(v, line);
         if (t->n_entries >= AMUSANT_STORE_CAPACITY) {
