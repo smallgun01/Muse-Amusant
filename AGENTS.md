@@ -36,7 +36,10 @@ v2 work ("Jellii Unleashed", experimental, in progress). Details and evidence:
    from that overlay (the rail and the IRAM RMT options); in every other variant through its exact Amusant symbol set.
    `test_rail_allowed_is_rejected_in_every_variant`.)
 5. **IR safety:** no raw IR timings accepted from a remote party, and no address sweep or brute force.
-   Muse may only send signals the user allowed on the device.
+   Muse may only send signals the user allowed on the device. Besides NEC, only built-in, fixed, offline-generated
+   long frames (a protocol id plus a fixed byte payload compiled into the `BetaRail` image) may be sent, from the
+   device menu or by an authorized Muse `ir.send` of a stored record; never remote-supplied waveforms or bytes, no
+   sweeps (owner-approved change, `docs/v2/ir-tx-presets.md`).
 6. **No secrets or private identifiers** in the repo: Wi-Fi names or BSSIDs, device or account identifiers,
    keys, tokens, local usernames. Run `python scripts/v2/scan_secrets.py` (staged files) before each commit
    and `--all` for the whole tree. The scan needs the git-ignored private list
