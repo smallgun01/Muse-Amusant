@@ -440,7 +440,7 @@ class FeatureOffSeamTests(unittest.TestCase):
                 sources += 1
                 self.assertGreater(depth, 0, f"{src} is compiled with every Amusant feature off")
         self.assertEqual(depth, 0)
-        self.assertEqual(sources, 19)  # diag 2, IR 6, store 2, tools 2, presets 1, raw dump 1, Muse 3, bench console 1 and its diag_format fallback 1
+        self.assertEqual(sources, 20)  # diag 2, IR 6, store 2, tools 2, presets 2 (table, long frames), raw dump 1, Muse 3, bench console 1 and its diag_format fallback 1
         on_disk = {p.name for p in (ROOT / "components" / "amusant").glob("*.c")}
         self.assertEqual(on_disk, set(re.findall(r'"([^"]+\.c)"', cmake)))
 
@@ -1633,7 +1633,8 @@ class PresetGateTests(unittest.TestCase):
     def test_cmake_lists_the_table_only_under_its_gate(self):
         text = (ROOT / "components" / "amusant" / "CMakeLists.txt").read_text(encoding="utf-8")
         self.assertEqual(text.count("amusant_ir_presets.c"), 1)
-        self.assertRegex(text, r'if\(CONFIG_AMUSANT_IR_PRESETS\)\s+list\(APPEND amusant_srcs "amusant_ir_presets\.c"\)\s+endif\(\)')
+        self.assertEqual(text.count("amusant_ir_long.c"), 1)   # the long-frame table and encoder runner: same gate
+        self.assertRegex(text, r'if\(CONFIG_AMUSANT_IR_PRESETS\)\s+list\(APPEND amusant_srcs "amusant_ir_presets\.c" "amusant_ir_long\.c"\)\s+endif\(\)')
     def test_check_config_rejects_the_gate_outside_its_variant(self):
         for name in v2.V2_VARIANT_SYMBOLS:
             on = {k: "y" for k in v2.V2_VARIANT_SYMBOLS[name]}
@@ -1673,6 +1674,8 @@ class PresetGateTests(unittest.TestCase):
     def test_symbol_pattern_matches_the_table_functions_only(self):
         nm = "1 T amusant_preset_count\n2 T amusant_preset_get\n3 T amusant_preset_frame\n4 T amusant_tools_key\n5 T amusant_store_save\n"
         self.assertEqual(v2.symbol_counts(nm)["amusant_presets"], 3)
+        nm += "6 T amusant_long_tx_run\n7 T amusant_long_find\n8 T amusant_frame_holdable\n"
+        self.assertEqual(v2.symbol_counts(nm)["amusant_presets"], 5)   # the long-frame code counts with the presets
     def test_off_build_of_the_tools_model_has_no_preset_code(self):
         """Compiles amusant_tools.c as the gate-off image does and as the gate-on image does, and compares the objects."""
         cc = shutil.which("gcc") or shutil.which("cc") or shutil.which("clang")
@@ -1697,9 +1700,16 @@ class PresetGateTests(unittest.TestCase):
     def test_only_the_gated_sources_name_the_table(self):
         """No other firmware source reaches the table: the store, broker, Muse and console code never include it."""
         for path in (ROOT / "components" / "amusant").glob("*.c"):
-            if path.name in ("amusant_ir_presets.c", "amusant_tools.c"):
+            if path.name in ("amusant_ir_presets.c", "amusant_tools.c", "amusant_ir_long.c"):
                 continue
-            self.assertNotIn("preset", path.read_text(encoding="utf-8").lower(), path.name)
+            text = path.read_text(encoding="utf-8").replace("\r\n", "\n")
+            if path.name == "amusant_ir_esp.c":   # the long-frame port hook, only inside its gate
+                blocks = re.findall(r"#if CONFIG_AMUSANT_IR_PRESETS\n.*?#endif\n", text, flags=re.S)
+                self.assertEqual(len(blocks), 3, "include, encoder + hook, port entry")
+                for b in blocks:
+                    text = text.replace(b, "")
+            self.assertNotIn("preset", text.lower(), path.name)
+            self.assertNotIn("amusant_long_", text, path.name)
         tools = (ROOT / "components" / "amusant" / "amusant_tools.c").read_text(encoding="utf-8")
         self.assertEqual(tools.count('#include "amusant_ir_presets.h"'), 1)
         self.assertIn('#if CONFIG_AMUSANT_IR_PRESETS\n#include "amusant_ir_presets.h"', tools.replace("\r\n", "\n"))
@@ -1709,6 +1719,22 @@ class PresetGateTests(unittest.TestCase):
         for banned in ("mark_us", "space_us", "uint32_t *", "char *buf", "scanf", "strtol", "for (uint16_t", "address++"):
             self.assertNotIn(banned, code)
         self.assertLessEqual(len(re.findall(r"^\s*\{\"", code, flags=re.M)), 8)
+    def test_long_frames_are_fixed_and_have_no_input_path(self):
+        """Built-in long frames (owner-approved change, docs/v2/ir-tx-presets.md): fixed compiled-in payloads only; no
+        parser, no remote-supplied bytes or timings, no sweep. The IR service reaches them only by a reference."""
+        text = (ROOT / "components" / "amusant" / "amusant_ir_long.c").read_text(encoding="utf-8")
+        code = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+        for banned in ("scanf", "strtol", "strtoul", "atoi", "sscanf", "address++", "malloc", "for (uint16_t ref"):
+            self.assertNotIn(banned, code)
+        self.assertEqual(len(re.findall(r"static const uint8_t k_\w+\[43\]", code)), 2)
+        self.assertLessEqual(len(re.findall(r"^\s*\{AMUSANT_LONG_PROTO_", code, flags=re.M)), 8 + 1)
+        ir = (ROOT / "components" / "amusant" / "amusant_ir.c").read_text(encoding="utf-8")
+        self.assertIn("tx_send_long(ir->port.ctx, frame->address", ir)   # only a reference crosses the service
+        self.assertNotIn("amusant_ir_long.h", ir)
+        hdr = (ROOT / "components" / "amusant" / "include" / "amusant_ir.h").read_text(encoding="utf-8")
+        self.assertRegex(hdr, r"tx_send_long\)\(void \*ctx, uint16_t ref, uint32_t timeout_ms\)")
+        esp = (ROOT / "components" / "amusant" / "amusant_ir_esp.c").read_text(encoding="utf-8")
+        self.assertNotIn("with_dma = true", esp)
 class RawDumpGateTests(unittest.TestCase):
     """Raw IR timing dump (docs/v2/ir-raw-dump.md): CONFIG_AMUSANT_IR_RAW_DUMP, the wired bench word ">amusant.ir dump <s>".
     A gated, rail-only, wired-only developer aid that prints timing values; nothing of it exists in any other build."""

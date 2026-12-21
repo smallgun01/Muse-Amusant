@@ -388,8 +388,9 @@ SYMBOL_PATTERNS = {
     # The IR store (and its owner-wipe hook) and the Tools pages link only with their gates.
     "amusant_store": re.compile(r"^amusant_(store|owner)_"),
     "amusant_tools": re.compile(r"^amusant_tools_"),
-    # The curated transmit presets (table and accessors) link only with CONFIG_AMUSANT_IR_PRESETS.
-    "amusant_presets": re.compile(r"^amusant_preset_"),
+    # The curated transmit presets (table and accessors) and the built-in long-frame table and encoder runner
+    # (amusant_ir_long.c) link only with CONFIG_AMUSANT_IR_PRESETS.
+    "amusant_presets": re.compile(r"^amusant_(preset|long)_"),
     # The raw IR timing dump (formatter, session, broker action hook) links only with CONFIG_AMUSANT_IR_RAW_DUMP.
     "amusant_ir_dump": re.compile(r"^amusant_ir_(dump_|set_dump_)"),
     # The Muse command core, its cJSON adapter and its ESP binding link only with CONFIG_AMUSANT_IR_MUSE.

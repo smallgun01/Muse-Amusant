@@ -4,6 +4,10 @@ Run: python -m unittest discover -s tests/v2 -p "test_hitachi_ac344.py" -v
 from __future__ import annotations
 import importlib.util
 import random
+import re
+import shutil
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -81,5 +85,72 @@ class Ac344Tests(unittest.TestCase):
                     self.assertEqual(tl[1 + n * 8 + b][1], want)
 
 
+LONG_C = ROOT / "components" / "amusant" / "amusant_ir_long.c"
+INCLUDE = ROOT / "components" / "amusant" / "include"
+def c_array(text: str, name: str) -> bytes:
+    m = re.search(r"static const uint8_t " + name + r"\[43\] = \{(.*?)\};", text, flags=re.S)
+    assert m, name
+    return bytes(int(v, 16) for v in re.findall(r"0x([0-9A-Fa-f]{2})", m.group(1)))
+class FirmwareTableTests(unittest.TestCase):
+    """The firmware's built-in HITACHI_AC344 frames (components/amusant/amusant_ir_long.c) are regenerated here with the
+    generator and compared byte for byte, timing for timing, so the C table and the tool cannot drift."""
+    def setUp(self):
+        self.text = LONG_C.read_text(encoding="utf-8")
+    def test_c_payloads_equal_generator_output(self):
+        self.assertEqual(c_array(self.text, "k_ac344_on"), h.build(True))
+        self.assertEqual(c_array(self.text, "k_ac344_off"), h.build(False))
+        self.assertIn("scripts/v2/ir/hitachi_ac344.py", self.text)   # the comment names the generator
+    def test_c_protocol_constants_equal_generator(self):
+        m = re.search(r"\{AMUSANT_LONG_PROTO_HITACHI_AC344, (\d+), (\d+), (\d+), (\d+), (\d+), (\d+), (\d+)u, (\d+)u, (\d+), (\d+)\}",
+                      self.text)
+        self.assertIsNotNone(m)
+        got = tuple(int(v) for v in m.groups())
+        self.assertEqual(got, (h.HDR_MARK, h.HDR_SPACE, h.BIT_MARK, h.ZERO_SPACE, h.ONE_SPACE, h.BIT_MARK, h.GAP,
+                               h.CARRIER_HZ, h.DUTY_PCT, h.STATE_LEN))
+    def test_c_encoder_timeline_equals_generator(self):
+        """Compiles the firmware table with the host compiler and compares the encoder's word sequence, folded into
+        (mark, space) pairs, with h.timeline(): 346 pairs per frame, exact."""
+        cc = shutil.which("gcc") or shutil.which("cc") or shutil.which("clang")
+        if not cc:
+            self.skipTest("NOT RUN: needs a host C compiler on PATH")
+        prog = r"""
+#include <stdio.h>
+#include "amusant_ir_long.h"
+int main(void) {
+    for (size_t k = 0; k < amusant_long_count(); k++) {
+        uint32_t w[400];
+        size_t n = amusant_long_expand(amusant_long_at(k), w, 400);
+        printf("F%u", (unsigned)amusant_long_at(k)->id);
+        for (size_t i = 0; i < n; i++) printf(" %lx", (unsigned long)w[i]);
+        printf("\n");
+    }
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "dump.c"
+            src.write_text(prog, encoding="utf-8")
+            exe = Path(tmp) / "dump.exe"
+            r = subprocess.run([cc, "-std=c11", "-O1", "-Wall", "-Werror", f"-I{INCLUDE}", str(src), str(LONG_C),
+                                str(ROOT / "components" / "amusant" / "amusant_nec.c"), "-o", str(exe)],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            out = subprocess.run([str(exe)], capture_output=True, text=True, check=True).stdout.split("\n")
+        frames = {1: h.build(True), 2: h.build(False)}
+        seen = 0
+        for line in filter(None, out):
+            head, *words = line.split()
+            pairs: list[list[int]] = []
+            for w in (int(x, 16) for x in words):
+                d0, l0, d1, l1 = w & 0x7FFF, (w >> 15) & 1, (w >> 16) & 0x7FFF, w >> 31
+                self.assertEqual(l1, 0)
+                if l0:
+                    pairs.append([d0, d1])
+                else:
+                    pairs[-1][1] += d0 + d1   # idle continuation of the gap
+            self.assertEqual([tuple(p) for p in pairs], h.timeline(frames[int(head[1:])]))
+            self.assertEqual(len(pairs), 346)
+            seen += 1
+        self.assertEqual(seen, 2)
 if __name__ == "__main__":
     unittest.main()
