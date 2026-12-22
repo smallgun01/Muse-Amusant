@@ -9,8 +9,8 @@
   and the log directory became parameters.
 
   0. Device identity record (R1-2): -IdentityFile must point to a LOCAL JSON record, kept outside the
-     repository, that was written when the backup was taken (Get-DeviceIdentity.ps1 in this directory, or
-     Backup-Flash.ps1 of the session tools in a later PR). A missing, unreadable or incomplete record stops
+     repository, that was written when the backup was taken (Get-DeviceIdentity.ps1 in this directory; the
+     session tool Backup-Flash.ps1 does not write one). A missing, unreadable or incomplete record stops
      the script before anything else. -Yes does not skip this step.
   1. Unsets PYTHONPATH and dot-sources the ESP-IDF v6.0.3 export.ps1 (-IdfExport).
   2. Checks the image: SHA-256 equals -ExpectedSha256, size is exactly 8,388,608 bytes,
