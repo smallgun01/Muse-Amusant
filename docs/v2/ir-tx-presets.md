@@ -1,5 +1,5 @@
 # IR transmit presets (BetaRail only)
-Evidence labels (VERIFIED, INFERRED, UNRESOLVED, NOT RUN) are used only for hardware and measurement claims. Nothing here is independently reviewed, and no device was touched for this document.
+Evidence labels (VERIFIED, INFERRED, UNRESOLVED, NOT RUN) are used only for hardware and measurement claims. Nothing here is independently reviewed. Hardware results are in section 10.
 ## 1. Purpose
 Lets the owner send a few fixed signals from the device without learning them. `Tools > IR remote > Add preset` offers the entries below. Picking one and confirming it creates an ordinary store record (`amusant_store_save_labeled`, a save that takes a caller-chosen label) that the owner can then send with Test send and, if the owner allows it on the device, Muse can send by record ID.
 ## 2. Preset table
@@ -24,12 +24,12 @@ They differ only in bytes 27 and 28 (power flag, byte 27 bit 4, and its inverse)
 The receive path is degraded: the receiver mostly reports a short pulse at the end of each optical mark, and pulses are often missed. Pulse-distance protocols can still be read from the intervals between pulses (interval = space + next mark). Applied to raw dumps of the owner's remote (POWER key):
 - Consensus NEC standard, address 0x24, command 0x16. Address inverse (0xDB) and command inverse (0xE9) are both valid.
 - 8 captures held all 34 pulses and each decodes uniquely to `24 DB 16 E9`. 28 of 30 captures with at least 28 pulses fit that timeline within 120 us; the 2 exceptions contain extra pulses, not another payload. The decoder's top candidate won 20 of 33 frame-sized captures; minority candidates (support 1 each) are swapped-adjacent-bit artifacts of merged intervals.
-- Confidence: high (INFERRED from the offline decode). Not yet confirmed by the TV reacting: NOT RUN.
+- Confidence: high (INFERRED from the offline decode). Confirmed on the device by the TV reacting (section 10).
 
 The decode note and its JSON summary are kept outside the repository (git-ignored evidence); they contain no raw lines and no identifiers.
 ## 4. Hitachi A/C frames
 - Family: the remote's intervals (bit 0 about 915 us, bit 1 about 1680 us, header end to first bit about 2109 us) fit the public IRremoteESP8266 Hitachi AC timings (header 3300/1700, bit mark 400, zero space 500, one space 1250) and rule out AC424 and AC3. Bytes 0-16 were recovered from the capture: they match the generator's output except bytes 13/14 (temperature: the capture had 25 C, the owner asked for 26 C).
-- Bytes 17-42 (including the power flag) were never captured. They come from the library's AC344 default state as reproduced by the generator. INFERRED; whether the A/C accepts them is NOT RUN.
+- Bytes 17-42 (including the power flag) were never captured. They come from the library's AC344 default state as reproduced by the generator. The A/C accepted them on the device (section 10).
 - Generator: `scripts/v2/ir/hitachi_ac344.py` (commit c46828f), pure Python, uses the public library only as a reference for layout and constants. `build(True)` and `build(False)` give the two payloads above.
 - Drift guard: `tests/v2/test_hitachi_ac344.py` (`FirmwareTableTests`) parses the C table in `components/amusant/amusant_ir_long.c`, compares it byte for byte with the generator, compares the protocol constants, and compiles the firmware table with the host compiler to compare the encoder's word sequence with `timeline()` (346 pairs per frame, exact).
 ## 5. Owner-approved change (2026-12-21)
@@ -62,13 +62,23 @@ On-device NEC interval-decoding learn: since the receive path is degraded but us
 ## 9. Build evidence
 | Variant | Commit | Result |
 | --- | --- | --- |
-| BetaRail | this change | Build started in the background; result NOT RUN at the time of writing (log kept in the git-ignored evidence folder). |
+| BetaRail (image BetaRail-tx2) | 7238894 | Built and flashed by the owner; hardware results in section 10. |
 | Beta | not built | NOT RUN (absence of the preset and long-frame code is shown by the rules and tests only) |
-## 10. Hardware and limits (NOT RUN)
-- Flash, camera check, TV test and A/C test: NOT RUN.
-- TV POWER is from an offline decode of the owner's remote; the TV reacting is not yet observed.
-- AC ON/OFF bytes 17-42 are the library default, not captured; whether the A/C accepts them is not known.
-- AOC POWER/MUTE gave no response on the InFocus TV.
+## 10. Hardware evidence and limits
+Image `BetaRail-tx2`, built from 7238894, bare StickS3 on USB. One session, 7 sends on the device:
+| # | Path | Send | Target |
+| --- | --- | --- | --- |
+| 1-2 | Device menu (Tools) | TV POWER twice (on, then off) | TV with an NEC remote (InFocus) |
+| 3-4 | Device menu (Tools) | AC ON, AC OFF | Hitachi A/C (RF09T1 remote family) |
+| 5 | Muse `ir.send`, authorized on the device | TV off | same TV |
+| 6-7 | Muse `ir.send`, authorized on the device | A/C on, A/C off | same A/C |
+
+- **Results (VERIFIED on the device):** all 7 sends actuated the target. AC ON beeped and set COOL 26 C with fan AUTO. AC OFF turned the A/C off. Muse reported completion for each of its 3 sends.
+- **Counters:** `sent` went from 10 to 17. `send_failed`, `rejected` and `rate_limited` stayed at 0.
+- **Rail and memory:** no reset during the session. After the sends the rail was released: state off, `rail_claims` 0, leases empty, `rail_fault` false. The internal and DMA heap minimums did not change.
+- **Open observation:** the boot of this session had reset reason brownout, about 37 minutes before the capture. The cause is unknown. One earlier brownout was seen after a previous flash. Not explained; not shown to be related to IR.
+- **Known limit:** the menu send path does not log a line per preset sent. A later PR adds it.
+- **Other limits:** AOC POWER/MUTE gave no response on the InFocus TV. The A/C was tested with one unit and one remote family; other Hitachi models are not covered.
 ## 11. Owner test plan
 1. Back up, flash the `BetaRail` image, bare StickS3 on USB, nothing on Grove or Hat.
 2. `Tools > IR remote > Add preset > IR TEST > Yes`; Test send while watching the LED through a phone camera (flash expected).
