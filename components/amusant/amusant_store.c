@@ -285,6 +285,10 @@ static void publish(amusant_store_t *st, amusant_store_state_t state, const amus
             memset(&st->img, 0, sizeof(st->img));
         }
         st->slot = slot;
+        st->stats.records_unusable = 0;
+        for (unsigned i = 0; i < st->img.count; i++) {
+            st->stats.records_unusable += st->img.rec[i].unusable ? 1u : 0u;
+        }
     }
     st->ram.unlock(st->ram.ctx);
 }
@@ -373,6 +377,7 @@ amusant_status_t amusant_store_load(amusant_store_t *st)
             if (st->ram.lock(st->ram.ctx)) {
                 st->state = AMUSANT_STORE_FAILED_CLOSED;
                 memset(&st->img, 0, sizeof(st->img));
+                st->stats.records_unusable = 0;
                 st->slot = -1;
                 st->ram.unlock(st->ram.ctx);
             }
@@ -397,7 +402,6 @@ amusant_status_t amusant_store_load(amusant_store_t *st)
     } else if (ra == SLOT_VALID || rb == SLOT_VALID) {
         bool use_b = rb == SLOT_VALID && (ra != SLOT_VALID || (int32_t)(st->work_b.generation - st->work.generation) > 0);
         publish(st, AMUSANT_STORE_READY, use_b ? &st->work_b : &st->work, use_b ? 1 : 0);
-        st->stats.records_unusable = (uint32_t)amusant_store_unusable_count(st);
         ret = AMUSANT_OK;
     } else if (ra == SLOT_INVALID || rb == SLOT_INVALID) {
         publish(st, AMUSANT_STORE_DAMAGED, NULL, -1);
@@ -637,6 +641,7 @@ bool amusant_store_owner_wipe(amusant_store_t *st)
     bool locked = st->ram.lock(st->ram.ctx);
     st->state = AMUSANT_STORE_FAILED_CLOSED;
     memset(&st->img, 0, sizeof(st->img));
+    st->stats.records_unusable = 0;
     st->slot = -1;
     if (locked) {
         st->ram.unlock(st->ram.ctx);

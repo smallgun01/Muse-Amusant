@@ -764,7 +764,7 @@ static void test_unknown_record_skipped(void)
     CHECK(f_set(&g_kv, "b", bytes, sizeof(bytes)) == AMUSANT_OK);
     boot(&g_st2, &g_kv);
     CHECK(amusant_store_load(&g_st2) == AMUSANT_OK && amusant_store_state(&g_st2) == AMUSANT_STORE_READY);
-    CHECK(g_st2.stats.records_unusable == 3 && amusant_store_unusable_count(&g_st2) == 3);
+    CHECK(g_st2.stats.records_unusable == 3 && amusant_store_unusable_count(&g_st2) == 3 && g_st2.img.count == 4);
     amusant_store_entry_t list[AMUSANT_STORE_CAPACITY];
     CHECK(amusant_store_list(&g_st2, list, AMUSANT_STORE_CAPACITY, NULL) == 1 && list[0].id == 1);
     amusant_nec_frame_t got, want = frame_n(1);

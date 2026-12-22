@@ -229,9 +229,9 @@ static void print_status(void)
     /* The store's counters only: no label, address or command. */
     amusant_store_esp_status_t ss;
     amusant_store_esp_status(&ss);
-    printf("@" AMUSANT_IR_WORD " {\"store\":\"%s\",\"records\":%u,\"gen\":%u,\"commits\":%u,\"commit_failed\":%u,"
+    printf("@" AMUSANT_IR_WORD " {\"store\":\"%s\",\"records\":%u,\"unusable\":%u,\"gen\":%u,\"commits\":%u,\"commit_failed\":%u,"
            "\"budget_refused\":%u,\"denied\":%u,\"slot_invalid\":%u,\"wipes\":%u,\"wipe_failed\":%u}\n",
-           amusant_store_state_name(ss.state), (unsigned)ss.count, (unsigned)ss.generation, (unsigned)ss.stats.commits,
+           amusant_store_state_name(ss.state), (unsigned)ss.count, (unsigned)ss.stats.records_unusable, (unsigned)ss.generation, (unsigned)ss.stats.commits,
            (unsigned)ss.stats.commit_failed, (unsigned)ss.stats.budget_refused, (unsigned)ss.stats.denied,
            (unsigned)ss.stats.slot_invalid, (unsigned)ss.stats.wipes, (unsigned)ss.stats.wipe_failed);
 #endif

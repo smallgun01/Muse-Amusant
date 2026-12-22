@@ -115,7 +115,7 @@ typedef struct {
 
 typedef struct {
     uint32_t loads, commits, commit_failed, budget_refused, denied, wipes, wipe_failed, slot_invalid;
-    uint32_t records_unusable; /* unusable (hidden) records in the image of the last load or commit */
+    uint32_t records_unusable; /* unusable (hidden) records in the current image; printed as "unusable" by the bench */
 } amusant_store_stats_t;
 
 typedef struct {
