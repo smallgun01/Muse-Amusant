@@ -1,5 +1,7 @@
 """Gate-session toolkit (scripts/v2/session): capture helpers, summarizer, redaction, PowerShell parse."""
 import importlib.util
+import os
+import re
 import shutil
 import subprocess
 import sys
@@ -102,40 +104,106 @@ class Summary(unittest.TestCase):
         self.assertIn("heartbeats: none", summ.summarize([]))
 
 
-@unittest.skipUnless(shutil.which("powershell"), "needs Windows PowerShell")
-class PowerShellScripts(unittest.TestCase):
+PS_EXE = shutil.which("pwsh") or shutil.which("powershell")
+
+
+@unittest.skipUnless(PS_EXE, "needs pwsh or Windows PowerShell")
+class PowerShellParse(unittest.TestCase):
+    """Runs wherever a PowerShell exists (pwsh is preinstalled on GitHub ubuntu-24.04 runners)."""
+
     def test_scripts_parse(self):
         for name in ("Backup-Flash.ps1", "Flash-Image.ps1", "Capture.ps1"):
             cmd = ("$e=$null;[void][System.Management.Automation.Language.Parser]::ParseFile("
                    f"'{SESSION / name}',[ref]$null,[ref]$e);if($e){{$e|%{{$_.Message}};exit 1}}")
-            r = subprocess.run(["powershell", "-NoProfile", "-Command", cmd], capture_output=True, text=True)
+            r = subprocess.run([PS_EXE, "-NoProfile", "-Command", cmd], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, name + r.stdout)
 
-    def test_flash_image_never_names_nvs_and_requires_hashes(self):
-        text = (SESSION / "Flash-Image.ps1").read_text(encoding="utf-8")
-        for needle in ("ExpectedAppSha256", "MaxBackupAgeMinutes", "Type FLASH", "never NVS", "--after', 'watchdog-reset"):
-            self.assertIn(needle, text)
-        self.assertNotIn("erase-flash", text)
-        self.assertNotIn("--erase-all", text)
-        for needle in ("ExpectedBootloaderSha256", "ExpectedPartitionTableSha256", "ExpectedOtadataSha256", "0x3E0000"):
-            self.assertIn(needle, text)
 
-    def _flash(self, tmp, sizes, hash_override=None):
+# The behavioural tests below run the real script with -DryRun on a synthetic temp build directory (no
+# device, no port). They were written against Windows PowerShell 5.1, so they run on Windows, or elsewhere
+# when V2_PS_BEHAVIOUR=1 is set. CI (ubuntu) runs the static and Python tests plus the parse test above.
+@unittest.skipUnless(PS_EXE and (os.name == "nt" or os.environ.get("V2_PS_BEHAVIOUR") == "1"),
+                     "needs Windows PowerShell (or V2_PS_BEHAVIOUR=1 with pwsh)")
+class PowerShellScripts(unittest.TestCase):
+
+    def _flash(self, tmp, sizes, hash_override=None, args_text=None, backup=None, log_dir=None):
         """Run Flash-Image.ps1 -DryRun on a synthetic build dir; checks fail before any tool or port is used."""
-        import hashlib, json, os
+        import hashlib, json
         names = {"0x0": "bl.bin", "0x10000": "pt.bin", "0x1d000": "od.bin", "0x20000": "app.bin"}
         for off, n in names.items():
             Path(tmp, n).write_bytes(bytes([1]) * sizes[off])
-        Path(tmp, "flasher_args.json").write_text(json.dumps({
+        Path(tmp, "flasher_args.json").write_text(args_text if args_text is not None else json.dumps({
             "flash_settings": {"flash_mode": "dio", "flash_freq": "80m", "flash_size": "keep"},
             "flash_files": names}), encoding="utf-8")
         h = {o: hashlib.sha256(Path(tmp, n).read_bytes()).hexdigest() for o, n in names.items()}
         h.update(hash_override or {})
-        cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(SESSION / "Flash-Image.ps1"),
+        cmd = [PS_EXE, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(SESSION / "Flash-Image.ps1"),
                "-BuildDir", tmp, "-ExpectedAppSha256", h["0x20000"], "-ExpectedBootloaderSha256", h["0x0"],
                "-ExpectedPartitionTableSha256", h["0x10000"], "-ExpectedOtadataSha256", h["0x1d000"],
-               "-Backup", os.path.join(tmp, "none.bin"), "-LogDir", tmp, "-DryRun"]
+               "-Backup", backup or os.path.join(tmp, "none.bin"), "-LogDir", log_dir or tmp, "-DryRun"]
         return subprocess.run(cmd, capture_output=True, text=True)
+
+    def test_flash_image_rejects_bad_flasher_args(self):
+        import tempfile
+        good = ('{"flash_settings":{"flash_mode":"dio","flash_freq":"80m","flash_size":"keep"},'
+                '"flash_files":{%s}}')
+        base = '"0x0":"bl.bin","0x10000":"pt.bin","0x1d000":"od.bin","0x20000":"app.bin"'
+        cases = [
+            ("duplicate key", good % (base + ',"0x0":"bl.bin"'), "repeated"),
+            ("same offset spelled twice", good % (base + ',"0x00000":"bl.bin"'), "more than once"),
+            ("nvs offset", good % (base + ',"0x11000":"bl.bin"'), "never NVS"),
+            ("path escape", good % base.replace('"app.bin"', '"../app.bin"'), "outside the build directory"),
+            ("bad flash mode", (good % base).replace('"dio"', '"dio --erase-all"'), "flash_mode"),
+        ]
+        for label, text, msg in cases:
+            with tempfile.TemporaryDirectory() as tmp:
+                r = self._flash(tmp, self.OK_SIZES, args_text=text)
+                self.assertEqual(r.returncode, 1, label + r.stdout + r.stderr)
+                self.assertIn(msg, r.stdout, label)
+
+    def test_flash_image_sidecar_fails_closed(self):
+        import tempfile, time
+        good_hex = "a" * 64
+        for label, body, msg in [
+            ("no sha256 line", "bytes=8388608\n", "exactly one sha256="),
+            ("short value", "sha256=" + "a" * 63 + "\n", "64 hex"),
+            ("long value", "sha256=" + "a" * 65 + "\n", "64 hex"),
+            ("non hex", "sha256=" + "g" * 64 + "\n", "64 hex"),
+            ("empty value", "sha256=\n", "64 hex"),
+            ("two lines", f"sha256={good_hex}\nsha256={good_hex}\n", "exactly one sha256="),
+        ]:
+            with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as bdir:
+                bk = Path(bdir, "b.bin")
+                bk.write_bytes(bytes(8388608))
+                Path(bdir, "b.sha256.txt").write_text(body, encoding="ascii")
+                r = self._flash(tmp, self.OK_SIZES, backup=str(bk))
+                self.assertEqual(r.returncode, 1, label + r.stdout + r.stderr)
+                self.assertIn(msg, r.stdout, label)
+
+    def test_flash_image_refuses_repo_log_dir_outside_cache(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            r = self._flash(tmp, self.OK_SIZES, log_dir=str(ROOT / "docs" / "v2"))
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("outside .cache", r.stdout)
+
+    def test_backup_flash_and_capture_refuse_unsafe_names(self):
+        import tempfile
+        bad = ["..\\x", "../x", "a/b", "C:x", "-x", "x..y", "a b", "x.", "", "x" * 65, "a\nb"]
+        with tempfile.TemporaryDirectory() as out:
+            for name in bad:
+                r = subprocess.run([PS_EXE, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(SESSION / "Backup-Flash.ps1"),
+                                    "-OutDir", out, f"-Name:{name}", "-DryRun"], capture_output=True, text=True)
+                if name == "":
+                    continue  # an empty -Name means "use the default"
+                self.assertEqual(r.returncode, 1, repr(name) + r.stdout + r.stderr)
+                self.assertIn("is not allowed", r.stdout, repr(name))
+            self.assertEqual(os.listdir(out), [])
+        for tag in ["..\\x", "../../x", "-x", "C:x", "a/b"]:
+            r = subprocess.run([PS_EXE, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(SESSION / "Capture.ps1"),
+                                f"-Tag:{tag}", "-DryRun"], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1, repr(tag) + r.stdout + r.stderr)
+            self.assertIn("is not allowed", r.stdout, repr(tag))
 
     OK_SIZES = {"0x0": 22752, "0x10000": 3072, "0x1d000": 8192, "0x20000": 4096}
 

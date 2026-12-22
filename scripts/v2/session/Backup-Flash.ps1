@@ -19,8 +19,10 @@
 
   Parameters:
     -OutDir     directory for the backup (required; keep it private, outside the repo)
-    -Name       base file name (default sticks3_session_<yyyyMMdd-HHmm>_8MB)
-    -Port       serial port (default COM5)
+    -Name       base file name (default sticks3_session_<yyyyMMdd-HHmm>_8MB). Allowlist
+                ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$, no '..'; anything else is refused. The
+                resolved output paths must stay inside -OutDir.
+    -Port       serial port, COM<n> only (default COM5)
     -IdfExport  ESP-IDF v6.0.3 export.ps1 (default C:\esp\v6.0.3\esp-idf\export.ps1)
     -DryRun
 
@@ -40,19 +42,34 @@ $repo = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $here))
 if (-not $Name) { $Name = 'sticks3_session_{0}_8MB' -f (Get-Date -Format 'yyyyMMdd-HHmm') }
 function Say([string]$m) { Write-Host $m }
 function Fail([string]$m) { Say "FAIL: $m"; Say 'RESULT: FAIL'; exit 1 }
+# Name allowlist: 1-64 characters, starts with a letter or digit, no separator, colon, drive letter or '..'.
+# \z (not $) so that a trailing newline cannot slip through.
+function Test-SafeName([string]$s) {
+    return ($s -cmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\z') -and (-not $s.Contains('..')) -and (-not $s.EndsWith('.'))
+}
+# True when the full path of $child is $parent or lies below it.
+function Test-Inside([string]$child, [string]$parent) {
+    $sep = [IO.Path]::DirectorySeparatorChar
+    $c = [IO.Path]::GetFullPath($child).TrimEnd($sep, [IO.Path]::AltDirectorySeparatorChar) + $sep
+    $p = [IO.Path]::GetFullPath($parent).TrimEnd($sep, [IO.Path]::AltDirectorySeparatorChar) + $sep
+    return $c.StartsWith($p, [StringComparison]::OrdinalIgnoreCase)
+}
+if (-not (Test-SafeName $Name)) { Fail "-Name '$Name' is not allowed: use 1-64 characters of A-Z a-z 0-9 . _ - (start with a letter or digit; no path separator, colon or '..')" }
+if ($Port -cnotmatch '^COM[0-9]{1,3}\z') { Fail "-Port '$Port' is not allowed (expected COM<n>)" }
 
 # the backup holds secrets: never inside the repository (except the git-ignored .cache)
 $outFull = [IO.Path]::GetFullPath($OutDir)
-$repoFull = [IO.Path]::GetFullPath($repo).TrimEnd('\') + '\'
-$cacheFull = (Join-Path $repoFull '.cache') + '\'
-if (($outFull.TrimEnd('\') + '\').StartsWith($repoFull, [StringComparison]::OrdinalIgnoreCase) -and
-    -not ($outFull.TrimEnd('\') + '\').StartsWith($cacheFull, [StringComparison]::OrdinalIgnoreCase)) {
+if ((Test-Inside $outFull $repo) -and -not (Test-Inside $outFull (Join-Path $repo '.cache'))) {
     Fail "OutDir $outFull is inside the repository; use a private directory outside it (or .cache)"
 }
-New-Item -ItemType Directory -Path $outFull -Force | Out-Null
 $f1 = Join-Path $outFull ($Name + '.bin')
 $f2 = Join-Path $outFull ($Name + '.read2.tmp.bin')
 $side = Join-Path $outFull ($Name + '.sha256.txt')
+# fail closed: every file written must resolve to a place directly inside the verified OutDir
+foreach ($p in @($f1, $f2, $side)) {
+    if (-not (Test-Inside $p $outFull) -or ([IO.Path]::GetFullPath((Split-Path -Parent $p)).TrimEnd('\', '/') -ine $outFull.TrimEnd('\', '/'))) { Fail "output path $p escapes $outFull" }
+}
+New-Item -ItemType Directory -Path $outFull -Force | Out-Null
 if ((Test-Path -LiteralPath $f1) -or (Test-Path -LiteralPath $side)) { Fail "$f1 or its sidecar already exists; choose another -Name" }
 
 Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue

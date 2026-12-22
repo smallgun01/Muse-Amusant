@@ -30,11 +30,27 @@ _SSID = [
     re.compile(r"(?i)(\bssid[s]?\s*[=:]\s*)[^,;\r\n]+"),
     re.compile(r"(?i)(\bnetwork\s*[=:]\s*)[^,;\r\n]+"),
 ]
-_SECRET = re.compile(r"(?i)\b(api[-_ ]?key|token|secret|password|passwd|psk|authorization|xi-api-key|key)\s*[=:]\s*\S+")
+# Credentials. Applied in this order, before the identifier patterns below.
+# 1. "Authorization: <scheme> <credential>" (header, kv or JSON form): the whole value goes, scheme included.
+_AUTH = re.compile(
+    r"""(?i)(\bauthorization\b["']?\s*[=:]\s*)(?:"[^"]*"|'[^']*'|(?:(?:bearer|basic|digest|token)\s+)?[^\s,;&)}\]]+)""")
+# 2. A bare "Bearer <credential>" anywhere; "Basic <base64>" only when the word after it looks like base64
+#    (so that ordinary prose such as "Basic settings" is kept).
+_BEARER = re.compile(r"(?i)\b(bearer)\s+[^\s,;&)}\]\"']+")
+_BASIC = re.compile(r"\b([Bb]asic)\s+(?=[A-Za-z0-9+/][a-z]*[A-Z0-9+/])[A-Za-z0-9+/]{8,}={0,2}")
+# 3. key=value, key: value and JSON "key": "value" (quoted or not) for the names below, with optional
+#    prefixes such as device_token, x-api-key, client_secret.
+_SECRET = re.compile(
+    r"""(?i)(?<![A-Za-z0-9])["']?((?:[A-Za-z0-9]+[_.-])*(?:api[-_ ]?key|access[-_]?token|refresh[-_]?token|id[-_]?token"""
+    r"""|token|secret|password|passwd|pwd|psk|key))(?![A-Za-z0-9])["']?\s*[=:]\s*"""
+    r"""(?:"[^"]*"|'[^']*'|[^\s,;&)}\]]+)""")
 
 
 def redact(text: str) -> str:
-    out = _SECRET.sub(lambda m: f"{m.group(1)}=<redacted>", text)
+    out = _AUTH.sub(lambda m: m.group(1) + "<redacted>", text)
+    out = _BEARER.sub(lambda m: m.group(1) + " <redacted>", out)
+    out = _BASIC.sub(lambda m: m.group(1) + " <redacted>", out)
+    out = _SECRET.sub(lambda m: f"{m.group(1)}=<redacted>", out)
     for rx in _SSID:
         out = rx.sub(lambda m: m.group(1) + "<ssid>", out)
     out = _MAC.sub("<mac>", out)

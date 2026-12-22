@@ -72,8 +72,56 @@ class LineSplitter:
         return [text] if text else []
 
 
+# Repo root = three levels above this file (scripts/v2/session/capture.py). Capture.ps1 derives the
+# same root with three Split-Path -Parent steps from its own folder; tests/v2/test_session_tools.py
+# checks that both agree.
+REPO_ROOT = Path(__file__).resolve().parents[3]
+EVIDENCE_REL = Path(".cache") / "v2" / "evidence" / "session"
+TAG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+
+
+def validate_tag(tag: str) -> str:
+    """Strict allowlist for the file-name prefix: no separator, drive letter, colon, leading dash or '..'."""
+    if not isinstance(tag, str) or not TAG_RE.fullmatch(tag) or ".." in tag or tag.endswith("."):
+        raise ValueError(f"invalid --tag {tag!r}: use 1-64 characters of A-Z a-z 0-9 . _ - (start with a letter or digit)")
+    return tag
+
+
+def validate_port(port: str) -> str:
+    if not re.fullmatch(r"COM[0-9]{1,3}", port) and not re.fullmatch(r"/dev/tty[A-Za-z0-9]{1,16}", port):
+        raise argparse.ArgumentTypeError(f"invalid port {port!r}")
+    return port
+
+
+def _is_within(child: Path, parent: Path) -> bool:
+    try:
+        child.relative_to(parent)
+        return True
+    except ValueError:
+        return False
+
+
+def check_out_dir(out_dir: Path, repo_root: Path = REPO_ROOT) -> Path:
+    """Raw logs may hold the Wi-Fi name and ids: allow the git-ignored <repo>/.cache or a folder outside the repo."""
+    full = Path(out_dir).resolve()
+    root = Path(repo_root).resolve()
+    if _is_within(full, root) and not _is_within(full, root / ".cache"):
+        raise ValueError(f"--out-dir {full} is inside the repository but outside .cache; use .cache or a folder outside the repo")
+    return full
+
+
+def log_path(out_dir: Path, tag: str, now: datetime) -> Path:
+    """Validated tag; the resolved path must stay directly inside out_dir (fail closed)."""
+    validate_tag(tag)
+    base = Path(out_dir).resolve()
+    path = (base / f"{tag}-{now:%Y%m%d-%H%M%S}.raw.log").resolve()
+    if path.parent != base:
+        raise ValueError(f"log path {path} escapes {base}")
+    return path
+
+
 def default_out_dir() -> Path:
-    return Path(__file__).resolve().parents[3] / ".cache" / "v2" / "evidence" / "session"
+    return REPO_ROOT / EVIDENCE_REL
 
 
 def open_port(serial_mod, port: str):
@@ -88,16 +136,19 @@ def open_port(serial_mod, port: str):
 
 
 def run(args) -> int:
-    import serial  # pyserial (ships with the ESP-IDF Python environment)
-
     args.send = split_send_words(args.send)
     for line in args.send:
         if not is_allowed_send(line):
             print(f"refused: {line!r} is not an allowed read-only word {ALLOWED_SEND}", file=sys.stderr)
             return 2
-    out_dir = Path(args.out_dir) if args.out_dir else default_out_dir()
+    try:
+        out_dir = check_out_dir(Path(args.out_dir) if args.out_dir else default_out_dir())
+        path = log_path(out_dir, args.tag, datetime.now())
+    except ValueError as exc:
+        print(f"refused: {exc}", file=sys.stderr)
+        return 2
+    import serial  # pyserial (ships with the ESP-IDF Python environment); imported after the argument checks
     out_dir.mkdir(parents=True, exist_ok=True)
-    path = out_dir / f"{args.tag}-{datetime.now():%Y%m%d-%H%M%S}.raw.log"
     start = time.monotonic()
     deadline = start + args.duration if args.duration > 0 else None
     splitter = LineSplitter()
@@ -153,7 +204,7 @@ def run(args) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--port", default="COM5")
+    ap.add_argument("--port", default="COM5", type=validate_port)
     ap.add_argument("--tag", default="capture", help="file name prefix, e.g. beta-boot")
     ap.add_argument("--out-dir", default=None, help="default: <repo>/.cache/v2/evidence/session (git-ignored)")
     ap.add_argument("--duration", type=float, default=0, help="seconds; 0 = until Ctrl+C")
