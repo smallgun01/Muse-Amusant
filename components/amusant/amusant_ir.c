@@ -387,11 +387,13 @@ amusant_status_t amusant_ir_send(amusant_ir_t *ir, const amusant_nec_frame_t *fr
     int n = 0;
     const bool is_long = amusant_frame_is_long_ref(frame);
     if (is_long) {
+        if (!ir->port.tx_send_long || !ir->port.tx_long_known || !ir->port.tx_long_known(ir->port.ctx, frame->address)) {
+            /* No encoder in this image, or a reference that is not in its built-in table (an id from a newer or other
+             * firmware): refused before any lease, rail or hardware call. Never INVALID after a claim. */
+            return AMUSANT_UNSUPPORTED;
+        }
         if (repeats != 0) {
             return AMUSANT_INVALID; /* a built-in long frame is sent once */
-        }
-        if (!ir->port.tx_send_long) {
-            return AMUSANT_UNSUPPORTED; /* this image has none: refused before any port call */
         }
     } else {
         if (!frame || !amusant_nec_frame_valid(frame) || repeats > AMUSANT_NEC_MAX_REPEATS) {

@@ -175,7 +175,7 @@ void amusant_store_encode(const amusant_store_image_t *img, uint8_t out[AMUSANT_
         uint8_t *p = out + AMUSANT_STORE_HEADER_BYTES + i * AMUSANT_STORE_RECORD_BYTES;
         put16(p, r->id);
         p[2] = r->remote_allowed ? FLAG_REMOTE : 0;
-        p[3] = PROTO_NEC;
+        p[3] = r->kind ? r->kind : PROTO_NEC;
         put16(p + 4, r->frame.address);
         p[6] = r->frame.command;
         p[7] = r->frame.variant;
@@ -225,7 +225,7 @@ amusant_status_t amusant_store_decode(const uint8_t *buf, size_t len, amusant_st
         }
         amusant_store_record_t *r = &img->rec[i];
         r->id = get16(p);
-        if (r->id == 0 || r->id >= next_id || (p[2] & ~FLAG_REMOTE) || p[3] != PROTO_NEC ||
+        if (r->id == 0 || r->id >= next_id || (p[2] & ~FLAG_REMOTE) || p[3] == 0 ||
             !all_zero(p + 32, 4)) {
             return AMUSANT_INVALID;
         }
@@ -233,9 +233,10 @@ amusant_status_t amusant_store_decode(const uint8_t *buf, size_t len, amusant_st
         r->frame.address = get16(p + 4);
         r->frame.command = p[6];
         r->frame.variant = p[7];
-        if (!amusant_frame_holdable(&r->frame)) {
-            return AMUSANT_INVALID;
-        }
+        /* An unknown kind byte, or a frame this firmware's codec does not accept (an unknown variant): only this record
+         * is unusable. The 36-byte layout, id, flags and label stay checked, so a malformed image is still damaged. */
+        r->kind = p[3] == PROTO_NEC ? 0 : p[3];
+        r->unusable = r->kind != 0 || !amusant_frame_holdable(&r->frame);
         size_t ln = bounded_len((const char *)p + 8, AMUSANT_STORE_LABEL_MAX);
         memcpy(r->label, p + 8, ln);
         r->label[ln] = '\0';
@@ -396,6 +397,7 @@ amusant_status_t amusant_store_load(amusant_store_t *st)
     } else if (ra == SLOT_VALID || rb == SLOT_VALID) {
         bool use_b = rb == SLOT_VALID && (ra != SLOT_VALID || (int32_t)(st->work_b.generation - st->work.generation) > 0);
         publish(st, AMUSANT_STORE_READY, use_b ? &st->work_b : &st->work, use_b ? 1 : 0);
+        st->stats.records_unusable = (uint32_t)amusant_store_unusable_count(st);
         ret = AMUSANT_OK;
     } else if (ra == SLOT_INVALID || rb == SLOT_INVALID) {
         publish(st, AMUSANT_STORE_DAMAGED, NULL, -1);
@@ -423,12 +425,31 @@ size_t amusant_store_list(amusant_store_t *st, amusant_store_entry_t *out, size_
         *state = st->state;
     }
     if (st->state == AMUSANT_STORE_READY) {
-        for (; n < st->img.count && n < cap; n++) {
-            const amusant_store_record_t *r = &st->img.rec[n];
+        for (unsigned i = 0; i < st->img.count && n < cap; i++) {
+            const amusant_store_record_t *r = &st->img.rec[i];
+            if (r->unusable) {
+                continue; /* hidden: counted by amusant_store_unusable_count, never listed */
+            }
             out[n].id = r->id;
             out[n].remote_allowed = r->remote_allowed;
             out[n].variant = r->frame.variant;
             memcpy(out[n].label, r->label, sizeof(out[n].label));
+            n++;
+        }
+    }
+    st->ram.unlock(st->ram.ctx);
+    return n;
+}
+
+size_t amusant_store_unusable_count(amusant_store_t *st)
+{
+    size_t n = 0;
+    if (!st->ram.lock(st->ram.ctx)) {
+        return 0;
+    }
+    if (st->state == AMUSANT_STORE_READY) {
+        for (unsigned i = 0; i < st->img.count; i++) {
+            n += st->img.rec[i].unusable ? 1u : 0u;
         }
     }
     st->ram.unlock(st->ram.ctx);
@@ -471,8 +492,8 @@ static amusant_status_t write_op(amusant_store_t *st, op_t op, const amusant_nec
         return state == AMUSANT_STORE_DAMAGED ? AMUSANT_NOT_FOUND : AMUSANT_UNAVAILABLE;
     }
     int at = id ? find(&st->work, id) : -1;
-    if (id && at < 0) {
-        return AMUSANT_NOT_FOUND;
+    if (id && (at < 0 || st->work.rec[at].unusable)) {
+        return AMUSANT_NOT_FOUND; /* a hidden (unusable) record is never changed through the API */
     }
     if (op == OP_SAVE) {
         if (at < 0) {
@@ -596,7 +617,7 @@ amusant_status_t amusant_store_resolve(void *ctx, const char *record_id, amusant
         r = AMUSANT_DENIED;
     } else if (st->state != AMUSANT_STORE_READY) {
         r = AMUSANT_UNAVAILABLE;
-    } else if ((at = find(&st->img, id)) < 0) {
+    } else if ((at = find(&st->img, id)) < 0 || st->img.rec[at].unusable) {
         r = AMUSANT_NOT_FOUND;
     } else if (source != AMUSANT_SRC_LOCAL_UI && !(source == AMUSANT_SRC_MUSE && st->img.rec[at].remote_allowed)) {
         r = AMUSANT_DENIED;

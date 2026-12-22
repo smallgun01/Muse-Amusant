@@ -319,7 +319,7 @@ static void rig_init(rig_t *r, bool rail_allowed, unsigned n, unsigned allow_mas
     g_rig = r;
     r->hw.now = 0xFFFFF000u; /* near the 32-bit wrap */
     const amusant_ir_port_t port = {h_rail_claim, h_rail_release, h_audio_begin, h_audio_end, h_preempted, h_rx_open, h_rx_arm,
-                                    h_rx_take,    h_rx_close,     h_tx_open,      h_tx_send,   h_tx_close,  h_now,    &r->hw,    NULL, NULL, NULL};
+                                    h_rx_take,    h_rx_close,     h_tx_open,      h_tx_send,   h_tx_close,  h_now,    &r->hw,    NULL, NULL, NULL, NULL};
     amusant_lease_init(&r->leases, (amusant_lock_port_t){fl_lock, fl_unlock, &r->lease_lock});
     amusant_ir_init(&r->ir, &port, &r->leases, (amusant_ir_policy_t){true, rail_allowed, false});
     amusant_kv_port_t kv = {f_get, f_set, f_erase, f_commit, f_budget, f_used, &r->kv};

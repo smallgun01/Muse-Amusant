@@ -80,7 +80,8 @@ const char *amusant_tools_status_text(amusant_tools_op_t op, amusant_status_t s)
     case AMUSANT_UNAVAILABLE: return op == AMUSANT_TOOLS_OP_STORE ? "Store not rdy" : "IR unavail.";
     case AMUSANT_RESOURCE_LOW: return op == AMUSANT_TOOLS_OP_STORE ? "Store full" : "Low memory";
     case AMUSANT_IO_ERROR: return op == AMUSANT_TOOLS_OP_STORE ? "Write failed" : "IR error";
-    case AMUSANT_UNSUPPORTED: return op == AMUSANT_TOOLS_OP_STORE ? "Store newer" : "IR is off";
+    case AMUSANT_UNSUPPORTED: /* a send: IR off in this image, or a long-frame reference this image cannot send */
+        return op == AMUSANT_TOOLS_OP_STORE ? "Store newer" : op == AMUSANT_TOOLS_OP_SEND ? "Unsupported" : "IR is off";
     case AMUSANT_CANCELLED: return "Cancelled";
     case AMUSANT_PREEMPTED: return "Audio busy";
     default: return "Failed";

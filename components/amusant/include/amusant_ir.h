@@ -69,8 +69,13 @@ typedef struct {
     /* Optional (NULL = this image has no built-in long frames; a send of one answers UNSUPPORTED before any hardware
      * call). Sends the built-in frame named by `ref` (an amusant_frame_make_long_ref address: protocol << 8 | id) on the
      * channel tx_open opened, with that frame's own carrier, and returns when the transmission is done or the timeout
-     * passed. AMUSANT_INVALID: no such built-in frame. The caller never supplies waveform or bytes. */
+     * passed. AMUSANT_INVALID: no such built-in frame (not reached through amusant_ir_send, which checks tx_long_known
+ * first). The caller never supplies waveform or bytes. */
     amusant_status_t (*tx_send_long)(void *ctx, uint16_t ref, uint32_t timeout_ms);
+    /* Set together with tx_send_long (NULL with it). Pure table lookup, no hardware: true when `ref` names a frame of
+     * this image's built-in table. amusant_ir_send asks it before any lease or rail claim; an unknown reference (a
+     * newer or other firmware's id) or a NULL hook answers UNSUPPORTED (docs/v2/ir-tx-presets.md, lifecycle). */
+    bool (*tx_long_known)(void *ctx, uint16_t ref);
 } amusant_ir_port_t;
 
 /* The raw dump's extra hardware seam (CONFIG_AMUSANT_IR_RAW_DUMP, amusant_ir_dump.h), set with amusant_ir_set_dump_port;

@@ -745,6 +745,12 @@ static amusant_status_t port_tx_send_long(void *ctx, uint16_t ref, uint32_t time
     (void)ctx;
     return amusant_long_tx_run(&ops, ref, timeout_ms);
 }
+/* Pure table lookup (no hardware): amusant_ir_send refuses an unknown reference before any lease or rail claim. */
+static bool port_tx_long_known(void *ctx, uint16_t ref)
+{
+    (void)ctx;
+    return amusant_long_find(ref) != NULL;
+}
 #endif
 static uint32_t port_now(void *ctx)
 {
@@ -767,6 +773,7 @@ static const amusant_ir_port_t k_port = {
     .tx_close = port_tx_close,
 #if CONFIG_AMUSANT_IR_PRESETS
     .tx_send_long = port_tx_send_long,
+    .tx_long_known = port_tx_long_known,
 #endif
     .now_ms = port_now,
     .ctx = NULL,

@@ -382,9 +382,16 @@ static amusant_status_t h_tx_long(void *c, uint16_t ref, uint32_t t)
     g_h.last_timeout = t;
     return g_h.long_st;
 }
+static bool h_known(void *c, uint16_t ref)
+{
+    (void)c;
+    return amusant_long_find(ref) != NULL; /* as the ESP binding: the built-in table */
+}
+static int g_lock_calls; /* every lease reservation or release takes the lease lock: 0 = the lease manager was not touched */
 static bool lk(void *c)
 {
     (void)c;
+    g_lock_calls++;
     return true;
 }
 static void ulk(void *c)
@@ -396,12 +403,14 @@ static amusant_ir_t g_ir;
 static void ir_setup(bool with_long)
 {
     memset(&g_h, 0, sizeof(g_h));
+    g_lock_calls = 0;
     g_h.open_st = AMUSANT_OK;
     g_h.long_st = AMUSANT_OK;
     amusant_ir_port_t port = {h_claim, h_release, h_audio_begin, h_audio_end, h_preempted, h_rx_open, h_rx_arm,
-                              h_rx_take, h_rx_close, h_tx_open, h_tx_send, h_tx_close, h_now, NULL, NULL, NULL, NULL};
+                              h_rx_take, h_rx_close, h_tx_open, h_tx_send, h_tx_close, h_now, NULL, NULL, NULL, NULL, NULL};
     if (with_long) {
         port.tx_send_long = h_tx_long;
+        port.tx_long_known = h_known;
     }
     amusant_lease_init(&g_leases, (amusant_lock_port_t){lk, ulk, NULL});
     amusant_ir_init(&g_ir, &port, &g_leases, (amusant_ir_policy_t){true, true, false});
@@ -446,12 +455,42 @@ static void test_ir_send_long(void)
     CHECK(amusant_ir_send(&g_ir, &nec, 0) == AMUSANT_SENT && g_h.tx_sends == 1 && g_h.tx_long_calls == 0);
     CHECK(amusant_ir_send(&g_ir, &nec, AMUSANT_NEC_MAX_REPEATS + 1) == AMUSANT_INVALID);
 }
+/* Council R1-1: a long-frame reference is validated BEFORE any lease or rail claim. Phantom references (ids 3..8 are
+ * well-formed but not in the built-in table, e.g. from a newer firmware's store) and every reference on an image without
+ * the encoder answer UNSUPPORTED with no lease, rail, TX open or port call; never INVALID after a claim. */
+static void test_ir_send_unknown_ref(void)
+{
+    ir_setup(true);
+    for (uint8_t id = 3; id <= AMUSANT_LONG_ID_MAX; id++) {
+        amusant_nec_frame_t ph = amusant_frame_make_long_ref(AMUSANT_LONG_PROTO_HITACHI_AC344, id);
+        CHECK(amusant_frame_is_long_ref(&ph) && amusant_long_find(ph.address) == NULL);
+        CHECK(amusant_ir_send(&g_ir, &ph, 0) == AMUSANT_UNSUPPORTED);
+        CHECK(amusant_ir_send(&g_ir, &ph, 1) == AMUSANT_UNSUPPORTED); /* still UNSUPPORTED, not INVALID */
+    }
+    CHECK(g_lock_calls == 0 && g_leases.held == 0 && g_leases.denied == 0);
+    CHECK(g_h.rail_claims == 0 && g_h.rail_releases == 0 && g_h.tx_opens == 0 && g_h.tx_closes == 0);
+    CHECK(g_h.tx_long_calls == 0 && g_h.tx_sends == 0 && g_h.audio_ends == 0);
+    CHECK(g_ir.stats.sent == 0 && g_ir.stats.send_failed == 0 && amusant_ir_state(&g_ir) == AMUSANT_IR_OFF);
+    /* An image without the encoder: every long reference, known or not, is UNSUPPORTED up front (repeats too). */
+    ir_setup(false);
+    for (uint8_t id = 1; id <= AMUSANT_LONG_ID_MAX; id++) {
+        amusant_nec_frame_t r = amusant_frame_make_long_ref(AMUSANT_LONG_PROTO_HITACHI_AC344, id);
+        CHECK(amusant_ir_send(&g_ir, &r, 0) == AMUSANT_UNSUPPORTED && amusant_ir_send(&g_ir, &r, 1) == AMUSANT_UNSUPPORTED);
+    }
+    CHECK(g_lock_calls == 0 && g_h.rail_claims == 0 && g_h.tx_opens == 0 && g_h.tx_long_calls == 0);
+    /* A valid built-in reference still sends, and then really claims and releases. */
+    ir_setup(true);
+    amusant_nec_frame_t on = amusant_frame_make_long_ref(AMUSANT_LONG_PROTO_HITACHI_AC344, 1);
+    CHECK(amusant_ir_send(&g_ir, &on, 0) == AMUSANT_SENT && g_lock_calls > 0);
+    CHECK(g_h.rail_claims == 1 && g_h.rail_releases == 1 && g_h.tx_long_calls == 1 && g_h.last_ref == on.address && g_leases.held == 0);
+}
 int main(void)
 {
     test_table();
     test_timeline();
     test_runner();
     test_ir_send_long();
+    test_ir_send_unknown_ref();
     printf("amusant_long_test: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

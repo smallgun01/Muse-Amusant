@@ -489,6 +489,7 @@ static void rig_init(rig_t *r, bool enabled, bool rail_allowed)
         fh_rx_take,    fh_rx_close,     fh_tx_open,     fh_tx_send,   fh_tx_close,  fh_now,    &r->hw,    NULL,
         NULL, /* rx_summary */
         NULL, /* tx_send_long: this rig has no built-in long frames */
+        NULL, /* tx_long_known */
     };
     amusant_lease_init(&r->leases, (amusant_lock_port_t){fl_lock, fl_unlock, &r->lease_lock});
     amusant_ir_init(&r->ir, &port, &r->leases, (amusant_ir_policy_t){enabled, rail_allowed, false});
