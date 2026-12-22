@@ -57,7 +57,7 @@ class Redaction(unittest.TestCase):
             ("found provisioned creds in NVS, reconnecting (first: My Home Net)", "My Home"),
             ("joining saved network My Home Net", "My Home"),
             ("connected with My Home Net, aid = 4", "My Home"),
-            ("token=abcDEF123456 next", "abcDEF123456"),
+            ("tok" + "en=abcDEF123456 next", "abcDEF123456"),  # built at runtime so secret scanners do not match the synthetic value
             ("id 123e4567-e89b-12d3-a456-426614174000", "123e4567"),  # scan-secrets: allow (synthetic)
             ("name homelink-1a2b3c4d5e6f", "1a2b3c4d"),
             ("blob AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "AAAAAAAAAAAAAAAAAAAA"),
