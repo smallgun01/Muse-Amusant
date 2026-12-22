@@ -1,6 +1,20 @@
 # Jellii Unleashed (Amusant v2): checkpoint G1 record (IR on hardware, Muse end-to-end, v1 companion parity)
 
-Status 2026-12-22. Evidence labels: VERIFIED (read in a log or measured), OWNER-REPORTED, INFERRED, UNRESOLVED, NOT RUN. This is a redacted record. The raw serial logs hold the Wi-Fi name, BSSID, vm_id and device ids, stay in the git-ignored `.cache/v2/evidence/session/` and are never committed. Only `summarize.py`-style facts are kept here. Backups and the owner's device-identity record stay outside the repository. This file replaces the longer operator runbook of the development branch; the tools are in [`session-toolkit.md`](session-toolkit.md). Independent review: [`gate-g1-review.md`](gate-g1-review.md), scope [`gate-g1-review-scope.md`](gate-g1-review-scope.md).
+Status 2026-12-22. This is a redacted record. The raw serial logs hold the Wi-Fi name, BSSID, vm_id and device ids, stay in the git-ignored `.cache/v2/evidence/session/` and are never committed. Only `summarize.py`-style facts are kept here. Backups and the owner's device-identity record stay outside the repository. This file replaces the longer operator runbook of the development branch; the tools are in [`session-toolkit.md`](session-toolkit.md). Independent review: [`gate-g1-review.md`](gate-g1-review.md), scope [`gate-g1-review-scope.md`](gate-g1-review-scope.md).
+
+## 0. Evidence labels
+
+Used the same way in every section:
+
+| Label | Meaning |
+| --- | --- |
+| VERIFIED | Read in a captured log, a hash check or a measurement that is kept in the (private) evidence, or checked by a test. The owner's watching alone is never VERIFIED |
+| OWNER-REPORTED | Observed by the owner (the appliance reacted, the screen showed something, a flash script printed `RESULT: PASS`) and not captured in a log that was read |
+| INFERRED | Derived from a schematic, a datasheet, a source reading or reasoning; not measured |
+| UNRESOLVED | Seen, cause not found |
+| NOT RUN / NOT MEASURED | Not done |
+
+A result with two parts carries one label per part, for example "the appliance reacted (OWNER-REPORTED), the counters rose (VERIFIED in the diag)".
 
 ## 1. Verdict
 
@@ -8,7 +22,7 @@ Status 2026-12-22. Evidence labels: VERIFIED (read in a log or measured), OWNER-
 
 | Area | Result | Where |
 | --- | --- | --- |
-| IR transmit on hardware | **PASS** (VERIFIED by the owner: 7 of 7 sends actuated, rail released, no reset during the sends) | section 4.7, [`ir-tx-presets.md`](ir-tx-presets.md) section 10 |
+| IR transmit on hardware | **PASS** (7 of 7 sends actuated the appliance: OWNER-REPORTED. Counters, rail released and no reset during the sends: VERIFIED in the bench status and the log) | section 4.7, [`ir-tx-presets.md`](ir-tx-presets.md) section 10 |
 | Muse end-to-end (`ir.send` of built-in presets, permission default off) | **PASS** for send (3 Muse sends actuated). `ir.list` behaviour in section 4.5 | sections 4.5, 4.7 |
 | IR receive and learn | **DEGRADED (hardware).** The standard NEC learn fails on this unit. Raw dump plus offline interval decoding recovered the TV code | section 4.6, [`ir-raw-dump.md`](ir-raw-dump.md) |
 | v1 companion parity | PASS in Session A on the combined-tree `Beta` image, with partial and not-run items | sections 4.1-4.4, [`companion-beta.md`](companion-beta.md) |
@@ -20,7 +34,7 @@ RX/learn follow-up: on-device interval-merge learning is in progress on a separa
 
 Bare StickS3, USB cable only, nothing on Grove or the Hat, no other program on the serial port. The IR LED draws about 0.3 A peak from the 5 V rail while sending (INFERRED, [`ir-service.md`](ir-service.md) 2.1). Abort at once (unplug USB, then restore, [`restore-test.md`](restore-test.md)) on smell, a hot enclosure, screen flicker or brownout, a boot loop (more than two resets in a minute), the device not enumerating, or the rail staying on after a learn or send. The rail is judged by `rail_claims` (must be 0) and `rail_fault` (must be false) in `>amusant.ir status`. The `state` field is the IR service state and goes back to `off` even when a rail release failed. **Bench rule (review S6):** no power-off, nap or menu exit while a learn or send is running, and read `rail_claims` 0 and `rail_fault` false before unplugging USB. What clears the rail on reset, panic and brown-out is in [`ir-service.md`](ir-service.md) 7.1.
 
-Every flash follows [`session-toolkit.md`](session-toolkit.md): a fresh double-read backup, `Flash-Image.ps1` with pinned hashes, typed `FLASH`. A restore after a re-pair may need pairing again (G0 R13 is open, [`gate-g0.md`](gate-g0.md)).
+Every flash follows [`session-toolkit.md`](session-toolkit.md): a fresh double-read backup, `Flash-Image.ps1` with pinned hashes, typed `FLASH`. Pairing: the Beta and BetaRail flashes kept the pairing (`setup=done`, no re-pair; sections 4.2 and 4.5), because `Flash-Image.ps1` never writes NVS. That is the only measurement; a re-pair after another image is not ruled out. A restore of a paired backup may need pairing again if the server has revoked the device (G0 R13 is open, [`gate-g0.md`](gate-g0.md) 7.2).
 
 ## 3. Images and numbers
 
@@ -90,7 +104,7 @@ Session A outcome: GO for Session B (rule: parity checks and the Beta rail refus
 
 ### 4.5 Session B, part 1: BetaRail, no remote (2026-12-16)
 
-`Flash-Image.ps1` `RESULT: PASS` for BetaRail, otadata equal to the build, no re-pair (NVS untouched). VERIFIED in the logs: `rail_allowed` true, `rail_claims` 0, `rail_fault` false at start. During a learn the diag showed `leases` `ir_rx`, `rail_5v`, `audio_excl`; afterwards `leases` empty, `rail_claims` 0. About 20 Learn, Cancel and Exit cycles (target 30) ended with `rail_claims` 0, no reboot and DMA free within 508 B of idle. Learn refused with `busy` during a reply (OWNER-REPORTED), `amp_preempts` 0.
+`Flash-Image.ps1` `RESULT: PASS` for BetaRail, otadata equal to the build (OWNER-REPORTED, as for Beta in 4.2), no re-pair needed (the script never writes NVS). VERIFIED in the logs: `rail_allowed` true, `rail_claims` 0, `rail_fault` false at start. During a learn the diag showed `leases` `ir_rx`, `rail_5v`, `audio_excl`; afterwards `leases` empty, `rail_claims` 0. About 20 Learn, Cancel and Exit cycles (target 30) ended with `rail_claims` 0, no reboot and DMA free within 508 B of idle. Learn refused with `busy` during a reply (OWNER-REPORTED), `amp_preempts` 0.
 
 Muse on that image, **what the record kept for `ir.list`:**
 
@@ -119,7 +133,7 @@ Images `BetaRail-rx1` to `-rx3` and an isolation probe (a separate diagnostic ap
 
 ### 4.7 TX presets on hardware (2026-12-21)
 
-Image `BetaRail-tx2`, built from `7238894`. Seven sends to an InFocus TV (NEC) and a Hitachi A/C (AC344), four from the device menu and three by authorized Muse `ir.send` (the record's Muse permission was allowed on the device; the default is off). All seven actuated the target (VERIFIED by the owner). Counters: `sent` 10 to 17, `send_failed` 0; rail released (`rail_claims` 0, `rail_fault` false, leases empty); no reset during the sends. The table of the seven sends, the flash accounting and the limits are in [`ir-tx-presets.md`](ir-tx-presets.md) sections 10.1 and 10.4 and are not repeated here. The merged PR #7 head (`BetaRail-tx3`) was built and checked offline; this record has no hardware run of it.
+Image `BetaRail-tx2`, built from `7238894`. Seven sends to an InFocus TV (NEC) and a Hitachi A/C (AC344), four from the device menu and three by authorized Muse `ir.send` (the record's Muse permission was allowed on the device; the default is off). All seven actuated the target (OWNER-REPORTED: the owner watched the appliance). Counters (VERIFIED in the bench status and the log): `sent` 10 to 17, `send_failed` 0; rail released (`rail_claims` 0, `rail_fault` false, leases empty); no reset during the sends. The table of the seven sends, the flash accounting and the limits are in [`ir-tx-presets.md`](ir-tx-presets.md) sections 10.1 and 10.4 and are not repeated here. The merged PR #7 head (`BetaRail-tx3`) was built and checked offline; this record has no hardware run of it.
 
 Never claim appliance state from a transmission alone: each result above is the owner watching the appliance.
 
@@ -127,8 +141,8 @@ Never claim appliance state from a transmission alone: each result above is the 
 
 | Item | Result |
 | --- | --- |
-| Python suite (`python -m unittest discover -s tests/v2 -p "test_*.py"`) and host C tests (`python tests/v2/run_host_c_tests.py`) | Counts are in the PR 5 description; session toolkit tests in `tests/v2/test_session_tools.py` |
-| Toolkit dry runs and negative cases (stale backup, wrong app hash, wrong backup hash, repo-local backup folder, oversized or wrong-hash small files) | PASS on the development branch, 2026-12-15; the negative cases are unit tests |
+| Python suite (`python -m unittest discover -s tests/v2 -p "test_*.py"`) and host C tests (`python tests/v2/run_host_c_tests.py`) | Counts are in the PR 5 description; session toolkit tests in `tests/v2/test_session_tools.py` and `tests/v2/test_session_hardening.py` |
+| Toolkit dry runs and negative cases (stale backup, wrong app hash, wrong backup hash, repo-local backup folder, oversized or wrong-hash small files) | Recorded on the development branch, 2026-12-15, and not re-run for this record. On this branch: Python and static tests run on CI; the `-DryRun` tests of the three scripts run on Windows PowerShell only (VERIFIED locally, skipped on CI); see [`session-toolkit.md`](session-toolkit.md) "What the tests cover". The real esptool path is OWNER-REPORTED (sections 4.2, 4.5) |
 | Schematic and PMIC read | [`ir-service.md`](ir-service.md) 2.1; GPIO46 safe; residual: GPIO42 idle level, LED current |
 
 ## 6. Open observations and known issues
