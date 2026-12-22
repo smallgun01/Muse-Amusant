@@ -14,7 +14,7 @@
   types learn/send words by hand.
 
   Parameters: -Tag (required, e.g. beta-boot; allowlist ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$, no '..',
-  anything else is refused), -Port (COM<n>, default COM5), -Duration seconds (0 = until
+  must not end with '.'; anything else, including an empty value, is refused), -Port (COM<n>, default COM5), -Duration seconds (0 = until
   Ctrl+C), -Send, -IdfExport (C:\esp\v6.0.3\esp-idf\export.ps1), -DryRun (checks and prints
   the command; does not open the port).
 

@@ -73,8 +73,8 @@ class LineSplitter:
 
 
 # Repo root = three levels above this file (scripts/v2/session/capture.py). Capture.ps1 derives the
-# same root with three Split-Path -Parent steps from its own folder; tests/v2/test_session_tools.py
-# checks that both agree.
+# same root with three Split-Path -Parent steps from its own folder; tests/v2/test_session_hardening.py
+# (WrapperResolvesSameEvidenceDir) checks that both agree.
 REPO_ROOT = Path(__file__).resolve().parents[3]
 EVIDENCE_REL = Path(".cache") / "v2" / "evidence" / "session"
 TAG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")

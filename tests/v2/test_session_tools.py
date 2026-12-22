@@ -119,6 +119,71 @@ class PowerShellParse(unittest.TestCase):
             self.assertEqual(r.returncode, 0, name + r.stdout)
 
 
+# Round 2 (R2-1): the four rejections that guard the flash. One entry per rule: the script, the check that
+# must be in it, and the refusal text exactly as written in the script. RejectionRulesStatic proves that the
+# check and the text are in the script and that the refusal comes before the ESP-IDF script is sourced and
+# before esptool or the port-holder scan; RejectionRulesBehaviour (further down) runs the script and asserts
+# the same text, rendered from the same entry, so the two cannot drift apart.
+RULES = {
+    "expired backup": dict(
+        script="Flash-Image.ps1",
+        check="$age -gt $MaxBackupAgeMinutes",
+        message="minutes old (limit {1}); take a fresh one with Backup-Flash.ps1"),
+    "wrong app sha": dict(
+        script="Flash-Image.ps1",
+        check="$appSha -ne $ExpectedAppSha256.Trim().ToLowerInvariant()",
+        message="app SHA-256 $appSha does not equal expected $ExpectedAppSha256"),
+    "wrong backup sha": dict(
+        script="Flash-Image.ps1",
+        check="$bsha -ne $want",
+        message="backup SHA-256 $bsha does not equal the recorded $want"),
+    "outdir in repo": dict(
+        script="Backup-Flash.ps1",
+        check="(Test-Inside $outFull $repo) -and -not (Test-Inside $outFull (Join-Path $repo '.cache'))",
+        message="OutDir $outFull is inside the repository; use a private directory outside it (or .cache)"),
+}
+
+
+def render(rule, **values):
+    """Refusal text of a rule as the script prints it: script variables replaced by their values."""
+    text = RULES[rule]["message"]
+    for name, value in values.items():
+        text = text.replace("{" + name + "}" if name.isdigit() else "$" + name, str(value))
+    return text
+
+
+class RejectionRulesStatic(unittest.TestCase):
+    """Text checks; no PowerShell needed, so they always run, on CI too."""
+
+    @staticmethod
+    def _lines(rule):
+        return (SESSION / RULES[rule]["script"]).read_text(encoding="utf-8").splitlines()
+
+    def test_each_rule_has_its_check_and_exact_refusal_message(self):
+        for rule, r in RULES.items():
+            lines = self._lines(rule)
+            at_check = [i for i, l in enumerate(lines) if r["check"] in l]
+            at_msg = [i for i, l in enumerate(lines) if r["message"] in l]
+            self.assertEqual(len(at_check), 1, rule)
+            self.assertEqual(len(at_msg), 1, rule)
+            # the refusal is in the check's own statement (same line or the next one)
+            self.assertIn(at_msg[0] - at_check[0], (0, 1), rule)
+            self.assertIn("Fail", lines[at_msg[0]], rule)
+
+    def test_each_refusal_comes_before_the_esp_idf_script_and_esptool(self):
+        for rule, r in RULES.items():
+            text = "\n".join(self._lines(rule))
+            at = text.index(r["message"])
+            for later in (". $IdfExport", "& esptool", "Get-CimInstance"):
+                self.assertLess(at, text.index(later), f"{rule}: before {later}")
+
+    def test_backup_flash_refuses_an_explicit_empty_name_instead_of_defaulting(self):
+        text = "\n".join(self._lines("outdir in repo"))
+        self.assertIn("-not $PSBoundParameters.ContainsKey('Name')", text)
+        self.assertNotIn("if (-not $Name)", text)
+        self.assertLess(text.index("Test-SafeName $Name"), text.index(". $IdfExport"))
+
+
 # The behavioural tests below run the real script with -DryRun on a synthetic temp build directory (no
 # device, no port). They were written against Windows PowerShell 5.1, so they run on Windows, or elsewhere
 # when V2_PS_BEHAVIOUR=1 is set. CI (ubuntu) runs the static and Python tests plus the parse test above.
@@ -126,7 +191,7 @@ class PowerShellParse(unittest.TestCase):
                      "needs Windows PowerShell (or V2_PS_BEHAVIOUR=1 with pwsh)")
 class PowerShellScripts(unittest.TestCase):
 
-    def _flash(self, tmp, sizes, hash_override=None, args_text=None, backup=None, log_dir=None):
+    def _flash(self, tmp, sizes, hash_override=None, args_text=None, backup=None, log_dir=None, extra=None):
         """Run Flash-Image.ps1 -DryRun on a synthetic build dir; checks fail before any tool or port is used."""
         import hashlib, json
         names = {"0x0": "bl.bin", "0x10000": "pt.bin", "0x1d000": "od.bin", "0x20000": "app.bin"}
@@ -140,7 +205,7 @@ class PowerShellScripts(unittest.TestCase):
         cmd = [PS_EXE, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(SESSION / "Flash-Image.ps1"),
                "-BuildDir", tmp, "-ExpectedAppSha256", h["0x20000"], "-ExpectedBootloaderSha256", h["0x0"],
                "-ExpectedPartitionTableSha256", h["0x10000"], "-ExpectedOtadataSha256", h["0x1d000"],
-               "-Backup", backup or os.path.join(tmp, "none.bin"), "-LogDir", log_dir or tmp, "-DryRun"]
+               "-Backup", backup or os.path.join(tmp, "none.bin"), "-LogDir", log_dir or tmp, "-DryRun"] + list(extra or [])
         return subprocess.run(cmd, capture_output=True, text=True)
 
     def test_flash_image_rejects_bad_flasher_args(self):
@@ -189,13 +254,11 @@ class PowerShellScripts(unittest.TestCase):
 
     def test_backup_flash_and_capture_refuse_unsafe_names(self):
         import tempfile
-        bad = ["..\\x", "../x", "a/b", "C:x", "-x", "x..y", "a b", "x.", "", "x" * 65, "a\nb"]
+        bad = ["..\\x", "../x", "a/b", "C:x", "-x", "x..y", "a b", "x.", "x" * 65, "a\nb"]
         with tempfile.TemporaryDirectory() as out:
             for name in bad:
                 r = subprocess.run([PS_EXE, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(SESSION / "Backup-Flash.ps1"),
                                     "-OutDir", out, f"-Name:{name}", "-DryRun"], capture_output=True, text=True)
-                if name == "":
-                    continue  # an empty -Name means "use the default"
                 self.assertEqual(r.returncode, 1, repr(name) + r.stdout + r.stderr)
                 self.assertIn("is not allowed", r.stdout, repr(name))
             self.assertEqual(os.listdir(out), [])
@@ -230,6 +293,84 @@ class PowerShellScripts(unittest.TestCase):
             self.assertIn("PASS: file sizes within caps", r.stdout)
             self.assertIn("PASS: bootloader, partition table and otadata SHA-256", r.stdout)
             self.assertIn("backup not found", r.stdout)  # stops at the (absent) backup, before any tool
+
+
+    # ---- Round 2 (R2-1): the four rejections, run for real (see RULES above) -------------------------
+    # Flash-Image.ps1 -DryRun and Backup-Flash.ps1 -DryRun refuse before the ESP-IDF script is sourced, so
+    # no esptool and no port are involved (RejectionRulesStatic proves the order). Synthetic files only.
+    MIB8 = 8388608
+
+    def _backup(self, bdir, mtime_age_min=0, sidecar_sha=None):
+        """8 MiB backup of zeros plus a sidecar; returns (path, real sha256). mtime is set age minutes back."""
+        import hashlib, time
+        bk = Path(bdir, "b.bin")
+        bk.write_bytes(bytes(self.MIB8))
+        real = hashlib.sha256(bytes(self.MIB8)).hexdigest()
+        Path(bdir, "b.sha256.txt").write_text(f"sha256={sidecar_sha or real}\nbytes={self.MIB8}\n", encoding="ascii")
+        t = time.time() - mtime_age_min * 60
+        os.utime(bk, (t, t))
+        return str(bk), real
+
+    def test_r2_1_expired_backup_is_refused(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as bdir:
+            bk, _ = self._backup(bdir, mtime_age_min=120)
+            r = self._flash(tmp, self.OK_SIZES, backup=bk, extra=["-MaxBackupAgeMinutes", "1"])
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("FAIL: backup is 120 " + render("expired backup").replace("{1}", "1"), r.stdout)
+            self.assertIn("RESULT: FAIL", r.stdout)
+            self.assertNotIn("PASS: backup", r.stdout)
+
+    def test_r2_1_wrong_app_sha_is_refused(self):
+        import tempfile
+        wrong = "0" * 64
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as bdir:
+            bk, _ = self._backup(bdir)
+            r = self._flash(tmp, self.OK_SIZES, hash_override={"0x20000": wrong}, backup=bk)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            import hashlib
+            actual = hashlib.sha256(Path(tmp, "app.bin").read_bytes()).hexdigest()
+            self.assertIn("FAIL: " + render("wrong app sha", appSha=actual, ExpectedAppSha256=wrong), r.stdout)
+            self.assertIn("PASS: bootloader, partition table and otadata SHA-256", r.stdout)  # the app rule is what fired
+            self.assertNotIn("PASS: app SHA-256", r.stdout)
+
+    def test_r2_1_well_formed_but_wrong_backup_sha_is_refused(self):
+        import tempfile
+        wrong = "b" * 64
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as bdir:
+            bk, real = self._backup(bdir, sidecar_sha=wrong)
+            r = self._flash(tmp, self.OK_SIZES, backup=bk)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("FAIL: " + render("wrong backup sha", bsha=real, want=wrong), r.stdout)
+            self.assertNotIn("64 hex", r.stdout)  # not the malformed-value rule
+            # the same value given with -BackupSha256 is refused the same way
+            r = self._flash(tmp, self.OK_SIZES, backup=bk, extra=["-BackupSha256", wrong])
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("FAIL: " + render("wrong backup sha", bsha=real, want=wrong), r.stdout)
+
+    def test_r2_1_backup_flash_refuses_outdir_inside_the_repo(self):
+        out = ROOT / "docs" / "v2" / "_r2_outdir_must_not_be_created"
+        self.assertFalse(out.exists())
+        for sub in ("", "nested"):
+            target = out / sub if sub else out
+            r = subprocess.run([PS_EXE, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(SESSION / "Backup-Flash.ps1"),
+                                "-OutDir", str(target), "-Name", "r2test", "-DryRun"], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("FAIL: " + render("outdir in repo", outFull=os.path.normpath(str(target))), r.stdout)
+            self.assertIn("RESULT: FAIL", r.stdout)
+            self.assertNotIn("esptool:", r.stdout)  # refused before the tool was looked up
+            self.assertFalse(out.exists(), "the refused folder must not be created")
+
+    def test_r2_empty_or_blank_name_is_refused_before_anything_runs(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as out:
+            for name in ("", "   "):
+                r = subprocess.run([PS_EXE, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(SESSION / "Backup-Flash.ps1"),
+                                    "-OutDir", out, "-Name", name, "-DryRun"], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 1, repr(name) + r.stdout + r.stderr)
+                self.assertIn("is not allowed", r.stdout, repr(name))
+                self.assertNotIn("esptool:", r.stdout, repr(name))
+            self.assertEqual(os.listdir(out), [])
 
 
 if __name__ == "__main__":

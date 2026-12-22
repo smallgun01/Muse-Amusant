@@ -20,7 +20,8 @@
   Parameters:
     -OutDir     directory for the backup (required; keep it private, outside the repo)
     -Name       base file name (default sticks3_session_<yyyyMMdd-HHmm>_8MB). Allowlist
-                ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$, no '..'; anything else is refused. The
+                ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$, no '..', must not end with '.'; anything
+                else (including an explicit empty or blank value) is refused. The
                 resolved output paths must stay inside -OutDir.
     -Port       serial port, COM<n> only (default COM5)
     -IdfExport  ESP-IDF v6.0.3 export.ps1 (default C:\esp\v6.0.3\esp-idf\export.ps1)
@@ -39,7 +40,9 @@ param(
 $ErrorActionPreference = 'Continue'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $here))
-if (-not $Name) { $Name = 'sticks3_session_{0}_8MB' -f (Get-Date -Format 'yyyyMMdd-HHmm') }
+# Only an omitted -Name gets the default. An explicit empty or whitespace-only -Name is not replaced: it
+# fails the allowlist below, before the ESP-IDF script, esptool or any directory is touched.
+if (-not $PSBoundParameters.ContainsKey('Name')) { $Name = 'sticks3_session_{0}_8MB' -f (Get-Date -Format 'yyyyMMdd-HHmm') }
 function Say([string]$m) { Write-Host $m }
 function Fail([string]$m) { Say "FAIL: $m"; Say 'RESULT: FAIL'; exit 1 }
 # Name allowlist: 1-64 characters, starts with a letter or digit, no separator, colon, drive letter or '..'.
