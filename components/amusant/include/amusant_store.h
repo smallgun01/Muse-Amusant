@@ -74,6 +74,12 @@ typedef struct {
     bool remote_allowed;  /* local opt-in for Muse (task 6); default false */
     amusant_nec_frame_t frame;
     char label[AMUSANT_STORE_LABEL_MAX + 1];
+    /* A record this firmware cannot use (docs/v2/ir-tx-presets.md section 3): a kind byte it does not know, or a frame
+     * variant or long-frame reference its codec does not accept. It is kept in the image byte for byte (so a rewrite
+     * by this firmware loses nothing) but is hidden: not listed, not resolved, not changed. Only that record is
+     * skipped; the rest of the store stays usable. kind: 0 = a NEC-kind record, else the raw kind byte. */
+    uint8_t kind;
+    bool unusable;
 } amusant_store_record_t;
 
 /* What the UI lists: no address or command. */
@@ -109,6 +115,7 @@ typedef struct {
 
 typedef struct {
     uint32_t loads, commits, commit_failed, budget_refused, denied, wipes, wipe_failed, slot_invalid;
+    uint32_t records_unusable; /* unusable (hidden) records in the current image; printed as "unusable" by the bench */
 } amusant_store_stats_t;
 
 typedef struct {
@@ -137,6 +144,9 @@ amusant_store_state_t amusant_store_state(amusant_store_t *st);
 /* RAM only, never touches the port: safe from any task. Returns the number
  * of entries copied (0 unless READY). */
 size_t amusant_store_list(amusant_store_t *st, amusant_store_entry_t *out, size_t cap, amusant_store_state_t *state);
+/* RAM only: how many records of the current image are unusable and hidden (amusant_store_record_t.unusable). They
+ * still take capacity; only a delete of the whole store (wipe) removes them. 0 unless READY. */
+size_t amusant_store_unusable_count(amusant_store_t *st);
 
 /* Writes. Every one needs source AMUSANT_SRC_LOCAL_UI and confirmed = true
  * (the owner's physical confirmation), else AMUSANT_DENIED with no port call.
@@ -145,6 +155,11 @@ size_t amusant_store_list(amusant_store_t *st, amusant_store_entry_t *out, size_
  * clearing its Muse permission. *out_id: the record's ID. */
 amusant_status_t amusant_store_save(amusant_store_t *st, amusant_source_t source, bool confirmed,
                                     const amusant_nec_frame_t *frame, uint16_t replace_id, uint16_t *out_id);
+/* The same, with a validated label (amusant_store_label_valid) instead of the default "IR <id>"; an overwrite
+ * takes the label too. NULL: as amusant_store_save. A bad label is AMUSANT_INVALID with no port call. */
+amusant_status_t amusant_store_save_labeled(amusant_store_t *st, amusant_source_t source, bool confirmed,
+                                            const amusant_nec_frame_t *frame, const char *label, uint16_t replace_id,
+                                            uint16_t *out_id);
 amusant_status_t amusant_store_delete(amusant_store_t *st, amusant_source_t source, bool confirmed, uint16_t id);
 amusant_status_t amusant_store_set_remote(amusant_store_t *st, amusant_source_t source, bool confirmed, uint16_t id,
                                           bool allowed);
@@ -152,7 +167,7 @@ amusant_status_t amusant_store_set_remote(amusant_store_t *st, amusant_source_t 
 /* The broker's record port (amusant_record_port_t.resolve), RAM only.
  * AMUSANT_SRC_LOCAL_UI: any record; AMUSANT_SRC_MUSE: only records whose Muse
  * permission is on; other sources AMUSANT_DENIED. Not READY: UNAVAILABLE
- * (DENIED after a wipe). Unknown or malformed ID: NOT_FOUND. */
+ * (DENIED after a wipe). Unknown or malformed ID, or an unusable (hidden) record: NOT_FOUND. */
 amusant_status_t amusant_store_resolve(void *st, const char *record_id, amusant_source_t source,
                                        amusant_nec_frame_t *out);
 
@@ -198,6 +213,7 @@ typedef struct {
     amusant_source_t source;
     bool confirmed;
     amusant_nec_frame_t frame; /* SAVE */
+    char label[AMUSANT_STORE_LABEL_MAX + 1]; /* SAVE: empty = default "IR <id>"; else the record's label */
     uint16_t record;           /* SAVE: 0 new, else overwrite; DELETE / SET_REMOTE: target */
     bool remote_allowed;       /* SET_REMOTE */
 } amusant_store_job_t;

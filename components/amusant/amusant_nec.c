@@ -36,6 +36,20 @@ bool amusant_nec_frame_valid(const amusant_nec_frame_t *f)
     return false;
 }
 
+bool amusant_frame_is_long_ref(const amusant_nec_frame_t *f)
+{
+    return f && f->variant == AMUSANT_FRAME_LONG_REF && f->command == 0 && (f->address >> 8) == AMUSANT_LONG_PROTO_HITACHI_AC344 &&
+           (f->address & 0xFFu) >= 1u && (f->address & 0xFFu) <= AMUSANT_LONG_ID_MAX;
+}
+amusant_nec_frame_t amusant_frame_make_long_ref(uint8_t protocol, uint8_t id)
+{
+    amusant_nec_frame_t f = {.address = (uint16_t)((uint16_t)protocol << 8 | id), .command = 0, .variant = AMUSANT_FRAME_LONG_REF};
+    return f;
+}
+bool amusant_frame_holdable(const amusant_nec_frame_t *f)
+{
+    return amusant_nec_frame_valid(f) || amusant_frame_is_long_ref(f);
+}
 static uint32_t frame_bits(const amusant_nec_frame_t *f)
 {
     uint32_t addr16;

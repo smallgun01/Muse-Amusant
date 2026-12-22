@@ -68,6 +68,7 @@ extern "C" {
 typedef enum {
     AMUSANT_NEC_STANDARD = 1, /* address byte + its inverse; address <= 0xFF */
     AMUSANT_NEC_EXTENDED = 2, /* 16-bit address whose high byte is not the inverse of the low byte */
+    AMUSANT_FRAME_LONG_REF = 3, /* not a NEC frame: a reference to a built-in fixed long frame (see below) */
 } amusant_nec_variant_t;
 
 typedef struct {
@@ -76,6 +77,14 @@ typedef struct {
     uint8_t variant; /* amusant_nec_variant_t */
 } amusant_nec_frame_t;
 
+/*
+ * Built-in fixed long frames (docs/v2/ir-tx-presets.md): a record may hold only a small reference to a frame whose bytes
+ * are compiled into the image (amusant_ir_long.h). The reference rides in the same frame struct: variant
+ * AMUSANT_FRAME_LONG_REF, address = (protocol << 8) | frame id, command 0. It carries no waveform and no payload bytes;
+ * it is sendable only where the image has such frames (a port without tx_send_long answers UNSUPPORTED).
+ */
+#define AMUSANT_LONG_PROTO_HITACHI_AC344 1u
+#define AMUSANT_LONG_ID_MAX 8u /* ids 1..8 */
 /* One mark (carrier on) and the following space (carrier off). A space of 0
  * ends the signal (the receiver went idle). */
 typedef struct {
@@ -99,6 +108,11 @@ typedef enum {
 
 const char *amusant_nec_result_name(amusant_nec_result_t r);
 
+/* A well-formed reference (protocol known, id in range, command 0). Whether the image has the frame is not checked here. */
+bool amusant_frame_is_long_ref(const amusant_nec_frame_t *f);
+amusant_nec_frame_t amusant_frame_make_long_ref(uint8_t protocol, uint8_t id);
+/* A frame the store and the broker may hold: a valid NEC frame or a well-formed long-frame reference. */
+bool amusant_frame_holdable(const amusant_nec_frame_t *f);
 /* True for a canonical frame: STANDARD with address <= 0xFF, or EXTENDED
  * whose high address byte is not the inverse of the low byte (that bit
  * pattern is a standard frame and decodes as one). */

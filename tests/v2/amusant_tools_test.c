@@ -594,6 +594,13 @@ static void test_errors_and_disabled(void)
     key(AMUSANT_TOOLS_KEY_SELECT);
     reply(AMUSANT_NOT_FOUND, NULL);
     CHECK(shows("Not found") && !shows("Sent"));
+    /* Send of a long-frame reference this image cannot send (unknown id, or no encoder): UNSUPPORTED, shown as such. */
+    key(AMUSANT_TOOLS_KEY_SELECT);
+    CHECK(g_t.screen == AMUSANT_TOOLS_PREVIEW);
+    key(AMUSANT_TOOLS_KEY_DOWN);
+    key(AMUSANT_TOOLS_KEY_SELECT);
+    reply(AMUSANT_UNSUPPORTED, NULL);
+    CHECK(shows("Unsupported") && !shows("Sent") && !shows("IR is off"));
 }
 
 static void test_store_states_and_owner_wipe(void)

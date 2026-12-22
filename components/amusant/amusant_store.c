@@ -175,7 +175,7 @@ void amusant_store_encode(const amusant_store_image_t *img, uint8_t out[AMUSANT_
         uint8_t *p = out + AMUSANT_STORE_HEADER_BYTES + i * AMUSANT_STORE_RECORD_BYTES;
         put16(p, r->id);
         p[2] = r->remote_allowed ? FLAG_REMOTE : 0;
-        p[3] = PROTO_NEC;
+        p[3] = r->kind ? r->kind : PROTO_NEC;
         put16(p + 4, r->frame.address);
         p[6] = r->frame.command;
         p[7] = r->frame.variant;
@@ -225,7 +225,7 @@ amusant_status_t amusant_store_decode(const uint8_t *buf, size_t len, amusant_st
         }
         amusant_store_record_t *r = &img->rec[i];
         r->id = get16(p);
-        if (r->id == 0 || r->id >= next_id || (p[2] & ~FLAG_REMOTE) || p[3] != PROTO_NEC ||
+        if (r->id == 0 || r->id >= next_id || (p[2] & ~FLAG_REMOTE) || p[3] == 0 ||
             !all_zero(p + 32, 4)) {
             return AMUSANT_INVALID;
         }
@@ -233,9 +233,10 @@ amusant_status_t amusant_store_decode(const uint8_t *buf, size_t len, amusant_st
         r->frame.address = get16(p + 4);
         r->frame.command = p[6];
         r->frame.variant = p[7];
-        if (!amusant_nec_frame_valid(&r->frame)) {
-            return AMUSANT_INVALID;
-        }
+        /* An unknown kind byte, or a frame this firmware's codec does not accept (an unknown variant): only this record
+         * is unusable. The 36-byte layout, id, flags and label stay checked, so a malformed image is still damaged. */
+        r->kind = p[3] == PROTO_NEC ? 0 : p[3];
+        r->unusable = r->kind != 0 || !amusant_frame_holdable(&r->frame);
         size_t ln = bounded_len((const char *)p + 8, AMUSANT_STORE_LABEL_MAX);
         memcpy(r->label, p + 8, ln);
         r->label[ln] = '\0';
@@ -284,6 +285,10 @@ static void publish(amusant_store_t *st, amusant_store_state_t state, const amus
             memset(&st->img, 0, sizeof(st->img));
         }
         st->slot = slot;
+        st->stats.records_unusable = 0;
+        for (unsigned i = 0; i < st->img.count; i++) {
+            st->stats.records_unusable += st->img.rec[i].unusable ? 1u : 0u;
+        }
     }
     st->ram.unlock(st->ram.ctx);
 }
@@ -372,6 +377,7 @@ amusant_status_t amusant_store_load(amusant_store_t *st)
             if (st->ram.lock(st->ram.ctx)) {
                 st->state = AMUSANT_STORE_FAILED_CLOSED;
                 memset(&st->img, 0, sizeof(st->img));
+                st->stats.records_unusable = 0;
                 st->slot = -1;
                 st->ram.unlock(st->ram.ctx);
             }
@@ -423,12 +429,31 @@ size_t amusant_store_list(amusant_store_t *st, amusant_store_entry_t *out, size_
         *state = st->state;
     }
     if (st->state == AMUSANT_STORE_READY) {
-        for (; n < st->img.count && n < cap; n++) {
-            const amusant_store_record_t *r = &st->img.rec[n];
+        for (unsigned i = 0; i < st->img.count && n < cap; i++) {
+            const amusant_store_record_t *r = &st->img.rec[i];
+            if (r->unusable) {
+                continue; /* hidden: counted by amusant_store_unusable_count, never listed */
+            }
             out[n].id = r->id;
             out[n].remote_allowed = r->remote_allowed;
             out[n].variant = r->frame.variant;
             memcpy(out[n].label, r->label, sizeof(out[n].label));
+            n++;
+        }
+    }
+    st->ram.unlock(st->ram.ctx);
+    return n;
+}
+
+size_t amusant_store_unusable_count(amusant_store_t *st)
+{
+    size_t n = 0;
+    if (!st->ram.lock(st->ram.ctx)) {
+        return 0;
+    }
+    if (st->state == AMUSANT_STORE_READY) {
+        for (unsigned i = 0; i < st->img.count; i++) {
+            n += st->img.rec[i].unusable ? 1u : 0u;
         }
     }
     st->ram.unlock(st->ram.ctx);
@@ -448,8 +473,8 @@ static int find(const amusant_store_image_t *img, uint16_t id)
 typedef enum { OP_SAVE, OP_DELETE, OP_REMOTE } op_t;
 
 /* io held. Copies the current image into st->work, applies op, commits. */
-static amusant_status_t write_op(amusant_store_t *st, op_t op, const amusant_nec_frame_t *frame, uint16_t id,
-                                 bool allowed, uint16_t *out_id)
+static amusant_status_t write_op(amusant_store_t *st, op_t op, const amusant_nec_frame_t *frame, const char *label,
+                                 uint16_t id, bool allowed, uint16_t *out_id)
 {
     if (!st->ram.lock(st->ram.ctx)) {
         return AMUSANT_BUSY;
@@ -471,8 +496,8 @@ static amusant_status_t write_op(amusant_store_t *st, op_t op, const amusant_nec
         return state == AMUSANT_STORE_DAMAGED ? AMUSANT_NOT_FOUND : AMUSANT_UNAVAILABLE;
     }
     int at = id ? find(&st->work, id) : -1;
-    if (id && at < 0) {
-        return AMUSANT_NOT_FOUND;
+    if (id && (at < 0 || st->work.rec[at].unusable)) {
+        return AMUSANT_NOT_FOUND; /* a hidden (unusable) record is never changed through the API */
     }
     if (op == OP_SAVE) {
         if (at < 0) {
@@ -487,6 +512,10 @@ static amusant_status_t write_op(amusant_store_t *st, op_t op, const amusant_nec
             snprintf(r->label, sizeof(r->label), "IR %u", (unsigned)r->id);
         }
         st->work.rec[at].frame = *frame;
+        if (label) { /* validated by locked_write; a caller-chosen label names the record, a learned one keeps "IR <id>" */
+            memset(st->work.rec[at].label, 0, sizeof(st->work.rec[at].label));
+            memcpy(st->work.rec[at].label, label, bounded_len(label, AMUSANT_STORE_LABEL_MAX));
+        }
         st->work.rec[at].remote_allowed = false; /* a new signal needs a new local approval */
         if (out_id) {
             *out_id = st->work.rec[at].id;
@@ -534,19 +563,20 @@ static amusant_status_t write_op(amusant_store_t *st, op_t op, const amusant_nec
 }
 
 static amusant_status_t locked_write(amusant_store_t *st, amusant_source_t source, bool confirmed, op_t op,
-                                     const amusant_nec_frame_t *frame, uint16_t id, bool allowed, uint16_t *out_id)
+                                     const amusant_nec_frame_t *frame, const char *label, uint16_t id, bool allowed, uint16_t *out_id)
 {
     if (source != AMUSANT_SRC_LOCAL_UI || !confirmed) {
         st->stats.denied++;
         return AMUSANT_DENIED; /* only the owner's confirmed local action writes */
     }
-    if ((op == OP_SAVE && (!frame || !amusant_nec_frame_valid(frame))) || (op != OP_SAVE && id == 0)) {
+    if ((op == OP_SAVE && (!frame || !amusant_frame_holdable(frame))) || (op != OP_SAVE && id == 0) ||
+        (label && !amusant_store_label_valid(label))) {
         return AMUSANT_INVALID;
     }
     if (!st->io.lock(st->io.ctx)) {
         return AMUSANT_BUSY;
     }
-    amusant_status_t r = write_op(st, op, frame, id, allowed, out_id);
+    amusant_status_t r = write_op(st, op, frame, label, id, allowed, out_id);
     st->io.unlock(st->io.ctx);
     return r;
 }
@@ -554,18 +584,24 @@ static amusant_status_t locked_write(amusant_store_t *st, amusant_source_t sourc
 amusant_status_t amusant_store_save(amusant_store_t *st, amusant_source_t source, bool confirmed,
                                     const amusant_nec_frame_t *frame, uint16_t replace_id, uint16_t *out_id)
 {
-    return locked_write(st, source, confirmed, OP_SAVE, frame, replace_id, false, out_id);
+    return locked_write(st, source, confirmed, OP_SAVE, frame, NULL, replace_id, false, out_id);
+}
+amusant_status_t amusant_store_save_labeled(amusant_store_t *st, amusant_source_t source, bool confirmed,
+                                            const amusant_nec_frame_t *frame, const char *label, uint16_t replace_id,
+                                            uint16_t *out_id)
+{
+    return locked_write(st, source, confirmed, OP_SAVE, frame, label, replace_id, false, out_id);
 }
 
 amusant_status_t amusant_store_delete(amusant_store_t *st, amusant_source_t source, bool confirmed, uint16_t id)
 {
-    return locked_write(st, source, confirmed, OP_DELETE, NULL, id, false, NULL);
+    return locked_write(st, source, confirmed, OP_DELETE, NULL, NULL, id, false, NULL);
 }
 
 amusant_status_t amusant_store_set_remote(amusant_store_t *st, amusant_source_t source, bool confirmed, uint16_t id,
                                           bool allowed)
 {
-    return locked_write(st, source, confirmed, OP_REMOTE, NULL, id, allowed, NULL);
+    return locked_write(st, source, confirmed, OP_REMOTE, NULL, NULL, id, allowed, NULL);
 }
 
 amusant_status_t amusant_store_resolve(void *ctx, const char *record_id, amusant_source_t source,
@@ -585,11 +621,11 @@ amusant_status_t amusant_store_resolve(void *ctx, const char *record_id, amusant
         r = AMUSANT_DENIED;
     } else if (st->state != AMUSANT_STORE_READY) {
         r = AMUSANT_UNAVAILABLE;
-    } else if ((at = find(&st->img, id)) < 0) {
+    } else if ((at = find(&st->img, id)) < 0 || st->img.rec[at].unusable) {
         r = AMUSANT_NOT_FOUND;
     } else if (source != AMUSANT_SRC_LOCAL_UI && !(source == AMUSANT_SRC_MUSE && st->img.rec[at].remote_allowed)) {
         r = AMUSANT_DENIED;
-    } else if (!amusant_nec_frame_valid(&st->img.rec[at].frame)) {
+    } else if (!amusant_frame_holdable(&st->img.rec[at].frame)) {
         r = AMUSANT_INVALID;
     } else {
         *out = st->img.rec[at].frame;
@@ -605,6 +641,7 @@ bool amusant_store_owner_wipe(amusant_store_t *st)
     bool locked = st->ram.lock(st->ram.ctx);
     st->state = AMUSANT_STORE_FAILED_CLOSED;
     memset(&st->img, 0, sizeof(st->img));
+    st->stats.records_unusable = 0;
     st->slot = -1;
     if (locked) {
         st->ram.unlock(st->ram.ctx);
@@ -637,7 +674,8 @@ void amusant_store_run_job(amusant_store_t *st, const amusant_store_job_t *job, 
         res->status = amusant_store_load(st);
         break;
     case AMUSANT_STORE_JOB_SAVE:
-        res->status = amusant_store_save(st, job->source, job->confirmed, &job->frame, job->record, &res->record);
+        res->status = amusant_store_save_labeled(st, job->source, job->confirmed, &job->frame,
+                                                 job->label[0] ? job->label : NULL, job->record, &res->record);
         break;
     case AMUSANT_STORE_JOB_DELETE:
         res->status = amusant_store_delete(st, job->source, job->confirmed, job->record);

@@ -740,8 +740,56 @@ static void test_jobs(void)
     CHECK(res.status == AMUSANT_INVALID);
 }
 
+/* A store written by another or newer firmware holds a record with a variant, a long-frame reference or a kind this
+ * firmware does not know: only that record is skipped (hidden, counted), every other record loads and resolves, and a
+ * rewrite keeps the hidden record byte for byte. A malformed layout is still damage (test_corrupt_slots). */
+static void test_unknown_record_skipped(void)
+{
+    fresh_kv(&g_kv);
+    boot(&g_st, &g_kv);
+    CHECK(amusant_store_load(&g_st) == AMUSANT_OK);
+    uint16_t id = 0;
+    for (uint32_t n = 1; n <= 4; n++) {
+        amusant_nec_frame_t f = frame_n(n);
+        CHECK(amusant_store_save(&g_st, AMUSANT_SRC_LOCAL_UI, true, &f, 0, &id) == AMUSANT_OK && id == n);
+    }
+    amusant_store_image_t img = g_st.img;
+    img.generation += 1;
+    img.rec[1].frame.variant = 9;                                                       /* unknown variant */
+    img.rec[2].frame = (amusant_nec_frame_t){.address = 0x0205, .command = 0, .variant = AMUSANT_FRAME_LONG_REF}; /* unknown long protocol 2 */
+    img.rec[3].kind = 7;                                                                /* unknown record kind */
+    uint8_t bytes[AMUSANT_STORE_IMAGE_BYTES];
+    amusant_store_encode(&img, bytes);
+    CHECK(f_set(&g_kv, "a", bytes, sizeof(bytes)) == AMUSANT_OK);
+    CHECK(f_set(&g_kv, "b", bytes, sizeof(bytes)) == AMUSANT_OK);
+    boot(&g_st2, &g_kv);
+    CHECK(amusant_store_load(&g_st2) == AMUSANT_OK && amusant_store_state(&g_st2) == AMUSANT_STORE_READY);
+    CHECK(g_st2.stats.records_unusable == 3 && amusant_store_unusable_count(&g_st2) == 3 && g_st2.img.count == 4);
+    amusant_store_entry_t list[AMUSANT_STORE_CAPACITY];
+    CHECK(amusant_store_list(&g_st2, list, AMUSANT_STORE_CAPACITY, NULL) == 1 && list[0].id == 1);
+    amusant_nec_frame_t got, want = frame_n(1);
+    CHECK(amusant_store_resolve(&g_st2, "ir1", AMUSANT_SRC_LOCAL_UI, &got) == AMUSANT_OK && frame_eq(&got, &want));
+    CHECK(amusant_store_resolve(&g_st2, "ir2", AMUSANT_SRC_LOCAL_UI, &got) == AMUSANT_NOT_FOUND);
+    CHECK(amusant_store_resolve(&g_st2, "ir3", AMUSANT_SRC_LOCAL_UI, &got) == AMUSANT_NOT_FOUND);
+    CHECK(amusant_store_resolve(&g_st2, "ir4", AMUSANT_SRC_LOCAL_UI, &got) == AMUSANT_NOT_FOUND);
+    /* Hidden records are not changed through the API; the usable ones still are. */
+    CHECK(amusant_store_delete(&g_st2, AMUSANT_SRC_LOCAL_UI, true, 2) == AMUSANT_NOT_FOUND);
+    CHECK(amusant_store_set_remote(&g_st2, AMUSANT_SRC_LOCAL_UI, true, 3, true) == AMUSANT_NOT_FOUND);
+    CHECK(amusant_store_set_remote(&g_st2, AMUSANT_SRC_LOCAL_UI, true, 1, true) == AMUSANT_OK);
+    amusant_nec_frame_t nf = frame_n(6);
+    CHECK(amusant_store_save(&g_st2, AMUSANT_SRC_LOCAL_UI, true, &nf, 0, &id) == AMUSANT_OK && id == 5);
+    /* After those rewrites a fresh boot still skips exactly the same three and keeps them byte for byte. */
+    boot(&g_st, &g_kv);
+    CHECK(amusant_store_load(&g_st) == AMUSANT_OK && amusant_store_unusable_count(&g_st) == 3);
+    CHECK(g_st.img.rec[1].frame.variant == 9 && g_st.img.rec[2].frame.address == 0x0205 && g_st.img.rec[3].kind == 7);
+    CHECK(amusant_store_list(&g_st, list, AMUSANT_STORE_CAPACITY, NULL) == 2);
+    CHECK(amusant_store_resolve(&g_st, "ir5", AMUSANT_SRC_LOCAL_UI, &got) == AMUSANT_OK && frame_eq(&got, &nf));
+    CHECK(g_ram.depth == 0 && g_io.depth == 0);
+}
+
 int main(void)
 {
+    test_unknown_record_skipped();
     test_bounds();
     test_ids_and_labels();
     test_codec_property();

@@ -54,6 +54,9 @@ bool amusant_record_id_valid(const char *id)
  * only; Muse needs the local opt-in and the current session; rules are G3). */
 static amusant_status_t source_allowed(const amusant_broker_t *b, const amusant_request_t *r)
 {
+    if (r->kind == AMUSANT_ACT_IR_DUMP && r->source != AMUSANT_SRC_BENCH) {
+        return AMUSANT_DENIED; /* the raw dump exists for the wired bench word only */
+    }
     switch (r->source) {
     case AMUSANT_SRC_LOCAL_UI:
     case AMUSANT_SRC_BENCH:
@@ -94,6 +97,14 @@ amusant_status_t amusant_broker_submit(amusant_broker_t *b, const amusant_reques
     amusant_status_t st = AMUSANT_OK;
     if (!b->ir->policy.enabled) {
         st = AMUSANT_UNSUPPORTED;
+#if !CONFIG_AMUSANT_IR_RAW_DUMP
+    } else if (req->kind == AMUSANT_ACT_IR_DUMP) {
+        st = AMUSANT_UNSUPPORTED;
+#else
+    } else if (req->kind == AMUSANT_ACT_IR_DUMP &&
+               (req->arg.learn.timeout_ms < AMUSANT_IR_DUMP_MIN_MS || req->arg.learn.timeout_ms > AMUSANT_IR_DUMP_MAX_MS)) {
+        st = AMUSANT_INVALID;
+#endif
     } else if (req->kind == AMUSANT_ACT_IR_LEARN &&
                (req->arg.learn.timeout_ms < AMUSANT_IR_LEARN_TIMEOUT_MIN_MS ||
                 req->arg.learn.timeout_ms > AMUSANT_IR_LEARN_TIMEOUT_MAX_MS)) {
@@ -154,6 +165,9 @@ static void reply(amusant_broker_t *b, const amusant_request_t *r, amusant_statu
         if (st == AMUSANT_OK) {
             rep.frame = learn->frame;
         }
+        rep.dump_captures = learn->dump_captures;
+        rep.dump_dropped = learn->dump_dropped;
+        rep.dump_reason = learn->dump_reason;
     }
     b->stats.completed++;
     r->done(r->done_ctx, &rep);
@@ -173,7 +187,7 @@ static void run_send(amusant_broker_t *b, const amusant_request_t *r)
     if (b->records.resolve) {
         st = b->records.resolve(b->records.ctx, r->arg.send.record_id, r->source, &frame);
     }
-    if (st == AMUSANT_OK && !amusant_nec_frame_valid(&frame)) {
+    if (st == AMUSANT_OK && !amusant_frame_holdable(&frame)) {
         st = AMUSANT_INVALID; /* a damaged record never reaches the driver */
     }
     if (st != AMUSANT_OK) {
@@ -293,8 +307,14 @@ bool amusant_broker_step(amusant_broker_t *b, uint32_t *wait_ms)
     } else if (r.source == AMUSANT_SRC_MUSE && (r.session_gen != gen || !remote)) {
         b->stats.stale++;
         reply(b, &r, AMUSANT_DENIED, NULL); /* stale session or opt-in turned off: never executed */
-    } else if (r.kind == AMUSANT_ACT_IR_LEARN) {
-        amusant_status_t st = amusant_ir_learn_begin(b->ir, r.arg.learn.timeout_ms);
+    } else if (r.kind == AMUSANT_ACT_IR_LEARN || r.kind == AMUSANT_ACT_IR_DUMP) {
+        amusant_status_t st;
+#if CONFIG_AMUSANT_IR_RAW_DUMP
+        st = r.kind == AMUSANT_ACT_IR_DUMP ? amusant_ir_dump_begin(b->ir, r.arg.learn.timeout_ms)
+                                           : amusant_ir_learn_begin(b->ir, r.arg.learn.timeout_ms);
+#else
+        st = amusant_ir_learn_begin(b->ir, r.arg.learn.timeout_ms);
+#endif
         if (st == AMUSANT_PENDING) {
             bool locked = take(b);
             b->active = r;

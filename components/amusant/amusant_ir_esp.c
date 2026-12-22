@@ -18,8 +18,15 @@
 
 #include "amusant_board.h"
 #include "amusant_records.h"
+#if CONFIG_AMUSANT_IR_PRESETS
+#include "amusant_ir_long.h"
+#endif
 #if CONFIG_AMUSANT_IR_BENCH
 #include "amusant_ir_bench.h"
+#endif
+#if CONFIG_AMUSANT_IR_RAW_DUMP
+#include <stdio.h>
+#include "amusant_ir_dump.h"
 #endif
 #include "driver/gpio.h"
 #include "driver/rmt_encoder.h"
@@ -89,6 +96,16 @@ static rmt_symbol_word_t *s_rx_buf, *s_tx_buf;
 static bool s_rx_enabled, s_tx_enabled;
 static volatile bool s_rx_done;
 static volatile size_t s_rx_n;
+/* Receive buffer size in symbols of the open channel: AMUSANT_IR_RX_MAX_WORDS for a learn, AMUSANT_IR_DUMP_RX_WORDS for
+ * the raw dump (set by the open that allocated s_rx_buf). */
+static size_t s_rx_cap = AMUSANT_IR_RX_MAX_WORDS;
+#if CONFIG_AMUSANT_IR_RAW_DUMP
+/* Raw dump: one stashed capture and one chunk line, allocated by port_rx_open_dump, freed by port_rx_close. */
+static uint32_t *s_dump_words;
+static char *s_dump_line;
+static size_t s_dump_n;
+static uint32_t s_dump_t_ms;
+#endif
 /* esp_timer time at which the current transaction's EXT_5V claim succeeded; 0: no claim. The settles count from it. */
 static int64_t s_rail_on_us;
 /* Internal pull-up on the IR receiver output pin (GPIO42). The VSOP38338 output reaches the pad through a 10 k / 20 k
@@ -296,6 +313,14 @@ static void port_rx_close(void *ctx)
     }
     heap_caps_free(s_rx_buf);
     s_rx_buf = NULL;
+#if CONFIG_AMUSANT_IR_RAW_DUMP
+    heap_caps_free(s_dump_words);
+    heap_caps_free(s_dump_line);
+    s_dump_words = NULL;
+    s_dump_line = NULL;
+    s_dump_n = 0;
+#endif
+    s_rx_cap = AMUSANT_IR_RX_MAX_WORDS;
     s_rx_done = false;
     s_rx_n = 0;
 }
@@ -315,7 +340,7 @@ static esp_err_t rx_settle(void)
         s_rail_on_us = esp_timer_get_time(); /* not expected (the claim comes first): settle from now */
     }
     const int64_t until = s_rail_on_us + (int64_t)AMUSANT_IR_RX_SETTLE_MS * 1000;
-    const size_t bytes = AMUSANT_IR_RX_MAX_WORDS * sizeof(rmt_symbol_word_t);
+    const size_t bytes = s_rx_cap * sizeof(rmt_symbol_word_t);
 #if CONFIG_AMUSANT_IR_BENCH
     unsigned next = 0;
 #endif
@@ -330,7 +355,7 @@ static esp_err_t rx_settle(void)
 #endif
         if (s_rx_done) {
 #if CONFIG_AMUSANT_IR_BENCH
-            size_t n = s_rx_n > AMUSANT_IR_RX_MAX_WORDS ? AMUSANT_IR_RX_MAX_WORDS : s_rx_n;
+            size_t n = s_rx_n > s_rx_cap ? s_rx_cap : s_rx_n;
             s_settle_discards++;
             s_settle_syms += (uint32_t)n;
             s_settle_edges += count_edges(s_rx_buf, n);
@@ -362,7 +387,7 @@ static esp_err_t rx_settle(void)
 
 static amusant_status_t port_rx_open(void *ctx)
 {
-    s_rx_buf = heap_caps_calloc(AMUSANT_IR_RX_MAX_WORDS, sizeof(rmt_symbol_word_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    s_rx_buf = heap_caps_calloc(s_rx_cap, sizeof(rmt_symbol_word_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     if (!s_rx_buf) {
         return AMUSANT_RESOURCE_LOW;
     }
@@ -410,12 +435,60 @@ static amusant_status_t port_rx_open(void *ctx)
     return map_rmt(e);
 }
 
+#if CONFIG_AMUSANT_IR_RAW_DUMP
+/* The dump's receive buffer (internal RAM, no DMA, AMUSANT_IR_DUMP_RX_WORDS symbols) plus a stash for one capture and one
+ * chunk line (PSRAM: only read by the worker). Learn keeps its own, unchanged buffer. */
+static amusant_status_t port_rx_open_dump(void *ctx)
+{
+    s_dump_words = heap_caps_calloc(AMUSANT_IR_DUMP_RX_WORDS, sizeof(uint32_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    s_dump_line = heap_caps_calloc(AMUSANT_IR_DUMP_LINE_MAX, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    s_dump_n = 0;
+    if (!s_dump_words || !s_dump_line) {
+        port_rx_close(ctx); /* frees what exists */
+        return AMUSANT_RESOURCE_LOW;
+    }
+    s_rx_cap = AMUSANT_IR_DUMP_RX_WORDS; /* port_rx_close puts the learn size back */
+    amusant_status_t st = port_rx_open(ctx); /* closes the channel by itself on failure */
+    if (st != AMUSANT_OK) {
+        port_rx_close(ctx); /* the stash and the capacity (the service does not close an open that failed) */
+    }
+    return st;
+}
+
+static bool port_dump_stash(void *ctx, const uint32_t *words, size_t n, uint32_t t_ms)
+{
+    (void)ctx;
+    if (!s_dump_words || n == 0 || n > AMUSANT_IR_DUMP_RX_WORDS) {
+        return false;
+    }
+    memcpy(s_dump_words, words, n * sizeof(uint32_t));
+    s_dump_n = n;
+    s_dump_t_ms = t_ms;
+    return true;
+}
+
+static void dump_write(void *ctx, const char *line)
+{
+    (void)ctx;
+    fputs(line, stdout); /* wired console only (amusant_ir_console.c checks the source before it submits) */
+}
+
+static void port_dump_emit(void *ctx, uint32_t seq)
+{
+    (void)ctx;
+    if (s_dump_words && s_dump_line && s_dump_n) {
+        amusant_ir_dump_emit(seq, s_dump_t_ms, s_dump_words, s_dump_n, s_dump_line, AMUSANT_IR_DUMP_LINE_MAX, dump_write, NULL);
+        fflush(stdout);
+    }
+}
+#endif
+
 static amusant_status_t port_rx_arm(void *ctx)
 {
     (void)ctx;
     s_rx_done = false;
     s_rx_n = 0;
-    return map_rmt(rmt_receive(s_rx_ch, s_rx_buf, AMUSANT_IR_RX_MAX_WORDS * sizeof(rmt_symbol_word_t), &k_rx_cfg));
+    return map_rmt(rmt_receive(s_rx_ch, s_rx_buf, s_rx_cap * sizeof(rmt_symbol_word_t), &k_rx_cfg));
 }
 
 static amusant_status_t port_rx_take(void *ctx, const uint32_t **words, size_t *n)
@@ -433,7 +506,7 @@ static amusant_status_t port_rx_take(void *ctx, const uint32_t **words, size_t *
     }
     size_t got = s_rx_n;
     *words = (const uint32_t *)s_rx_buf;
-    *n = got > AMUSANT_IR_RX_MAX_WORDS ? AMUSANT_IR_RX_MAX_WORDS : got;
+    *n = got > s_rx_cap ? s_rx_cap : got;
     return AMUSANT_OK;
 }
 
@@ -508,6 +581,177 @@ static amusant_status_t port_tx_send(void *ctx, const uint32_t *words, size_t n,
     return map_rmt(e);
 }
 
+#if CONFIG_AMUSANT_IR_PRESETS
+/* ---- built-in long frames (amusant_ir_long.h): one composite encoder = header copy encoder + bytes encoder + stop copy
+ * encoder, so no symbol buffer is needed. Allocated internal RAM only for the send (the payload copy, 43 bytes, and
+ * the composite, about 80 bytes), released on every path by amusant_long_tx_run. No DMA. */
+typedef struct {
+    rmt_encoder_t base;
+    rmt_encoder_t *hdr, *bytes, *stop;
+    uint32_t header_word;
+    uint32_t stop_words[AMUSANT_LONG_STOP_WORDS_MAX];
+    size_t n_stop;
+    int state;
+} long_encoder_t;
+RMT_ENCODER_FUNC_ATTR
+static size_t long_encode(rmt_encoder_t *encoder, rmt_channel_handle_t channel, const void *primary_data, size_t data_size,
+                          rmt_encode_state_t *ret_state)
+{
+    long_encoder_t *e = __containerof(encoder, long_encoder_t, base);
+    rmt_encode_state_t session = RMT_ENCODING_RESET;
+    rmt_encode_state_t state = RMT_ENCODING_RESET;
+    size_t n = 0;
+    switch (e->state) {
+    case 0: /* header */
+        n += e->hdr->encode(e->hdr, channel, &e->header_word, sizeof(rmt_symbol_word_t), &session);
+        if (session & RMT_ENCODING_COMPLETE) {
+            e->state = 1;
+        }
+        if (session & RMT_ENCODING_MEM_FULL) {
+            state |= RMT_ENCODING_MEM_FULL;
+            goto out;
+        }
+    /* fall through */
+    case 1: /* payload bits */
+        n += e->bytes->encode(e->bytes, channel, primary_data, data_size, &session);
+        if (session & RMT_ENCODING_COMPLETE) {
+            e->state = 2;
+        }
+        if (session & RMT_ENCODING_MEM_FULL) {
+            state |= RMT_ENCODING_MEM_FULL;
+            goto out;
+        }
+    /* fall through */
+    case 2: /* stop mark and gap */
+        n += e->stop->encode(e->stop, channel, e->stop_words, e->n_stop * sizeof(rmt_symbol_word_t), &session);
+        if (session & RMT_ENCODING_COMPLETE) {
+            e->state = RMT_ENCODING_RESET;
+            state |= RMT_ENCODING_COMPLETE;
+        }
+        if (session & RMT_ENCODING_MEM_FULL) {
+            state |= RMT_ENCODING_MEM_FULL;
+        }
+    }
+out:
+    *ret_state = state;
+    return n;
+}
+static esp_err_t long_del(rmt_encoder_t *encoder)
+{
+    long_encoder_t *e = __containerof(encoder, long_encoder_t, base);
+    rmt_del_encoder(e->hdr);
+    rmt_del_encoder(e->bytes);
+    rmt_del_encoder(e->stop);
+    heap_caps_free(e);
+    return ESP_OK;
+}
+RMT_ENCODER_FUNC_ATTR
+static esp_err_t long_reset(rmt_encoder_t *encoder)
+{
+    long_encoder_t *e = __containerof(encoder, long_encoder_t, base);
+    rmt_encoder_reset(e->hdr);
+    rmt_encoder_reset(e->bytes);
+    rmt_encoder_reset(e->stop);
+    e->state = RMT_ENCODING_RESET;
+    return ESP_OK;
+}
+static amusant_status_t lo_set_carrier(void *c, uint32_t hz, uint8_t duty_pct)
+{
+    (void)c;
+    const rmt_carrier_config_t car = {.frequency_hz = hz, .duty_cycle = (float)duty_pct / 100.0f};
+    return map_rmt(rmt_apply_carrier(s_tx_ch, &car));
+}
+static void *lo_alloc(void *c, size_t n)
+{
+    (void)c;
+    return heap_caps_calloc(1, n, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+}
+static void lo_release(void *c, void *p)
+{
+    (void)c;
+    heap_caps_free(p);
+}
+static amusant_status_t lo_new_copy(void *c, void **enc)
+{
+    (void)c;
+    const rmt_copy_encoder_config_t cfg = {};
+    return map_rmt(rmt_new_copy_encoder(&cfg, (rmt_encoder_handle_t *)enc));
+}
+static amusant_status_t lo_new_bytes(void *c, uint32_t bit0, uint32_t bit1, void **enc)
+{
+    (void)c;
+    rmt_bytes_encoder_config_t cfg = {.flags = {.msb_first = 0}}; /* LSB first */
+    memcpy(&cfg.bit0, &bit0, sizeof(bit0));
+    memcpy(&cfg.bit1, &bit1, sizeof(bit1));
+    return map_rmt(rmt_new_bytes_encoder(&cfg, (rmt_encoder_handle_t *)enc));
+}
+static amusant_status_t lo_new_composite(void *c, amusant_long_plan_t *plan, void **enc)
+{
+    (void)c;
+    long_encoder_t *e = heap_caps_calloc(1, sizeof(*e), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (!e) {
+        return AMUSANT_RESOURCE_LOW;
+    }
+    e->base.encode = long_encode;
+    e->base.del = long_del;
+    e->base.reset = long_reset;
+    e->hdr = plan->hdr_enc;
+    e->bytes = plan->bytes_enc;
+    e->stop = plan->stop_enc;
+    e->header_word = plan->header_word;
+    memcpy(e->stop_words, plan->stop_words, sizeof(e->stop_words));
+    e->n_stop = plan->n_stop;
+    *enc = &e->base; /* the composite now owns the three sub-encoders */
+    return AMUSANT_OK;
+}
+static amusant_status_t lo_transmit(void *c, void *enc, const uint8_t *payload, size_t len)
+{
+    (void)c;
+    const rmt_transmit_config_t cfg = {.loop_count = 0, .flags = {.eot_level = 0}};
+    return map_rmt(rmt_transmit(s_tx_ch, (rmt_encoder_handle_t)enc, payload, len, &cfg));
+}
+static amusant_status_t lo_wait(void *c, uint32_t timeout_ms)
+{
+    (void)c;
+    return map_rmt(rmt_tx_wait_all_done(s_tx_ch, (int)timeout_ms));
+}
+static void lo_stop(void *c)
+{
+    (void)c;
+    if (s_tx_ch && s_tx_enabled) {
+        rmt_disable(s_tx_ch); /* stops the transmission before its payload copy is freed; port_tx_close deletes the channel */
+        s_tx_enabled = false;
+    }
+}
+static void lo_del_encoder(void *c, void *enc)
+{
+    (void)c;
+    rmt_del_encoder((rmt_encoder_handle_t)enc);
+}
+static amusant_status_t port_tx_send_long(void *ctx, uint16_t ref, uint32_t timeout_ms)
+{
+    static const amusant_long_tx_ops_t ops = {
+        .set_carrier = lo_set_carrier,
+        .alloc = lo_alloc,
+        .release = lo_release,
+        .new_copy = lo_new_copy,
+        .new_bytes = lo_new_bytes,
+        .new_composite = lo_new_composite,
+        .transmit = lo_transmit,
+        .wait = lo_wait,
+        .stop = lo_stop,
+        .del_encoder = lo_del_encoder,
+    };
+    (void)ctx;
+    return amusant_long_tx_run(&ops, ref, timeout_ms);
+}
+/* Pure table lookup (no hardware): amusant_ir_send refuses an unknown reference before any lease or rail claim. */
+static bool port_tx_long_known(void *ctx, uint16_t ref)
+{
+    (void)ctx;
+    return amusant_long_find(ref) != NULL;
+}
+#endif
 static uint32_t port_now(void *ctx)
 {
     (void)ctx;
@@ -527,6 +771,10 @@ static const amusant_ir_port_t k_port = {
     .tx_open = port_tx_open,
     .tx_send = port_tx_send,
     .tx_close = port_tx_close,
+#if CONFIG_AMUSANT_IR_PRESETS
+    .tx_send_long = port_tx_send_long,
+    .tx_long_known = port_tx_long_known,
+#endif
     .now_ms = port_now,
     .ctx = NULL,
 #if CONFIG_AMUSANT_IR_BENCH
@@ -534,6 +782,14 @@ static const amusant_ir_port_t k_port = {
     .rx_summary = amusant_ir_bench_rx_summary, /* one line per learn, any source (Tools UI included) */
 #endif
 };
+#if CONFIG_AMUSANT_IR_RAW_DUMP
+/* Wired bench word only: the broker admits AMUSANT_SRC_BENCH alone for the dump action. */
+static const amusant_ir_dump_port_t k_dump_port = {
+    .rx_open_dump = port_rx_open_dump,
+    .dump_stash = port_dump_stash,
+    .dump_emit = port_dump_emit,
+};
+#endif
 
 /* ------------------------------------------------------------ records */
 
@@ -579,6 +835,9 @@ static bool init_once(void)
     amusant_lease_init(&p->leases, (amusant_lock_port_t){mtx_lock, mtx_unlock, s_lease_lock});
     const amusant_ir_policy_t policy = {.enabled = true, .rail_allowed = IR_RAIL_ALLOWED, .rx_mark_level = false};
     amusant_ir_init(&p->ir, &k_port, &p->leases, policy);
+#if CONFIG_AMUSANT_IR_RAW_DUMP
+    amusant_ir_set_dump_port(&p->ir, &k_dump_port);
+#endif
     const amusant_broker_policy_t bpol = {.remote_enabled = false}; /* off at every boot (amusant_ir_esp_set_remote) */
     amusant_broker_init(&p->broker, (amusant_lock_port_t){mtx_lock, mtx_unlock, s_broker_lock}, &p->ir,
                         (amusant_record_port_t){amusant_records_resolve, &s_records}, bpol);
