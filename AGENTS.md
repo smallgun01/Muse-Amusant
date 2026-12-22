@@ -100,4 +100,6 @@ or push to `main` that touches a v2 path. It does not build firmware.
   manifest tests in that same PR (procedure: `docs/v2/build-baseline.md`, section "Changing a pin").
 - Seam patches against the upstream SDK: `patches/v2/` (applied to the git-ignored `.cache/v2/sdk` by the build script).
 - Build and gate evidence: `docs/v2/` (summaries) and `.cache/v2/evidence/` (raw logs, git-ignored, local only).
+- Owner bench-session tools (backup, guarded flash, listen-only capture, redacted summary): `scripts/v2/session/`,
+  usage in `docs/v2/session-toolkit.md`. The G1 gate record and verdict: `docs/v2/gate-g1.md`.
 - Spec: `.kiro/specs/jellii-unleashed/` (requirements, design, tasks).
