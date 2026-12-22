@@ -75,8 +75,11 @@ menu "Amusant v2 (Jellii Unleashed)"
     config AMUSANT_IR_PRESETS
         bool "Built-in curated IR transmit presets (bench check of the send path)"
         default n
-        depends on AMUSANT_IR_STORE && AMUSANT_TOOLS
+        depends on AMUSANT_IR_STORE && AMUSANT_TOOLS && AMUSANT_IR_RAIL_ALLOWED
         help
+            BetaRail only: it needs AMUSANT_IR_RAIL_ALLOWED, so an image
+            without the rail never carries the table or the encoder.
+
             Adds "Add preset" to Tools > IR remote: a fixed, compile-time
             table of a few built-in signals: NEC frames and built-in fixed
             long frames (a protocol id plus a payload generated offline and

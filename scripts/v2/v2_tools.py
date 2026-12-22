@@ -259,6 +259,8 @@ def required_by(symbol: str, manifest: dict = None, root: Path = ROOT) -> dict[s
                 want.update({k: (None if v == "n" else v) for k, v in cfg.items() if not k.startswith("CONFIG_AMUSANT")})
     return want
 COMPANION_REQUIRED = required_by(COMPANION_SYMBOL)
+PRESETS_SYMBOL = "CONFIG_AMUSANT_IR_PRESETS"
+RAIL_SYMBOL = "CONFIG_AMUSANT_IR_RAIL_ALLOWED"
 
 
 def check_config(cfg: dict[str, str], variant: str) -> list[str]:
@@ -296,6 +298,10 @@ def check_config(cfg: dict[str, str], variant: str) -> list[str]:
         for key in V2_FORBIDDEN_ON:
             if is_on(cfg, key):
                 problems.append(f"{key}=y is not allowed in v2 variants (native tools use the menu)")
+        # Kconfig: AMUSANT_IR_PRESETS depends on AMUSANT_IR_RAIL_ALLOWED (the presets and the long-frame encoder exist
+        # only where the 5 V rail may be switched on, BetaRail). Checked here too, whatever the variant.
+        if is_on(cfg, PRESETS_SYMBOL) and not is_on(cfg, RAIL_SYMBOL):
+            problems.append(f"{PRESETS_SYMBOL}=y needs {RAIL_SYMBOL}=y (presets are BetaRail only)")
         if COMPANION_SYMBOL in want_on:
             for key, want in COMPANION_REQUIRED.items():
                 got = cfg.get(key)

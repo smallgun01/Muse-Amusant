@@ -1629,7 +1629,26 @@ class PresetGateTests(unittest.TestCase):
         block = text[text.index("    config AMUSANT_IR_PRESETS"):]
         block = block[:block.index("\n    config ", 10)]
         self.assertIn("default n", block)
-        self.assertIn("depends on AMUSANT_IR_STORE && AMUSANT_TOOLS", block)
+        # Council R1-2: bound to the rail switch, so no image without the rail (Beta and below) can carry the presets.
+        deps = re.findall(r"(?m)^\s+depends on (.+)$", block)
+        self.assertEqual(deps, ["AMUSANT_IR_STORE && AMUSANT_TOOLS && AMUSANT_IR_RAIL_ALLOWED"])
+    def test_presets_without_rail_are_rejected_and_beta_has_none(self):
+        rail = "CONFIG_AMUSANT_IR_RAIL_ALLOWED"
+        self.assertEqual(v2.variants_with(self.SYM), ("BetaRail",))
+        self.assertNotIn(self.SYM, v2.V2_VARIANT_SYMBOLS["Beta"])
+        self.assertNotIn(rail, v2.V2_VARIANT_SYMBOLS["Beta"])
+        for name in v2.V2_VARIANT_SYMBOLS:
+            on = {k: "y" for k in v2.V2_VARIANT_SYMBOLS[name]}
+            ok = {k: "n" for k in v2.IR_ON_MUST_BE_OFF if k not in on} if name in v2.IR_VARIANTS else {}
+            needs = {k: (v or "n") for k, v in v2.COMPANION_REQUIRED.items()} if v2.COMPANION_SYMBOL in on else {}
+            cfg = dict(base_cfg(**on, **ok, **needs), **{self.SYM: "y", rail: "n"})
+            problems = v2.check_config(cfg, name)
+            self.assertTrue(any("needs CONFIG_AMUSANT_IR_RAIL_ALLOWED=y" in p for p in problems), f"{name}: {problems}")
+        # BetaRail as shipped (presets and rail both on) passes the rule.
+        on = {k: "y" for k in v2.V2_VARIANT_SYMBOLS["BetaRail"]}
+        ok = {k: "n" for k in v2.IR_ON_MUST_BE_OFF if k not in on}
+        needs = {k: (v or "n") for k, v in v2.COMPANION_REQUIRED.items()}
+        self.assertEqual(v2.check_config(base_cfg(**on, **ok, **needs), "BetaRail"), [])
     def test_cmake_lists_the_table_only_under_its_gate(self):
         text = (ROOT / "components" / "amusant" / "CMakeLists.txt").read_text(encoding="utf-8")
         self.assertEqual(text.count("amusant_ir_presets.c"), 1)
