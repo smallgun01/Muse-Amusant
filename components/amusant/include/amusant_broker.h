@@ -52,6 +52,9 @@ typedef enum {
     AMUSANT_ACT_IR_LEARN = 0, /* local physical flows only */
     AMUSANT_ACT_IR_SEND,
     AMUSANT_ACT_IR_DUMP, /* raw timing dump (CONFIG_AMUSANT_IR_RAW_DUMP): wired bench source only; timeout_ms is the duration */
+#if CONFIG_AMUSANT_IR_EXT_RX
+    AMUSANT_ACT_IR_LEARN_EXT, /* learn from the external receiver (CONFIG_AMUSANT_IR_EXT_RX): local UI and wired bench only, like LEARN */
+#endif
     AMUSANT_ACT_COUNT_
 } amusant_action_t;
 

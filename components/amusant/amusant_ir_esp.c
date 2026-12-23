@@ -28,6 +28,9 @@
 #include <stdio.h>
 #include "amusant_ir_dump.h"
 #endif
+#if CONFIG_AMUSANT_IR_EXT_RX
+#include "amusant_ir_ext_rx.h"
+#endif
 #include "driver/gpio.h"
 #include "driver/rmt_encoder.h"
 #include "driver/rmt_rx.h"
@@ -290,9 +293,88 @@ static amusant_status_t map_rmt(esp_err_t e)
                                     : e == ESP_ERR_TIMEOUT ? AMUSANT_TIMEOUT : AMUSANT_IO_ERROR;
 }
 
+#if CONFIG_AMUSANT_IR_EXT_RX
+/* ---- external receiver on GPIO10 (CONFIG_AMUSANT_IR_EXT_RX; amusant_ir_ext_rx.h, design 8.11 and 10.6) ----
+ * The only code of this gate that touches the pin. It never sets a direction, a level or an output signal: the RMT
+ * driver makes the pad an input when it creates the channel (v6.0.3 rmt_rx.c: function GPIO, input enable, input signal
+ * routed; no pull change), deleting the channel routes the signal back to constant zero, and ext_pin_release gives the
+ * pad back as an unconfigured input. Nothing here runs at boot, during a send or during a built-in learn. */
+static amusant_ir_ext_rx_t s_ext;
+#if CONFIG_AMUSANT_IR_BENCH
+static volatile int8_t s_ext_open_lvl = -1, s_ext_close_lvl = -1; /* GPIO10 level once the channel is armed / before it is closed */
+#endif
+
+static amusant_status_t ext_channel_open(void *ctx, int gpio)
+{
+    (void)ctx;
+    const rmt_rx_channel_config_t cfg = {
+        .gpio_num = gpio,
+        .clk_src = RMT_CLK_SRC_DEFAULT,
+        .resolution_hz = IR_RESOLUTION_HZ,
+        .mem_block_symbols = IR_RX_MEM_SYMBOLS,
+    };
+    /* No internal pull is applied: the module's S1 has its own pull-up to its 3.3 V supply (design 10.3). */
+    esp_err_t e = rmt_new_rx_channel(&cfg, &s_rx_ch);
+    if (e == ESP_OK) {
+        const rmt_rx_event_callbacks_t cbs = {.on_recv_done = rx_done_cb};
+        e = rmt_rx_register_event_callbacks(s_rx_ch, &cbs, NULL);
+    }
+    if (e == ESP_OK) {
+        e = rmt_enable(s_rx_ch);
+        s_rx_enabled = e == ESP_OK;
+    }
+#if CONFIG_AMUSANT_IR_BENCH
+    s_ext_open_lvl = e == ESP_OK ? (int8_t)gpio_get_level((gpio_num_t)gpio) : -1;
+    s_ext_close_lvl = -1;
+    s_pin_last = s_ext_open_lvl; /* the activity count of rx_take starts from this level */
+#endif
+    if (e != ESP_OK) {
+        ESP_LOGW(TAG, "external RX open failed: %s", esp_err_to_name(e));
+    }
+    return map_rmt(e);
+}
+
+static void ext_channel_close(void *ctx, int gpio)
+{
+    (void)ctx;
+    (void)gpio;
+    if (s_rx_ch) {
+#if CONFIG_AMUSANT_IR_BENCH
+        s_ext_close_lvl = (int8_t)gpio_get_level((gpio_num_t)gpio);
+#endif
+        if (s_rx_enabled) {
+            rmt_disable(s_rx_ch); /* also stops a pending receive */
+            s_rx_enabled = false;
+        }
+        rmt_del_channel(s_rx_ch);
+        s_rx_ch = NULL;
+    }
+}
+
+/* gpio_reset_pin (v6.0.3): interrupt off, pull-up ON for an output-capable pad ("not floating", power saving), pull-down
+ * off, input disabled, output disabled, GPIO function. The pull-up is then switched off again: the pad is left with no pull,
+ * input and output disabled, which is the electrical state of an unused pad. */
+static void ext_pin_release(void *ctx, int gpio)
+{
+    (void)ctx;
+    gpio_reset_pin((gpio_num_t)gpio);
+    gpio_pullup_dis((gpio_num_t)gpio);
+}
+
+static const amusant_ir_ext_rx_port_t k_ext_port = {
+    .channel_open = ext_channel_open,
+    .channel_close = ext_channel_close,
+    .pin_release = ext_pin_release,
+    .ctx = NULL,
+};
+#endif
+
 static void port_rx_close(void *ctx)
 {
     (void)ctx;
+#if CONFIG_AMUSANT_IR_EXT_RX
+    amusant_ir_ext_rx_close(&s_ext, &k_ext_port); /* the external receiver's channel and pin first; a no-op when it is not open */
+#endif
     if (s_rx_ch) {
 #if CONFIG_AMUSANT_IR_BENCH
         s_pin_close = (int8_t)gpio_get_level(AMUSANT_IR_RX_GPIO);
@@ -435,6 +517,28 @@ static amusant_status_t port_rx_open(void *ctx)
     return map_rmt(e);
 }
 
+#if CONFIG_AMUSANT_IR_EXT_RX
+/* The external receiver's open (amusant_ir_port_t.rx_open_ext): the learn's receive buffer, then the channel on GPIO10.
+ * No rail claim and no settle: the module is fed from 3V3_L2, not from EXT_5V (design 10.5). rx_arm, rx_take and rx_close
+ * are the shared ones; rx_close deletes the channel and releases the pin. A failed open frees what it took. */
+static amusant_status_t port_rx_open_ext(void *ctx)
+{
+    (void)ctx;
+    s_rx_buf = heap_caps_calloc(s_rx_cap, sizeof(rmt_symbol_word_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (!s_rx_buf) {
+        return AMUSANT_RESOURCE_LOW;
+    }
+    s_rx_done = false;
+    s_rx_n = 0;
+    amusant_status_t st = amusant_ir_ext_rx_open(&s_ext, &k_ext_port); /* closes channel and pin itself on failure */
+    if (st != AMUSANT_OK) {
+        heap_caps_free(s_rx_buf);
+        s_rx_buf = NULL;
+    }
+    return st;
+}
+#endif
+
 #if CONFIG_AMUSANT_IR_RAW_DUMP
 /* The dump's receive buffer (internal RAM, no DMA, AMUSANT_IR_DUMP_RX_WORDS symbols) plus a stash for one capture and one
  * chunk line (PSRAM: only read by the worker). Learn keeps its own, unchanged buffer. */
@@ -495,7 +599,13 @@ static amusant_status_t port_rx_take(void *ctx, const uint32_t **words, size_t *
 {
     (void)ctx;
 #if CONFIG_AMUSANT_IR_BENCH
-    int lvl = gpio_get_level(AMUSANT_IR_RX_GPIO); /* coarse activity count: level changes between polls */
+    int probe = AMUSANT_IR_RX_GPIO; /* the pin of the receiver that is open */
+#if CONFIG_AMUSANT_IR_EXT_RX
+    if (amusant_ir_ext_rx_is_open(&s_ext)) {
+        probe = AMUSANT_IR_EXT_RX_GPIO;
+    }
+#endif
+    int lvl = gpio_get_level((gpio_num_t)probe); /* coarse activity count: level changes between polls */
     if (s_pin_last >= 0 && lvl != s_pin_last) {
         s_pin_toggles++;
     }
@@ -775,6 +885,9 @@ static const amusant_ir_port_t k_port = {
     .tx_send_long = port_tx_send_long,
     .tx_long_known = port_tx_long_known,
 #endif
+#if CONFIG_AMUSANT_IR_EXT_RX
+    .rx_open_ext = port_rx_open_ext,
+#endif
     .now_ms = port_now,
     .ctx = NULL,
 #if CONFIG_AMUSANT_IR_BENCH
@@ -959,6 +1072,14 @@ void amusant_ir_esp_rx_pins(int *at_open, int *at_close)
     *at_open = s_pin_open;
     *at_close = s_pin_close;
 }
+
+#if CONFIG_AMUSANT_IR_EXT_RX
+void amusant_ir_esp_ext_levels(int *at_open, int *at_close)
+{
+    *at_open = s_ext_open_lvl;
+    *at_close = s_ext_close_lvl;
+}
+#endif
 
 void amusant_ir_esp_rx_info(amusant_ir_esp_rx_info_t *out)
 {

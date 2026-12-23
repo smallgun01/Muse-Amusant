@@ -75,6 +75,11 @@ void amusant_ir_esp_status(amusant_ir_esp_status_t *out);
 /* Bench diagnostic (CONFIG_AMUSANT_IR_BENCH only): GPIO42 level read right after the last RX open
  * (rail settled, receiver idle) and just before its close; -1 = not sampled. */
 void amusant_ir_esp_rx_pins(int *at_open, int *at_close);
+#if CONFIG_AMUSANT_IR_EXT_RX
+/* Bench diagnostic of the external receiver's learn: GPIO10 level right after the channel was armed (the module's S1 idles
+ * high) and just before it was closed; -1 = not sampled. */
+void amusant_ir_esp_ext_levels(int *at_open, int *at_close);
+#endif
 #define AMUSANT_IR_PIN_SAMPLES 6u /* GPIO42 after rail on at 1, 10, 50, 100, 200, 500 ms */
 typedef struct {
     int8_t pu, pd, ie, fun; /* gpio_get_io_config() of GPIO42; fun = IO_MUX function; -1 = not read */

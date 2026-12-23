@@ -8,6 +8,9 @@
 
 #define LEARN_LEASES (AMUSANT_LEASE_IR_RX | AMUSANT_LEASE_RAIL_5V | AMUSANT_LEASE_AUDIO_EXCL)
 #define SEND_LEASES (AMUSANT_LEASE_IR_TX | AMUSANT_LEASE_RAIL_5V)
+#if CONFIG_AMUSANT_IR_EXT_RX
+#define EXT_LEARN_LEASES (AMUSANT_LEASE_IR_RX | AMUSANT_LEASE_AUDIO_EXCL) /* no RAIL_5V: the module is fed from 3V3_L2 */
+#endif
 
 void amusant_ir_init(amusant_ir_t *ir, const amusant_ir_port_t *port, amusant_lease_mgr_t *leases,
                      amusant_ir_policy_t policy)
@@ -80,6 +83,9 @@ static void cleanup(amusant_ir_t *ir)
     }
     ir->cancel = false;
     ir->dump = false;
+#if CONFIG_AMUSANT_IR_EXT_RX
+    ir->ext = false;
+#endif
     ir->state = AMUSANT_IR_OFF;
 }
 
@@ -122,6 +128,9 @@ static amusant_status_t admit(amusant_ir_t *ir, uint32_t lease_mask)
     ir->state = AMUSANT_IR_ACQUIRING;
     ir->cancel = false;
     ir->dump = false;
+#if CONFIG_AMUSANT_IR_EXT_RX
+    ir->ext = false;
+#endif
     return AMUSANT_OK;
 }
 
@@ -142,9 +151,15 @@ static void learn_summary(amusant_ir_t *ir, const amusant_ir_learn_result_t *res
 /* A learn that failed while acquiring (after admit): released, then summarized like any other learn. */
 static amusant_status_t learn_fail(amusant_ir_t *ir, amusant_status_t st)
 {
+#if CONFIG_AMUSANT_IR_EXT_RX
+    const bool ext = ir->ext; /* cleanup clears it */
+#endif
     cleanup(ir);
     amusant_ir_learn_result_t res;
     memset(&res, 0, sizeof(res));
+#if CONFIG_AMUSANT_IR_EXT_RX
+    res.ext = ext;
+#endif
     res.status = st;
     res.last_reject = AMUSANT_NEC_OK;
     learn_summary(ir, &res);
@@ -187,12 +202,53 @@ amusant_status_t amusant_ir_learn_begin(amusant_ir_t *ir, uint32_t timeout_ms)
     return AMUSANT_PENDING;
 }
 
+#if CONFIG_AMUSANT_IR_EXT_RX
+/* The external receiver's learn start (amusant_ir.h). It never claims the rail: no rail_claim call, no HAVE_RAIL, no
+ * RAIL_5V lease. It keeps the amplifier exclusion. The hardware it opens is the receiver pin only (rx_open_ext). */
+amusant_status_t amusant_ir_ext_learn_begin(amusant_ir_t *ir, uint32_t timeout_ms)
+{
+    if (timeout_ms < AMUSANT_IR_LEARN_TIMEOUT_MIN_MS || timeout_ms > AMUSANT_IR_LEARN_TIMEOUT_MAX_MS) {
+        return AMUSANT_INVALID;
+    }
+    if (!ir->port.rx_open_ext) {
+        return AMUSANT_UNSUPPORTED; /* this image has no external receiver port: refused before any admission */
+    }
+    amusant_status_t st = admit(ir, EXT_LEARN_LEASES);
+    if (st != AMUSANT_OK) {
+        return st;
+    }
+    ir->ext = true;
+    ir->rejected = 0;
+    ir->last_reject = AMUSANT_NEC_OK;
+    st = ir->port.audio_excl_begin(ir->port.ctx, &ir->audio_epoch); /* the vendor note for the amplifier stays in force (4.15) */
+    if (st != AMUSANT_OK) {
+        return learn_fail(ir, st);
+    }
+    ir->have |= AMUSANT_IR_HAVE_AUDIO;
+    st = ir->port.rx_open_ext(ir->port.ctx);
+    if (st != AMUSANT_OK) {
+        return learn_fail(ir, st);
+    }
+    ir->have |= AMUSANT_IR_HAVE_RX;
+    st = ir->port.rx_arm(ir->port.ctx);
+    if (st != AMUSANT_OK) {
+        return learn_fail(ir, st);
+    }
+    ir->deadline_ms = ir->port.now_ms(ir->port.ctx) + timeout_ms;
+    ir->state = AMUSANT_IR_RX_LEARN;
+    return AMUSANT_PENDING;
+}
+#endif
+
 static amusant_status_t learn_end(amusant_ir_t *ir, amusant_ir_learn_result_t *out, amusant_status_t st,
                                   const amusant_nec_frame_t *frame)
 {
     out->status = st;
     out->rejected = ir->rejected;
     out->last_reject = ir->last_reject;
+#if CONFIG_AMUSANT_IR_EXT_RX
+    out->ext = ir->ext;
+#endif
     if (st == AMUSANT_OK && frame) {
         out->frame = *frame;
         ir->stats.learn_ok++;
@@ -362,6 +418,14 @@ amusant_status_t amusant_ir_learn_poll(amusant_ir_t *ir, amusant_ir_learn_result
     if (ir->port.rx_diag) {
         ir->port.rx_diag(ir->port.ctx, words, n, r);
     }
+#if CONFIG_AMUSANT_IR_EXT_RX
+    /* A long frame (an A/C-style state frame) is not learnable here (task 24): say so at once instead of waiting for
+     * the deadline. Short or glitch-led captures are ordinary rejects. */
+    if (ir->ext && r == AMUSANT_NEC_BAD_LENGTH && pairs > AMUSANT_NEC_FRAME_PAIRS &&
+        pulses[0].mark_us >= AMUSANT_IR_EXT_LONG_HEADER_MIN_US) {
+        return learn_end(ir, out, AMUSANT_UNSUPPORTED, NULL);
+    }
+#endif
     if (ir->rejected >= AMUSANT_IR_LEARN_MAX_CAPTURES) {
         return learn_end(ir, out, AMUSANT_INVALID, NULL);
     }
