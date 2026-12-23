@@ -4,7 +4,7 @@
 
 **Feature:** Jellii Unleashed — Amusant v2, an AI-augmented pocket multitool\
 **Target:** M5Stack StickS3 (K150), ESP32-S3, Muse-Amusant\
-**Spec revision:** 1.0 | 2026-12-13 | Requirements-first Feature Spec
+**Spec revision:** 1.1 | 2026-12-23 | Requirements-first Feature Spec (1.0 of 2026-12-13, amended: see "Owner decisions and release scope")
 
 Turn Jellii from a Muse voice endpoint into a useful offline multitool with an optional AI control plane. Preserve the working Muse companion experience. Reuse upstream Muse Gadget SDK mechanisms, provide one implementation of each hardware operation, and make local UI and authorized Muse requests share it. Prioritize a demonstrable IR vertical slice, then motion tools, the hedgehog, and bounded offline automation. Do not rebuild a phone app or compete on native live voice.
 
@@ -31,6 +31,16 @@ This is a staged spec, not permission to execute every stage. Start with Foundat
 | G2 Motion and companion | P0/P1 | BMI270, level/gesture tools, local hedgehog reactions, native timer, preserved Muse companion |
 | G3 Actions and profiles | P1 | Bounded local rules, profile-aware dispatch, simple scenes; no arbitrary code |
 | G4 Expansion | P2, separately authorized | BLE HID, one Grove sensor, temporary WASM feasibility; not release blockers |
+
+## Owner decisions and release scope
+
+Recorded after the G1 checkpoint (no private data). The acceptance criteria below stay as written, except where one is marked as amended.
+
+- **Release scope (owner, 2026-12-15).** This release is G1 (tasks 4-7) plus companion parity (task 10) and one combined acceptance gate. Task 7 became that combined gate (IR and v1 companion parity in one owner-attended hardware session); its record is `docs/v2/gate-g1.md`. The separate G2 gate (task 12) is not used for this release.
+- **Deferred, not started:** tasks 8, 9 and 11 (motion service, Motion Lab and timer, motion and timer Muse commands), tasks 13-15 (profiles, rules, scenes; G3) and the optional tasks 16-19 (G4). Requirements 7, 8.1-8.4 and 9, and the G2/G3 parts of requirements 2, 5 and 6, describe the intended v2 target and are not claims of completed work. Requirement 8.5 and 8.6 (companion patches, agent status) are covered by task 10.
+- **Amendment A, owner-approved 2026-12-21: built-in long-frame transmit presets.** Criterion 4.8 (added below) allows built-in, fixed, offline-generated long-frame presets (for example a Hitachi AC344 air-conditioner frame). They can be sent only from the device menu or by an authorized Muse `ir.send` of a stored record (Muse permission default off). They are never remote-supplied waveforms, and nothing sweeps. This narrows the "air-conditioner state frames are stretch investigations" sentence of 4.2 for built-in presets only. Wording is kept consistent with `docs/v2/ir-tx-presets.md` section 5 and `AGENTS.md` invariant 5.
+- **G1 result against this spec** (`docs/v2/gate-g1.md`): transmit of built-in presets and Muse `ir.send` PASS on hardware; criterion 4.6 is **not met for learning**: the on-board receiver path is degraded (short end-of-mark pulses, so standard NEC learn fails on the tested unit), so three learn attempts and a learned-signal replay were not demonstrated. RX learn stays NOT CLOSED.
+- **Follow-up (pending, separate PR on another branch):** on-device NEC learning by decoding pulse intervals. Until it is merged and run on the device, learn stays NOT CLOSED.
 
 Out of scope unless separately approved: hardware replacement, OTA rollout, repartitioning, permanent WASM installation, arbitrary remote shell/keyboard execution, continuous audio capture, public publishing, commercial claims, unapproved external integrations, server-side protocol bypasses, and replacement of the existing Muse voice path. No NFC/RFID/sub-GHz capabilities are implied. No external hardware purchase is required for G0–G3. IR is for the owner's authorized consumer appliances, not access-control systems. Do not scan or control third-party devices.
 
@@ -82,12 +92,13 @@ Out of scope unless separately approved: hardware replacement, OTA rollout, repa
 #### Acceptance Criteria
 
 1. WHEN the owner explicitly enters a physical IR learning flow, THE SYSTEM SHALL enable IR power for a bounded session, arbitrate speaker/audio conflicts, capture and validate an NEC frame using ESP-IDF RMT, and expose a preview before saving. The initial timeout target is 10 seconds, with cancel available.
-2. IF the frame is unsupported, incomplete, noisy, oversized, or the session is cancelled/times out, THEN THE SYSTEM SHALL refuse persistence and transmission, report the reason and restore power/audio state. Raw unknown protocols and air-conditioner state frames are stretch investigations, not G1 support claims.
+2. IF the frame is unsupported, incomplete, noisy, oversized, or the session is cancelled/times out, THEN THE SYSTEM SHALL refuse persistence and transmission, report the reason and restore power/audio state. Raw unknown protocols and air-conditioner state frames learned from a remote are stretch investigations, not G1 support claims (built-in presets: see 4.8).
 3. WHEN a valid frame is saved, THE SYSTEM SHALL store it under a stable local ID in a bounded versioned record with explicit integrity checking; list, overwrite and delete operations SHALL require local intent, and invalid/full storage SHALL not corrupt unrelated settings or prior committed records.
 4. WHEN a saved frame is selected offline, THE SYSTEM SHALL transmit only the selected validated record, return `sent` only after the RMT operation succeeds, and distinguish `sent` from confirmed appliance state; requests for a nonexistent or damaged record SHALL not transmit.
 5. WHEN IR is idle, THE SYSTEM SHALL release RMT channels and IR/EXT_5V claims unless another legitimate owner holds the shared rail. During RX the amplifier SHALL be off as required by the board; no backfeed risk or uncontrolled power sourcing is allowed.
 6. WHEN completing G1 hardware verification, THE SYSTEM SHALL demonstrate at least one owner-provided NEC remote: three successful independent learn attempts, persistent save/reboot/load, ten local replays observed by the owner/test receiver, and cancellation/failure recovery. If no compatible test remote is available, the gate remains BLOCKED.
 7. THE SYSTEM SHALL reject blind protocol/address sweeps, arbitrary remote pulse trains, access-control use and unbounded repeat commands; no remote learning/deletion endpoint is exposed in G1.
+8. *(Owner-approved amendment, 2026-12-21.)* THE SYSTEM MAY transmit built-in, fixed, offline-generated long-frame presets: a protocol id plus a fixed byte payload compiled into the image, held by a stored record as a reference only. Such a preset SHALL be sendable only from the device menu or by an authorized Muse `ir.send` of a stored record whose Muse permission the owner turned on (default off). THE SYSTEM SHALL NOT accept waveforms, bytes or timings from a remote party and SHALL NOT sweep protocols, addresses or payloads. A reference that the running image does not have SHALL be refused as `unsupported` before any lease or rail claim. A send SHALL still be reported as `sent`, never as appliance state. The feature gate SHALL default off and SHALL depend on the EXT_5V rail switch.
 
 ### Requirement 5: Native tool launcher and local UX (G1–G3)
 
