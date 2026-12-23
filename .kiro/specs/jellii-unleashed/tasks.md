@@ -91,13 +91,50 @@ Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.m
   - Deliverable: first vertical slice demo and reproducible evidence matrix, or clearly isolated blocked local/remote results.
   - _Requirements: 1.4–1.6, 2.1–2.7, 3.1–3.5, 4.1–4.7, 5.1–5.6, 6.1–6.5, 10.1–10.5_
 
+## Follow-up after the G1 release
+- [ ] 20. Follow-up: on-device NEC learn by interval decoding
+  - Status: PENDING, in progress on a separate branch; not part of the merged G1 work. Separate PR.
+  - Dependencies: 4, 5, 7 (IR service, store and UI, combined gate). No deferred task (8, 9, 11-19) is a prerequisite.
+  - Context: the on-board receiver path delivers short end-of-mark pulses on the tested unit, so the standard NEC learn fails (`docs/v2/gate-g1.md` section 4.6, `docs/v2/ir-service.md` section 13). Pulse-distance codes can be recovered from the intervals between pulses (`docs/v2/ir-tx-presets.md` section 3). Decode NEC from pulse intervals on the device, combine several presses, keep the existing preview, local save confirmation, bounds and cleanup. No blind sweep, no remote-supplied waveform.
+  - Done when, on hardware and recorded in `docs/v2/gate-g1.md` or a successor record (requirement 4.6, with 4.1-4.4, 4.7 and 4.8):
+    - on-device learn success: three independent learn attempts of an owner-provided NEC remote, save/reboot/load and ten observed replays of a learned NEC record;
+    - on-device cancel: the learn ends, leases and EXT_5V are released (`rail_claims` 0, `leases` empty) and the amplifier and audio state are restored;
+    - on-device timeout and failure recovery: a timeout, noise or a bad frame gives a clear UI result, nothing is saved, and the next learn works;
+    - non-NEC input is reported as unsupported, with no save and no replay (requirement 4.2);
+    - feature gates stay default off (requirement 4.8 and `AGENTS.md` invariants 4 and 5).
+    Until all five are shown, learn stays NOT CLOSED.
+  - _Requirements: 4.1-4.4, 4.6, 4.7, 4.8_
+- [ ] 21. Follow-up: external IR emitters on the Grove port
+  - Status: NEW, not started (owner scope decision 2026-12-23). It needs the owner's two emitter modules and an owner-attended bench session. This change adds the spec only; the firmware is a separate PR.
+  - Dependencies: 4, 5, 7 (IR service, store, UI and the combined gate). Not task 20: learning keeps using the built-in receiver.
+  - Problem (OWNER-REPORTED, not measured here): the built-in emitter reaches about 5 m and has to be aimed, so the owner must point the StickS3 at the TV or the air conditioner.
+  - Goal: the StickS3 stays in one place, and fixed external emitters sit in front of each appliance's IR window, at first two (the TV and the air conditioner). The owner plans two CIRCUS Pi IR transmitter modules (icshop SKU 368112100007; 3.3-5 V, 3 mm LED, 36 degrees), wired to the Grove port with a Grove-to-Dupont cable and Dupont extensions. Wiring, signal path, pin and power facts, and the unverified items are in `design.md`, section 8.
+  - Scope: a build-time gate `CONFIG_AMUSANT_IR_EXT_TX` (default n, depends on `AMUSANT_IR_RAIL_ALLOWED`); one build-time Grove GPIO (GPIO9 or GPIO10) used as an output only; every send goes out on the built-in LED and the external pin together; no per-record routing, no runtime pin selection, no generic pin write, no RX on the Grove pins. Learning stays on the built-in receiver (task 20). A 3.3 V-safe external receiver is future work. The M5Stack Unit IR (U002) is rejected for RX (design section 8.8).
+  - Done when (requirements 4.9-4.13; hardware items recorded in `docs/v2/gate-g1.md` or a successor record):
+    - gate and pin: `CONFIG_AMUSANT_IR_EXT_TX` is default n and depends on the rail switch; a build with it off links no code for it and leaves GPIO9 and GPIO10 untouched; `v2_tools.py check_config` rejects the gate without the rail in every variant; the pin is a build-time choice of GPIO9 or GPIO10 (requirement 4.9);
+    - send behavior: a send of a preset, a NEC record, a long frame and an authorized Muse `ir.send` drives the built-in LED and the external pin together, with the same waveform and no per-record routing, shown by host tests of every send path (requirement 4.10);
+    - safe states: the pin is low outside a send and is connected to the carrier only while EXT_5V is claimed and the TX channel is open; it is disconnected and driven low on success, error, timeout, cancel and preemption; the existing lease, rate and rail rules (ADR-6) are unchanged and no rail logic is added (requirement 4.11);
+    - no receive on Grove: the code never configures GPIO9 or GPIO10 as an input or an RMT RX source (requirement 4.12);
+    - hardware acceptance with the owner's two modules fixed in front of the TV and the air conditioner and the StickS3 not aimed at them: sends from the menu and from Muse actuate both appliances; EXT_5V under load shows no brownout in a session of at least 10 sends; the module count and the measured voltage drop or current are recorded (requirement 4.13).
+  - _Requirements: 4.7, 4.8, 4.9-4.13_
+
+- [ ] 22. Investigation: can the device push events to Muse?
+  - Status: NEW, not started (owner scope decision 2026-12-23). Read-only investigation, no firmware. Its answer decides tasks 8, 11 and 12.
+  - Dependencies: 6, 7 (the Muse command adapter and the combined gate record). No deferred task is a prerequisite.
+  - Question: in the pinned SDK and protocol, can a gadget send an unsolicited event that Muse (the agent or the server) receives and can act on, for example "picked up" making Muse offer to turn the TV on? Or is the gadget only called through `commands_v2`, with Muse always the caller?
+  - Pointers (starting points, not findings): `protocols/DEVICE.md` describes a `capabilities.devices[].events` field in `device.guide` (its text says that describing events does not read sensors or operate hardware); the talk key starts a conversation; `esp32/main/noise_control.cpp` (the Link and Noise control code, `build_register_json`, `noise_ctrl_send_command_result`, `noise_ctrl_req_open`); the other files under `protocols/`; `esp32/AGENTS.md` (Adding a command).
+  - Method: read-only reading of `protocols/*.md`, the link and noise control code and `build_register_json`. Also check what a held or short talk key sends and whether a gadget can attach any text, state or event to it. No hardware, no flash, no new toolchain.
+  - Deliverable: `docs/v2/muse-device-events.md` with the answer, file and line citations, a confidence statement, what stays UNVERIFIED (anything that needs the real Muse server), and a recommendation for tasks 8, 11 and 12 (cancel, keep deferred, or rescope). Requirement 6.6 stays in force: the investigation looks for an existing supported mechanism and does not invent a device-to-agent push API.
+  - Done when the document exists with the answer and the recommendation, the claims are labeled VERIFIED (read in a cited file), INFERRED or UNVERIFIED, and the owner has made the decision for tasks 8, 11 and 12.
+  - _Requirements: 6.6, 12.1-12.3_
+
 ## G2 — Motion, Jellii Life, timer and companion
 
 > Status 2026-12-23: task 10 is done. Task 9 (Motion Lab, timer, pet) is CANCELLED. Tasks 8, 11 and 12 are DEFERRED and wait for task 22. The text below is kept as history.
 
 - [ ] 8. Port BMI270 adapter and implement motion service
   - Status: DEFERRED, decision pending (owner, 2026-12-23): waits for the outcome of task 22 (can the device push events to Muse?). If it cannot, this task will likely be cancelled. Not started; do not start without a new owner decision.
-  - Dependencies: 7 (owner authorization for G2).
+  - Dependencies: 7 (owner authorization for G2), 22 (the decision gate: this task starts only after task 22 is done and the owner has decided; tasks 11 and 12 follow through 8).
   - Inspect and reuse upstream `bmi270_device`, `imu_events` and `capabilities_registry` gates/dependencies; add StickS3 board registration with existing bus, verified address and axis/sign mapping. Resolve optional vendor component compatibility with ESP-IDF pin, no wholesale driver rewrite. Maintain feature-off dependency isolation and safe shared I2C/PMIC/audio behavior.
   - Implement bounded lazy-start/stop, timestamped six-axis snapshot, roll/pitch and stale status, reference-counted consumers, supported gesture events/cooldowns. Absolute compass heading is out of scope; step counter and wake gestures only if verified. Do not enable always-on IMU by default.
   - Host tests for coordinate transforms, sensor failures, concurrent consumers, gesture hysteresis/false triggers, stale data, dependency gating. Local build with module off/on, record actual deltas and potential sensor sampling/power tradeoffs.
@@ -201,43 +238,6 @@ These tasks are deliberately optional, not core-beta dependencies. Select only o
   - Summarize feature-specific baseline vs delta, explicit configurations, risks, tests and independent review. Keep unsupported options disabled. Request owner decisions separately for inclusion in beta, external publishing, additional hardware/flash layout changes or other expansion. No automatic release.
   - _Requirements: 1.6, 2.1–2.7, 10.4–10.5, 11.1–11.4_
 
-## Follow-up after the G1 release
-- [ ] 20. Follow-up: on-device NEC learn by interval decoding
-  - Status: PENDING, in progress on a separate branch; not part of the merged G1 work. Separate PR.
-  - Dependencies: 4, 5, 7 (IR service, store and UI, combined gate). No deferred task (8, 9, 11-19) is a prerequisite.
-  - Context: the on-board receiver path delivers short end-of-mark pulses on the tested unit, so the standard NEC learn fails (`docs/v2/gate-g1.md` section 4.6, `docs/v2/ir-service.md` section 13). Pulse-distance codes can be recovered from the intervals between pulses (`docs/v2/ir-tx-presets.md` section 3). Decode NEC from pulse intervals on the device, combine several presses, keep the existing preview, local save confirmation, bounds and cleanup. No blind sweep, no remote-supplied waveform.
-  - Done when, on hardware and recorded in `docs/v2/gate-g1.md` or a successor record (requirement 4.6, with 4.1-4.4, 4.7 and 4.8):
-    - on-device learn success: three independent learn attempts of an owner-provided NEC remote, save/reboot/load and ten observed replays of a learned NEC record;
-    - on-device cancel: the learn ends, leases and EXT_5V are released (`rail_claims` 0, `leases` empty) and the amplifier and audio state are restored;
-    - on-device timeout and failure recovery: a timeout, noise or a bad frame gives a clear UI result, nothing is saved, and the next learn works;
-    - non-NEC input is reported as unsupported, with no save and no replay (requirement 4.2);
-    - feature gates stay default off (requirement 4.8 and `AGENTS.md` invariants 4 and 5).
-    Until all five are shown, learn stays NOT CLOSED.
-  - _Requirements: 4.1-4.4, 4.6, 4.7, 4.8_
-- [ ] 21. Follow-up: external IR emitters on the Grove port
-  - Status: NEW, not started (owner scope decision 2026-12-23). It needs the owner's two emitter modules and an owner-attended bench session. This change adds the spec only; the firmware is a separate PR.
-  - Dependencies: 4, 5, 7 (IR service, store, UI and the combined gate). Not task 20: learning keeps using the built-in receiver.
-  - Problem (OWNER-REPORTED, not measured here): the built-in emitter reaches about 5 m and has to be aimed, so the owner must point the StickS3 at the TV or the air conditioner.
-  - Goal: the StickS3 stays in one place, and fixed external emitters sit in front of each appliance's IR window, at first two (the TV and the air conditioner). The owner plans two CIRCUS Pi IR transmitter modules (icshop SKU 368112100007; 3.3-5 V, 3 mm LED, 36 degrees), wired to the Grove port with a Grove-to-Dupont cable and Dupont extensions. Wiring, signal path, pin and power facts, and the unverified items are in `design.md`, section 8.
-  - Scope: a build-time gate `CONFIG_AMUSANT_IR_EXT_TX` (default n, depends on `AMUSANT_IR_RAIL_ALLOWED`); one build-time Grove GPIO (GPIO9 or GPIO10) used as an output only; every send goes out on the built-in LED and the external pin together; no per-record routing, no runtime pin selection, no generic pin write, no RX on the Grove pins. Learning stays on the built-in receiver (task 20). A 3.3 V-safe external receiver is future work. The M5Stack Unit IR (U002) is rejected for RX (design section 8.8).
-  - Done when (requirements 4.9-4.13; hardware items recorded in `docs/v2/gate-g1.md` or a successor record):
-    - gate and pin: `CONFIG_AMUSANT_IR_EXT_TX` is default n and depends on the rail switch; a build with it off links no code for it and leaves GPIO9 and GPIO10 untouched; `v2_tools.py check_config` rejects the gate without the rail in every variant; the pin is a build-time choice of GPIO9 or GPIO10 (requirement 4.9);
-    - send behavior: a send of a preset, a NEC record, a long frame and an authorized Muse `ir.send` drives the built-in LED and the external pin together, with the same waveform and no per-record routing, shown by host tests of every send path (requirement 4.10);
-    - safe states: the pin is low outside a send and is connected to the carrier only while EXT_5V is claimed and the TX channel is open; it is disconnected and driven low on success, error, timeout, cancel and preemption; the existing lease, rate and rail rules (ADR-6) are unchanged and no rail logic is added (requirement 4.11);
-    - no receive on Grove: the code never configures GPIO9 or GPIO10 as an input or an RMT RX source (requirement 4.12);
-    - hardware acceptance with the owner's two modules fixed in front of the TV and the air conditioner and the StickS3 not aimed at them: sends from the menu and from Muse actuate both appliances; EXT_5V under load shows no brownout in a session of at least 10 sends; the module count and the measured voltage drop or current are recorded (requirement 4.13).
-  - _Requirements: 4.7, 4.8, 4.9-4.13_
-
-- [ ] 22. Investigation: can the device push events to Muse?
-  - Status: NEW, not started (owner scope decision 2026-12-23). Read-only investigation, no firmware. Its answer decides tasks 8, 11 and 12.
-  - Dependencies: 6, 7 (the Muse command adapter and the combined gate record). No deferred task is a prerequisite.
-  - Question: in the pinned SDK and protocol, can a gadget send an unsolicited event that Muse (the agent or the server) receives and can act on, for example "picked up" making Muse offer to turn the TV on? Or is the gadget only called through `commands_v2`, with Muse always the caller?
-  - Pointers (starting points, not findings): `protocols/DEVICE.md` describes a `capabilities.devices[].events` field in `device.guide` (its text says that describing events does not read sensors or operate hardware); the talk key starts a conversation; `esp32/main/noise_control.cpp` (the Link and Noise control code, `build_register_json`, `noise_ctrl_send_command_result`, `noise_ctrl_req_open`); the other files under `protocols/`; `esp32/AGENTS.md` (Adding a command).
-  - Method: read-only reading of `protocols/*.md`, the link and noise control code and `build_register_json`. Also check what a held or short talk key sends and whether a gadget can attach any text, state or event to it. No hardware, no flash, no new toolchain.
-  - Deliverable: `docs/v2/muse-device-events.md` with the answer, file and line citations, a confidence statement, what stays UNVERIFIED (anything that needs the real Muse server), and a recommendation for tasks 8, 11 and 12 (cancel, keep deferred, or rescope). Requirement 6.6 stays in force: the investigation looks for an existing supported mechanism and does not invent a device-to-agent push API.
-  - Done when the document exists with the answer and the recommendation, the claims are labeled VERIFIED (read in a cited file), INFERRED or UNVERIFIED, and the owner has made the decision for tasks 8, 11 and 12.
-  - _Requirements: 6.6, 12.1-12.3_
-
 ## Evidence template (use for each gate)
 
 ```text
@@ -258,9 +258,9 @@ A task checkbox only means its defined work and evidence are complete; do not ma
 
 ## Task Dependency Graph
 
-Derived strictly from each task's "Dependencies:" line. **Every task executes serially, one at a time, in dependency order; there is no parallel execution** (all tasks share one SDK worktree, firmware resources and physical hardware). Each wave contains exactly one task. Wave order is a listing order only and follows the task order of this file: tasks 20 and 21 need 4, 5 and 7, task 22 needs 6 and 7, and none of them waits for, or blocks, the deferred tasks 8, 11, 12, 16, 17 and 19. Gate checkpoints 3, 7, 12 and 19 require owner acceptance and independent review before any later wave starts (gate 15 is cancelled). Tasks 16 and 17 are optional and each requires separate owner authorization; an unapproved optional task is skipped (recorded DEFERRED), not executed.
+Derived strictly from each task's "Dependencies:" line. **Every task executes serially, one at a time, in dependency order; there is no parallel execution** (all tasks share one SDK worktree, firmware resources and physical hardware). Each wave contains exactly one task. Waves are listed in the order of this file (the validator needs each task's wave to come after the tasks above it and before the tasks below it), and every dependency of a task is in an earlier wave. The file order is therefore: G0 (1-3), G1 (4-7), the follow-up group (20, 21, 22), then G2 (8-12), G3 (13-15) and G4 (16-19). The follow-up group sits above G2 because task 22 is the decision gate for tasks 8, 11 and 12: **task 8 depends on 22, and 11 and 12 follow through 8**. Tasks 20 and 21 need 4, 5 and 7, task 22 needs 6 and 7, and none of them waits for, or blocks, the deferred tasks 16, 17 and 19. Gate checkpoints 3, 7, 12 and 19 require owner acceptance and independent review before any later wave starts (gate 15 is cancelled). Tasks 16 and 17 are optional and each requires separate owner authorization; an unapproved optional task is skipped (recorded DEFERRED), not executed.
 
-**Cancelled tasks (owner, 2026-12-23): 9, 13, 14, 15, 18.** They stay in this file with a status line, are marked optional (`- [ ]*`) so that batch queueing skips them, and appear in the table (kind CANCELLED) and in the JSON, each in its file-order wave; they are never executed. No remaining task depends on one of them: the dependency lines of 11, 12, 16, 17 and 19 were edited to drop them.
+**Cancelled tasks (owner, 2026-12-23): 9, 13, 14, 15, 18.** They stay in this file with a status line, are marked optional (`- [ ]*`) so that batch queueing skips them, and appear in the table (kind CANCELLED) and in the JSON, each in its file-order wave; they are never executed. No remaining (non-cancelled) task depends on one of them: the dependency lines of 11, 12, 16, 17 and 19 were edited to drop them. A cancelled task may still list a cancelled dependency (9 lists 8, 18 lists 15), because it is not executed.
 
 | Wave | Task | Depends on | Kind |
 |------|------|------------|------|
@@ -271,21 +271,21 @@ Derived strictly from each task's "Dependencies:" line. **Every task executes se
 | 4 | 5 | 4 | core |
 | 5 | 6 | 4, 5 | core |
 | 6 | 7 | 4, 5, 6 | owner-acceptance gate G1 |
-| 7 | 8 | 7 | DEFERRED, decision pending task 22 |
-| 8 | 9 | 8, 5 | CANCELLED (owner, 2026-12-23) |
-| 9 | 10 | 7 (serial with 8 and 9 on the shared source tree) | core, done |
-| 10 | 11 | 8, 10, 6 | DEFERRED, decision pending task 22 |
-| 11 | 12 | 8, 10, 11 | owner-acceptance gate G2, DEFERRED, decision pending task 22 |
-| 12 | 13 | 12 | CANCELLED (owner, 2026-12-23) |
-| 13 | 14 | 13, 6 | CANCELLED (owner, 2026-12-23) |
-| 14 | 15 | 13, 14 | CANCELLED (owner, 2026-12-23); was gate G3 |
-| 15 | 16 | 7 + explicit HID opt-in | optional, DEFERRED, separately authorized |
-| 16 | 17 | 7 + owner-selected sensor + opt-in | optional, DEFERRED, separately authorized |
-| 17 | 18 | 15 + WASM opt-in | CANCELLED (owner, 2026-12-23) |
-| 18 | 19 | owner-approved subset of 16-17 | optional, DEFERRED; owner-acceptance gate G4 |
-| 19 | 20 | 4, 5, 7 | follow-up, separate PR (pending); deferred tasks are not prerequisites |
-| 20 | 21 | 4, 5, 7 (not 20) | follow-up, separate PR (new, owner 2026-12-23); needs the owner's two emitter modules; BetaRail only |
-| 21 | 22 | 6, 7 | investigation, read-only, no firmware (new, owner 2026-12-23); its outcome decides 8, 11 and 12 |
+| 7 | 20 | 4, 5, 7 | follow-up, separate PR (pending); deferred tasks are not prerequisites |
+| 8 | 21 | 4, 5, 7 (not 20) | follow-up, separate PR (new, owner 2026-12-23); needs the owner's two emitter modules; BetaRail only |
+| 9 | 22 | 6, 7 | investigation, read-only, no firmware (new, owner 2026-12-23); its outcome decides 8, 11 and 12 |
+| 10 | 8 | 7, 22 | DEFERRED, decision pending task 22 |
+| 11 | 9 | 8, 5 | CANCELLED (owner, 2026-12-23) |
+| 12 | 10 | 7 | core, done |
+| 13 | 11 | 8, 10, 6 | DEFERRED, decision pending task 22 |
+| 14 | 12 | 8, 10, 11 | owner-acceptance gate G2, DEFERRED, decision pending task 22 |
+| 15 | 13 | 12 | CANCELLED (owner, 2026-12-23) |
+| 16 | 14 | 13, 6 | CANCELLED (owner, 2026-12-23) |
+| 17 | 15 | 13, 14 | CANCELLED (owner, 2026-12-23); was gate G3 |
+| 18 | 16 | 7 + explicit HID opt-in | optional, DEFERRED, separately authorized |
+| 19 | 17 | 7 + owner-selected sensor + opt-in | optional, DEFERRED, separately authorized |
+| 20 | 18 | 15 + WASM opt-in | CANCELLED (owner, 2026-12-23) |
+| 21 | 19 | owner-approved subset of 16-17 | optional, DEFERRED; owner-acceptance gate G4 |
 
 ```json
 {
@@ -297,21 +297,21 @@ Derived strictly from each task's "Dependencies:" line. **Every task executes se
     { "id": 4, "tasks": ["5"] },
     { "id": 5, "tasks": ["6"] },
     { "id": 6, "tasks": ["7"] },
-    { "id": 7, "tasks": ["8"] },
-    { "id": 8, "tasks": ["9"] },
-    { "id": 9, "tasks": ["10"] },
-    { "id": 10, "tasks": ["11"] },
-    { "id": 11, "tasks": ["12"] },
-    { "id": 12, "tasks": ["13"] },
-    { "id": 13, "tasks": ["14"] },
-    { "id": 14, "tasks": ["15"] },
-    { "id": 15, "tasks": ["16"] },
-    { "id": 16, "tasks": ["17"] },
-    { "id": 17, "tasks": ["18"] },
-    { "id": 18, "tasks": ["19"] },
-    { "id": 19, "tasks": ["20"] },
-    { "id": 20, "tasks": ["21"] },
-    { "id": 21, "tasks": ["22"] }
+    { "id": 7, "tasks": ["20"] },
+    { "id": 8, "tasks": ["21"] },
+    { "id": 9, "tasks": ["22"] },
+    { "id": 10, "tasks": ["8"] },
+    { "id": 11, "tasks": ["9"] },
+    { "id": 12, "tasks": ["10"] },
+    { "id": 13, "tasks": ["11"] },
+    { "id": 14, "tasks": ["12"] },
+    { "id": 15, "tasks": ["13"] },
+    { "id": 16, "tasks": ["14"] },
+    { "id": 17, "tasks": ["15"] },
+    { "id": 18, "tasks": ["16"] },
+    { "id": 19, "tasks": ["17"] },
+    { "id": 20, "tasks": ["18"] },
+    { "id": 21, "tasks": ["19"] }
   ]
 }
 ```
