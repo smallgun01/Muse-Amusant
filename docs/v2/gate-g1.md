@@ -52,19 +52,19 @@ Combined-tree images: signed app 3,411,968 B in a 4,063,232 B slot (651,264 B fr
 
 ### 3.1 Unsigned sizes and per-component deltas (Anya's note on PR #7)
 
-The 4 KiB-aligned signed sizes hide small changes: every image above has the same signed size. These are the unsigned figures. Source: `idf.py size` ("Total image size" and the memory-type summary) and `summary.json` in the git-ignored `.cache/v2/evidence/BetaRail-tx2-build/`, `BetaRail-tx3-build/` and `Beta/` of the PR #7 worktree, read only; no build was started for this record. The PR 4 row is from [`companion-beta.md`](companion-beta.md) (an independent build of an earlier tree, so the deltas also include any other change between those trees).
+The 4 KiB-aligned signed sizes hide small changes: every image above has the same signed size. These are the unsigned figures. Source: `idf.py size` ("Total image size" and the memory-type summary) and `summary.json` in the git-ignored `.cache/v2/evidence/BetaRail-tx2-build/`, `BetaRail-tx3-build/` and `Beta/` of the PR #7 worktree, read only; no build was started for this record. The PR #6 row is from [`companion-beta.md`](companion-beta.md) (an independent build of an earlier tree, so the deltas also include any other change between those trees).
 
 | Image | Total image (unsigned content) | Flash code | Flash data | DIRAM |
 | --- | --- | --- | --- | --- |
-| PR 4 `BetaRail` (before presets) | not recorded there | 1,686,860 B | 1,542,700 B | 169,609 B |
+| PR #6 `BetaRail` (before presets) | not recorded there | 1,686,860 B | 1,542,700 B | 169,609 B |
 | `BetaRail-tx2` (`7238894`) | 3,367,773 B | 1,692,028 B | 1,543,916 B | 169,657 B |
 | `BetaRail-tx3` (`279d264`) | 3,368,001 B | 1,692,240 B | 1,543,932 B | 169,657 B |
 | `Beta` at `279d264` (rail off) | 3,362,281 B | 1,687,704 B | 1,542,748 B | 169,641 B |
 
-- BetaRail, PR 4 to tx3: flash code +5,380 B, flash data +1,232 B, DIRAM +48 B. tx2 to tx3: +228 B in the total image (code +212, data +16).
+- BetaRail, PR #6 to tx3: flash code +5,380 B, flash data +1,232 B, DIRAM +48 B. tx2 to tx3: +228 B in the total image (code +212, data +16).
 - `BetaRail-tx3` against `Beta` at the same commit (the rail gate and what it keeps in): code +4,536 B, data +1,184 B, DIRAM +16 B.
 - The unsigned `.bin` is 3,407,872 B (52 x 64 KiB) for every image because the tool pads it to 64 KiB. Signed size is that plus one 4 KiB signature sector (3,411,968 B). By content, the `BetaRail-tx3` image leaves 4,063,232 - 3,368,001 = 695,231 B in the slot, against the 651,264 B of the aligned figure. Both clear the 512 KiB target.
-- Per-component sizes (`idf.py size-components`, `size-components.json`) exist in the same evidence folders. They were not tabulated because the PR 4 build has no matching file here, so a per-component delta would compare unlike trees. Compare two builds of one tree with `scripts/v2/v2_tools.py compare`.
+- Per-component sizes (`idf.py size-components`, `size-components.json`) exist in the same evidence folders. They were not tabulated because the PR #6 build has no matching file here, so a per-component delta would compare unlike trees. Compare two builds of one tree with `scripts/v2/v2_tools.py compare`.
 
 ## 4. Results
 
@@ -141,7 +141,7 @@ Never claim appliance state from a transmission alone: each result above is the 
 
 | Item | Result |
 | --- | --- |
-| Python suite (`python -m unittest discover -s tests/v2 -p "test_*.py"`) and host C tests (`python tests/v2/run_host_c_tests.py`) | Counts are in the PR 5 description; session toolkit tests in `tests/v2/test_session_tools.py` and `tests/v2/test_session_hardening.py` |
+| Python suite (`python -m unittest discover -s tests/v2 -p "test_*.py"`) and host C tests (`python tests/v2/run_host_c_tests.py`) | Counts are in the PR #8 description; session toolkit tests in `tests/v2/test_session_tools.py` and `tests/v2/test_session_hardening.py` |
 | Toolkit dry runs and negative cases (stale backup, wrong app hash, wrong backup hash, repo-local backup folder, oversized or wrong-hash small files) | Recorded on the development branch, 2026-12-15, and not re-run for this record. On this branch: Python and static tests run on CI; the `-DryRun` tests of the three scripts run on Windows PowerShell only (VERIFIED locally, skipped on CI); see [`session-toolkit.md`](session-toolkit.md) "What the tests cover". The real esptool path is OWNER-REPORTED (sections 4.2, 4.5) |
 | Schematic and PMIC read | [`ir-service.md`](ir-service.md) 2.1; GPIO46 safe; residual: GPIO42 idle level, LED current |
 

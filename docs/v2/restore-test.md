@@ -1,4 +1,5 @@
 # Jellii Unleashed (Amusant v2): G0 round-trip restore test
+> **Procedure current, G0 results historical** (the restore scripts and the device-identity check are in use; the runs and counts below are of 2026-12-14, before the G1 work was merged to `main`). Current status: [`gate-g1.md`](gate-g1.md).
 
 Task 3 (Checkpoint G0). Phase R1 recorded 2026-12-14 from 01:17 to 01:23,
 phase R2 from 01:27 to 01:33 and phase R3 from 11:48 to 11:54 (+08:00,
@@ -514,5 +515,5 @@ outside the repository, of the chip the backup came from. Before any write the s
 port with the read-only `esptool read-mac` and `esptool flash-id`, compares MAC, chip type and revision, flash id and size, and
 refuses on any difference or unreadable field. `-Yes` does not skip it; `-DryRun` validates the record and prints what it would
 compare without touching the device. Create the record with `scripts\v2\restore\Get-DeviceIdentity.ps1 -Out <BACKUP_DIR>\device-identity.json`
-(read-only, device connected); a later PR's `Backup-Flash.ps1` writes it next to each backup. The G0 restores below ran
+(read-only, device connected); `Backup-Flash.ps1` (`scripts/v2/session/`, [`session-toolkit.md`](session-toolkit.md)) does not write it, so take it separately next to each backup you may restore. The G0 restores below ran
 before this check existed. The new gate is host-tested only (record comparison and the refusal paths); it has NOT RUN against a device.

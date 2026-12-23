@@ -17,6 +17,31 @@
 | Measurement before feature growth | Signed binary, internal heap, DMA and PSRAM are independent constraints. Use hardware evidence, not a mock, to accept each gate. |
 | Avoid gratuitous infrastructure | No extra MCP, Relay, server, mobile app, persistent cloud dependency or alternate Muse identity. |
 
+## As built and merged (G1, 2026-12-23)
+
+**Canonical source.** The documents under `docs/v2/` are canonical for implementation detail. This design summarizes them and links to them. Where this design and one of those documents differ, the document wins.
+
+**Hardware evidence for the transmit result:** Tested on image `BetaRail-tx2` (commit `7238894`); evidence grade: the appliance reaction is OWNER-REPORTED and the log counters (`sent` 10 to 17, `send_failed` 0, rail released, no reset) are VERIFIED, as defined in `docs/v2/gate-g1.md` section 0. The merged PR #7 head (`BetaRail-tx3`, `279d264`) has offline verification only (host tests and build) and no hardware run.
+
+This section records what the merged code does where the proposals below differ or add detail. It links to the docs on `main` instead of repeating them; where the text below disagrees with this section or with those docs, they win. Scope: G1 IR plus companion parity (tasks 4-7 and 10). Tasks 8, 9 and 11-19 are deferred and not built, so the motion, timer, rule and scene parts of this design are still proposals. Task 7 became the combined gate, recorded in [`gate-g1.md`](../../../docs/v2/gate-g1.md).
+
+| Topic | As built | Where |
+|---|---|---|
+| Layout and variants | `config/v2/sources.json` declares the variants (`Upstream`, `FeatureOff`, `Diag`, `IrOn`, `IrTools`, `IrMuse`, `Beta`, `BetaRail`) and the seam patches 0001-0011. Source overlay `components/amusant/`, patches in `patches/v2/`, scripts in `scripts/v2/`, tests in `tests/v2/`. Build with `scripts\v2\Invoke-AmusantBuildAwake.ps1` | [`build-baseline.md`](../../../docs/v2/build-baseline.md), `AGENTS.md` invariant 11 |
+| IR service and leases | Broker, lease manager and NEC state machine as designed; one IR transaction at a time, 1 transmission per second, start deadline 5 s | [`ir-service.md`](../../../docs/v2/ir-service.md) |
+| Store and Tools UI | Two-slot store, 16 records of 36 bytes, 596-byte image, generation-based commit, CRC-32; native Tools menu without `MUSE_APP_VIEW` | [`ir-store-ui.md`](../../../docs/v2/ir-store-ui.md) |
+| Muse commands | `ir.list` and `ir.send`, opt-in off at every boot, per-record permission, per-boot deduplication cache | [`ir-muse.md`](../../../docs/v2/ir-muse.md) |
+| Long-frame presets (Amendment A) | Built-in fixed frames (Hitachi AC344, ids 1 and 2, up to 8 ids), `BetaRail` only. Encoder: ESP-IDF composite RMT encoder (header copy encoder, payload bytes encoder, stop copy encoder with the gap), a 43-byte payload copy in internal RAM, no symbol buffer, no DMA | [`ir-tx-presets.md`](../../../docs/v2/ir-tx-presets.md) sections 5-6 |
+| Long-ref store records | A long-frame record holds a reference only (variant 3, protocol and frame id in the address field), never the bytes. Record layout, image size and NVS budget are unchanged | `ir-tx-presets.md` 6.1 |
+| Validate before acquire | A send with a long reference is checked before any lease, EXT_5V or hardware call: no encoder in the image, or a well-formed reference this image does not have, answers `UNSUPPORTED`; repeats other than 0 answer `INVALID`. A malformed reference is an invalid NEC frame | `ir-tx-presets.md` 6.2 |
+| Unknown records | The store skips an unknown record kind or frame variant per record (hidden, counted as `unusable`, kept byte for byte on rewrite) instead of failing the whole image. Released firmware (before this change) treats one such record as a damaged slot; the rollback procedure is in section 6.6 of that document | `ir-tx-presets.md` 6.6 |
+| Gate dependency | `AMUSANT_IR_PRESETS` depends on `AMUSANT_IR_STORE && AMUSANT_TOOLS && AMUSANT_IR_RAIL_ALLOWED`; only `BetaRail` sets it. `check_config` rejects presets without the rail in every variant | `ir-tx-presets.md` 6.5, `AGENTS.md` invariants 4 and 5 |
+| Raw dump | `>amusant.ir dump <seconds>`, BetaRail, wired console only (no BLE allow-list entry), prints raw timings for offline analysis; nothing is decoded on the device | [`ir-raw-dump.md`](../../../docs/v2/ir-raw-dump.md) |
+| RX hardware limit | On the tested unit the receiver output idles in the undefined input band, so marks arrive as short (about 80 us) end-of-mark pulses and the standard NEC learn fails. Interval decoding offline recovers pulse-distance codes. On-device interval-decode learn is a follow-up | `ir-service.md` section 13, `gate-g1.md` 4.6 |
+| Session toolkit | `scripts/v2/session/`: double-read backup, guarded flash of four named files, listen-only capture, redacted summary. The owner runs flash commands | [`session-toolkit.md`](../../../docs/v2/session-toolkit.md) |
+| Companion parity | Five v1 patches ported as seam patches 0007-0011 behind `CONFIG_AMUSANT_COMPANION_*`, in `Beta` and `BetaRail` | [`companion-beta.md`](../../../docs/v2/companion-beta.md) |
+| CI | `.github/workflows/v2-host-tests.yml` runs the Python suite, host C tests and the generic secret scan for v2 paths; `build-sticks3.yml` ignores v2-only changes | `AGENTS.md` |
+
 ## Evidence and baseline
 
 ### Source revisions and build history
@@ -104,7 +129,7 @@ Muse-Amusant/                       # existing patch-based repo
     esp32/main/                     # registration + dispatch + owner cleanup seams
 ```
 
-Choose ONE canonical source strategy: either source overlay plus small upstream seam patches (preferred for readable code) or a deterministic ordered patch series containing the component. Do not maintain two copies. Record the exact commit and hashes, preserve v1 build entry point, make `git apply --check` and materialization idempotent, keep output/SDK worktree ignored. Use existing Windows PowerShell/ESP-IDF 6.0.3 support if available; don't introduce a new toolchain without a reason. Add local `build`, `size`, `size-components` and host test instructions. No CI workflow change is required. Avoid parallel jobs touching the same prepared tree or sdkconfig.
+Choose ONE canonical source strategy: either source overlay plus small upstream seam patches (preferred for readable code) or a deterministic ordered patch series containing the component. Do not maintain two copies. Record the exact commit and hashes, preserve v1 build entry point, make `git apply --check` and materialization idempotent, keep output/SDK worktree ignored. Use existing Windows PowerShell/ESP-IDF 6.0.3 support if available; don't introduce a new toolchain without a reason. Add local `build`, `size`, `size-components` and host test instructions. The only CI additions are `.github/workflows/v2-host-tests.yml` (host tests, no firmware build) and the `paths-ignore` entries of `build-sticks3.yml` for v2-only changes; no CI builds firmware for v2. Avoid parallel jobs touching the same prepared tree or sdkconfig. (As built, the paths differ from this sketch; see "As built and merged".)
 
 ### Upstream integration seams to inspect
 
@@ -147,7 +172,7 @@ Resource manager owns explicit leases for IR TX/RX/RMT, shared rail, audio exclu
 
 ### 2. IR service and bounded store
 
-State: `OFF -> ACQUIRING -> RX_LEARN or TX_SEND -> VALIDATE/COMPLETE -> CLEANUP -> OFF`. Failure/cancel/timeout/preemption from any active state goes to CLEANUP. Only local physical learning/confirmation can persist. TX accepts an opaque saved ID, not raw pulses from remote input. Bench commands are wired-only dev profile, feature-gated, and cannot bypass confirmation for saving/actuation; no unauthenticated serial-over-BLE access. Keep the first version NEC only; explicitly determine standard vs extended variant and repeat semantics using reference tests. Do not treat a repeat frame as a new learned command. Non-NEC (including many AC remotes) is unsupported, not an excuse for blind replay.
+State: `OFF -> ACQUIRING -> RX_LEARN or TX_SEND -> VALIDATE/COMPLETE -> CLEANUP -> OFF`. Failure/cancel/timeout/preemption from any active state goes to CLEANUP. Only local physical learning/confirmation can persist. TX accepts an opaque saved ID, not raw pulses from remote input. Bench commands are wired-only dev profile, feature-gated, and cannot bypass confirmation for saving/actuation; no unauthenticated serial-over-BLE access. Learning is NEC only; explicitly determine standard vs extended variant and repeat semantics using reference tests. Do not treat a repeat frame as a new learned command. Anything else that is learned or typed (including most AC remotes) is unsupported, not an excuse for blind replay. The one exception is Amendment A (requirements 4.8): built-in, fixed, offline-generated long-frame presets, sent from a stored reference only (see "As built and merged").
 
 ```mermaid
 sequenceDiagram
@@ -171,7 +196,7 @@ sequenceDiagram
     S-->>UI: Saved ID or storage error
 ```
 
-Store model: schema version, stable short ID (not a household identifier), display label (bounded UTF-8, initially <=24 bytes; validate UI truncation), protocol enum, validated NEC address/command representation, local remote-allowed bit (default false), integrity checksum/version. Proposed initial limit 16 records, <=128 serialized bytes per record, plus index metadata; derive actual NVS page overhead, reserve at least half of measured available entries or an owner-reviewed bound, and refuse writes before impacting upstream NVS. Use a dedicated owner namespace, validate on read, commit via a versioned generation/single-blob or other demonstrated power-loss-safe scheme (NVS multi-key commit is not assumed transactional). Verify corrupt/full/power-loss recovery with fakes; hardware interrupted writes only with explicit consent. No continuous logging to Flash. If space is insufficient, reduce count with review, not repartition. Never put raw learned records or actual household labels in Git/test fixtures. Local deletion/overwrite is explicit. Clear owner records and remote-allowed bits on unpair/reset with fail-closed tombstone or equivalent if erase fails.
+Store model: schema version, stable short ID (not a household identifier), display label (bounded UTF-8, initially <=24 bytes; validate UI truncation), protocol enum, validated NEC address/command representation or a long-frame reference (Amendment A), local remote-allowed bit (default false), integrity checksum/version. Proposed initial limit 16 records, <=128 serialized bytes per record, plus index metadata (as built: 16 records of 36 bytes, 596-byte image); derive actual NVS page overhead, reserve at least half of measured available entries or an owner-reviewed bound, and refuse writes before impacting upstream NVS. Use a dedicated owner namespace, validate on read, commit via a versioned generation/single-blob or other demonstrated power-loss-safe scheme (NVS multi-key commit is not assumed transactional). Verify corrupt/full/power-loss recovery with fakes; hardware interrupted writes only with explicit consent. No continuous logging to Flash. If space is insufficient, reduce count with review, not repartition. Never put raw learned records or actual household labels in Git/test fixtures. Local deletion/overwrite is explicit. Clear owner records and remote-allowed bits on unpair/reset with fail-closed tombstone or equivalent if erase fails.
 
 ### 3. BMI270 motion service
 
@@ -194,7 +219,7 @@ Proposed initial command surface (add only as each capability passes its gate):
 | Command | Args | Success payload (illustrative) | Policy |
 |---|---|---|---|
 | `ir.list` | none | `{records:[{id,label,protocol}],count}` | paired session + local discovery opt-in, only records approved for Muse; bounded response |
-| `ir.send` | `id`: string, <=24 ASCII chars | `{id,status:"sent",appliance_state:"unknown"}` | paired session, current locally armed policy, approved record, lease/rate/deadline; never blindly retry |
+| `ir.send` | `id`: string, <=24 ASCII chars | `{id,status:"sent",appliance_state:"unknown"}` | paired session, current locally armed policy, approved record, lease/rate/deadline; never blindly retry. A record holding a long-frame reference is sent by the same command and never carries bytes from the caller |
 | `motion.read` | none | `{accel_g:[...],gyro_dps:[...],age_ms,...}` | G2; opt-in, one bounded snapshot, stale flag/error |
 | `timer.start` | `seconds`: integer 1..7200 | `{state:"running",remaining_s}` | G2; explicit owner opt-in, reject if existing timer active |
 | `timer.status` | none | `{state,remaining_s}` | G2; opt-in, bounded |

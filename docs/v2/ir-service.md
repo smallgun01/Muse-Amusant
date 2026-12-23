@@ -1,5 +1,6 @@
 # Jellii Unleashed (Amusant v2): IR service, broker and board leases (task 4)
-> **Status of this document in the PR stack (PR 2).** Written during task 4 and extended on 2026-12-17 (section 13) on the combined development tree. VERIFIED means read in a cited source, run as a host test or measured in a build. The hardware observations in section 13 were made with the owner running a StickS3 on images built from the combined tree (`BetaRail-rx1` to `BetaRail-rx3` and the isolation probe `IrRxProbe`), not on an image built from this PR's tree; the exact source commit of those builds is not recorded in the evidence. **IR receive is BLOCKED (hardware):** the isolation probe in section 13 ("Round 3 results and isolation probe verdict") reads the receiver line in the undefined band without any Amusant firmware, so no NEC frame was ever decoded from a real remote; the full session table is `gate-g1.md` section 4.6 (`gate-g1.md` lands in PR 5). IR transmit was never exercised on hardware. Images named `BetaRail*` belong to PR 4: this PR has no variant that allows the rail, and `IrOn` refuses every learn and send before touching hardware. Independent builds of this PR's own tree, variants `Diag` and `IrOn`, are VERIFIED (local, no device; built at branch tree `013d513`, and the firmware sources are identical at the current head): see `build-g1-ir.md` section 9.
+> **Historical record** (state when this part of the PR stack was written, 2026-12-15 to 2026-12-19). Statements below that hardware was not run, that transmit or receive was untested, or that a document arrives in a later PR describe that state. Current status: [`gate-g1.md`](gate-g1.md); transmit presets and their hardware results: [`ir-tx-presets.md`](ir-tx-presets.md).
+> **Status of this document in the PR stack (plan PR 2 = GitHub #3).** Written during task 4 and extended on 2026-12-17 (section 13) on the combined development tree. VERIFIED means read in a cited source, run as a host test or measured in a build. The hardware observations in section 13 were made with the owner running a StickS3 on images built from the combined tree (`BetaRail-rx1` to `BetaRail-rx3` and the isolation probe `IrRxProbe`), not on an image built from this PR's tree; the exact source commit of those builds is not recorded in the evidence. **IR receive is BLOCKED (hardware):** the isolation probe in section 13 ("Round 3 results and isolation probe verdict") reads the receiver line in the undefined band without any Amusant firmware, so no NEC frame was ever decoded from a real remote; the full session table is `gate-g1.md` section 4.6 ([`gate-g1.md`](gate-g1.md), merged in PR 5). IR transmit was never exercised on hardware. Images named `BetaRail*` belong to PR 4: this PR has no variant that allows the rail, and `IrOn` refuses every learn and send before touching hardware. Independent builds of this PR's own tree, variants `Diag` and `IrOn`, are VERIFIED (local, no device; built at branch tree `013d513`, and the firmware sources are identical at the current head): see `build-g1-ir.md` section 9.
 
 > **Round 1 review fixes (R1-1, R1-2, R1-3) and earlier images.** The council found three defects in this PR's first head: a failed EXT_5V release dropped the claim (R1-1), a failed lease release was lost (R1-2), and the record resolver table needed a documented, tested pairing rule (R1-3). They are fixed in this PR (section 7.2). The same defects exist in images built from the combined tree before the split, including `BetaRail-rx3`, the image currently on the owner's device. They were **not observed in any hardware session** (`rail_fault` stayed false in every `>amusant.ir status` reading, section 13), but no image built from the combined tree is a build of the fixed code: **any future image must be built from the fixed code** (this PR stack, or `feat/jellii-unleashed` once it has the same fixes).
 
@@ -272,10 +273,10 @@ measured on hardware (NOT RUN):
 | USB unplugged | the PMIC keeps the bit; with battery only the device keeps running | unchanged | n/a |
 
 Decision: the seam is not changed in this phase (it would change both images and needs a rebuild and a new
-hardware-free review). A **bench rule** applies instead (also in `gate-g1.md` (`gate-g1.md`, added in a later PR) section 2): no
+hardware-free review). A **bench rule** applies instead (also in [`gate-g1.md`](gate-g1.md) section 2): no
 power-off, nap or menu exit while a learn or send is running, and `rail_claims=0` and `rail_fault=false` in
 `>amusant.ir status` before the USB cable is unplugged. With the rule kept, the IR LED is off in every case above
-and only the boost converter's idle output (no load) can remain on. Tracked as S6 in gate-g1.md section 7.
+and only the boost converter's idle output (no load) can remain on. Tracked as review item S6 ([`gate-g1.md`](gate-g1.md) sections 2 and 6, [`gate-g1-review.md`](gate-g1-review.md)).
 
 ## 8. Bench word (developer profile, wired only)
 
@@ -556,12 +557,12 @@ firmware. Clean idle but a full 34-symbol NEC frame on press (leader near 9000/4
 is in the Amusant/Muse runtime (I2S, codec, Wi-Fi) and the next step is F6. A pass that decodes while the other does not points at the pad pull
 (marginal level, F3). Still 1-symbol captures in both passes with a quiet idle: hardware or remote; try a second remote and the camera test.
 Logs hold decoded values: they stay in `.cache/v2/evidence/session/` (git-ignored); never commit them.
-Build: `tools/v2/ir-rx-probe/` (`idf.py`, build dir `.cache/v2/ir-rx-probe-build`), image `.cache/v2/images/IrRxProbe/` (hashes and the owner
-procedure in `gate-g1.md` (`gate-g1.md`, added in a later PR) section 3.5 addendum 3).
+Build: `tools/v2/ir-rx-probe/` (`idf.py`, build dir `.cache/v2/ir-rx-probe-build`), image `.cache/v2/images/IrRxProbe/`. The probe sources and the
+owner procedure (hashes, addendum 3 of the old runbook) are not in this repository (private bench notes); [`gate-g1.md`](gate-g1.md) section 4.6 keeps the results.
 
 ### Round 3 results and isolation probe verdict (2026-12-17)
 
-**Evidence** (private logs, not in the repo; full table in `gate-g1.md` (`gate-g1.md`, added in a later PR) section 4.6). rx3: the per-learn summary now prints once per learn
+**Evidence** (private logs, not in the repo; full table in [`gate-g1.md`](gate-g1.md) section 4.6). rx3: the per-learn summary now prints once per learn
 (VERIFIED). After the 500 ms settle GPIO42 reads high (`pin_ms` 500:1 in 11 of 11 learns), the pad pull-up is on, PM1 0x06 = 15 and 5VOUT is
 5114-5130 mV at close (VERIFIED). Normal room: 6 of 6 learns hit the 16-reject cap with short captures (`n` 1-7). Lights off: 63 captures, all `n`=1
 (one low of 63-396 us, then idle), no leader, no multi-symbol frame (VERIFIED). Probe `tools/v2/ir-rx-probe` (commit `9fe8c0b`, no Wi-Fi, BLE,

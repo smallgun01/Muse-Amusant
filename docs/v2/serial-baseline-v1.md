@@ -1,4 +1,5 @@
 # Jellii Unleashed (Amusant v2): read-only serial baseline of the current firmware
+> **Historical record** (state of 2026-12-13 to 2026-12-14, checkpoint G0, before the G1 work was merged to `main`). Current status: [`gate-g1.md`](gate-g1.md); rules: [`AGENTS.md`](../../AGENTS.md).
 
 Task 3 (Checkpoint G0), phase A, part 2. Recorded 2026-12-13 between 20:30
 and 20:57 (+08:00, workstation clock). Author: Kiro implementation session;

@@ -1,4 +1,5 @@
 # Jellii Unleashed (Amusant v2): G0 device baseline
+> **Historical record** (state of 2026-12-13 to 2026-12-14, checkpoint G0, before the G1 work was merged to `main`). Current status: [`gate-g1.md`](gate-g1.md); rules: [`AGENTS.md`](../../AGENTS.md).
 
 Follow-up to task 1 (`docs/v2/foundation-audit.md`, requirement 1.5).
 Date: 2026-12-13 (+08:00, workstation clock). Author: Kiro implementation

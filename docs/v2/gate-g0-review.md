@@ -1,4 +1,5 @@
 # G0 independent review: pinned v2 build entry, wired diagnostic snapshot and baseline evidence
+> **Historical record** (state of 2026-12-13 to 2026-12-14, checkpoint G0, before the G1 work was merged to `main`). Current status: [`gate-g1.md`](gate-g1.md); rules: [`AGENTS.md`](../../AGENTS.md).
 
 Independent review of the local diff `main..feat/jellii-unleashed` (11 commits,
 28 files, +6,393 / -0) for checkpoint G0 of the Jellii Unleashed (Amusant v2)

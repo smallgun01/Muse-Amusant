@@ -1,4 +1,5 @@
 # Jellii Unleashed (Amusant v2): Checkpoint G0 gate report
+> **Historical record** (state of 2026-12-13 to 2026-12-14, checkpoint G0, before the G1 work was merged to `main`). Current status: [`gate-g1.md`](gate-g1.md); rules: [`AGENTS.md`](../../AGENTS.md).
 
 Task 3 of `.kiro/specs/jellii-unleashed/tasks.md` (requirements 1.1-1.6,
 2.1-2.7, 10.4, 10.5). Written 2026-12-14 12:00 (+08:00, workstation clock)

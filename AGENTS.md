@@ -2,10 +2,12 @@
 Rules for any agent or reviewer working on this repository. They apply to the
 v2 work ("Jellii Unleashed", experimental, in progress). Details and evidence:
 [`docs/v2/`](docs/v2/).
+
+PR numbers in this file are GitHub numbers. Older documents under `docs/v2/` that say "PR 1" to "PR 5" use the internal plan numbers: plan PR 1 = #2, PR 2 = #3, PR 3 = #5, PR 4 = #6, session toolkit and G1 = #8 ("PR 5" in those documents). Also: presets = #7, docs alignment = #9.
 ## Invariants
 1. **v1 behavior is unchanged.** Do not edit v1 files: `scripts/Build-StickS3.ps1`, `patches/*.patch`,
    `config/sdkconfig.muse-amusant-poc`, `tests/` (outside `tests/v2/`), the v1 docs and workflows.
-   The only v1-boundary edits allowed are the ones the foundation PR (PR 1) makes, and nothing else may be added
+   The only v1-boundary edits allowed are the ones the foundation PR (#2) makes, and nothing else may be added
    to this list without the owner's approval and a matching edit here:
    - `.github/workflows/build-sticks3.yml`: `paths-ignore` for the v2 paths on `pull_request` and `push`, so a
      v2-only change does not start the 90-minute v1 firmware build. A run is skipped only when every changed file
@@ -16,7 +18,9 @@ v2 work ("Jellii Unleashed", experimental, in progress). Details and evidence:
      the workflow file.
    - `.github/workflows/docs-check.yml`: the whitespace check excludes `*.patch` (a blank context line of a unified diff
      is one space by format; the v1 patches have them).
-   - `README.md`, `README.zh-TW.md`: a three-line note that v2 exists and does not change the v1 build.
+   - `README.md`, `README.zh-TW.md`: a three-line note that v2 exists and does not change the v1 build. `README.md` also
+     carries a `v2: Jellii Unleashed (experimental)` section (owner-approved, docs alignment PR #9) that links to `docs/v2/`;
+     `README.zh-TW.md` keeps the note only.
    - `.gitignore`: one added line, `__pycache__/` (Python bytecode from the v2 tests and scripts). The `.cache/` entry
      for the local SDK checkout, builds and evidence already exists on `main`.
    - `.github/workflows/v2-host-tests.yml` is new and v2-owned (it is not a change to a v1 workflow).
@@ -29,7 +33,7 @@ v2 work ("Jellii Unleashed", experimental, in progress). Details and evidence:
    (`CONFIG_AMUSANT_IR_RAIL_ALLOWED` stays `n`) and is released on every path (success, error, timeout, cancel).
    A release that fails keeps the claim (the rail may still be on), latches the rail fault (no new claim until reboot) and
    is retried; the claim is dropped only after the boost is confirmed off (`tests/v2/board_rail_test.c`).
-   (The board lock and the rail code arrive in PR 2: `amusant_ir_esp.c` and seam 0002. Only the `BetaRail` variant (PR 4)
+   (The board lock and the rail code are in `amusant_ir_esp.c` and seam 0002 (PR #3). Only the `BetaRail` variant (PR #6)
    sets the switch, as the second gate-session image; no other variant allows the rail, `Beta` included.
    `v2_tools.py check_config` rejects `CONFIG_AMUSANT_IR_RAIL_ALLOWED=y` in every declared variant whose overlay set does not
    itself turn it on: in a variant whose overlay turns `CONFIG_AMUSANT_IR` on, also through the must-stay-off list it derives
@@ -53,9 +57,9 @@ v2 work ("Jellii Unleashed", experimental, in progress). Details and evidence:
    One narrow exception (owner, 2026-12-19; `docs/v2/toolchain.md` section 10.2): the pinned Node.js, lv_font_conv,
    fonttools and Noto OTF of `scripts/v2/Prepare-NotoTcFont.ps1`, for Noto TC font generation only, installed only in
    the git-ignored `.cache/v2` and removed after the run. Each run still needs the owner's explicit approval.
-9. **Any new console word** needs a wired-only check and a `BleAllowListTests` case. The `amusant.diag` word (PR 1) and the
-   `amusant.ir` bench word (PR 2) have the wired-only check, host tests and a `BleAllowListTests` case
-   (`tests/v2/test_v2_tooling.py`); so do the `tts.set=` and `tts.clear` words of the optional ElevenLabs path (PR 4: handled in the wired
+9. **Any new console word** needs a wired-only check and a `BleAllowListTests` case. The `amusant.diag` word (PR #2) and the
+   `amusant.ir` bench word (PR #3) have the wired-only check, host tests and a `BleAllowListTests` case
+   (`tests/v2/test_v2_tooling.py`); so do the `tts.set=` and `tts.clear` words of the optional ElevenLabs path (PR #6: handled in the wired
    serial task only, checked in `tests/v2/test_companion.py`; `BleAllowListTests.test_tts_words_are_not_on_a_ble_allow_list`). `BleAllowListTests` reads the pinned SDK, so it is skipped with a reason when `.cache/v2/sdk`
    is absent (fresh clone, CI). The other IR tests (`IrRxPullUpAndSummaryTests`) read repo files only and always run.
 10. **Review flow:** findings from a review go back to the maintainer (Kiro) for fixes. Do not auto-fix
