@@ -40,10 +40,11 @@ PR numbers in this file are GitHub numbers. Older documents under `docs/v2/` tha
    from that overlay (the rail and the IRAM RMT options); in every other variant through its exact Amusant symbol set.
    `test_rail_allowed_is_rejected_in_every_variant`.)
 5. **IR safety:** no raw IR timings accepted from a remote party, and no address sweep or brute force.
-   Muse may only send signals the user allowed on the device. Besides NEC, only built-in, fixed, offline-generated
-   long frames (a protocol id plus a fixed byte payload compiled into the `BetaRail` image) may be sent, from the
-   device menu or by an authorized Muse `ir.send` of a stored record; never remote-supplied waveforms or bytes, no
-   sweeps (owner-approved change, `docs/v2/ir-tx-presets.md`).
+   Muse may only send signals the user allowed on the device. Besides NEC and built-in fixed long frames (a protocol id
+   plus a fixed byte payload compiled into the `BetaRail` image), long frames learned on the device from the owner's
+   remote through the device's own receiver may be stored and sent (owner-approved 2026-12-23, task 24; not built yet),
+   from the device menu or by an authorized Muse `ir.send` of a stored record; never remote-supplied waveforms or bytes,
+   no sweeps (owner-approved changes, `docs/v2/ir-tx-presets.md`).
 6. **No secrets or private identifiers** in the repo: Wi-Fi names or BSSIDs, device or account identifiers,
    keys, tokens, local usernames. Run `python scripts/v2/scan_secrets.py` (staged files) before each commit
    and `--all` for the whole tree. The scan needs the git-ignored private list
