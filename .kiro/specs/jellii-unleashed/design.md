@@ -75,7 +75,7 @@ v1 lazy-BLE patch improved one unit's largest contiguous internal block from ~7 
 | Shared I2C | SDA GPIO47, SCL GPIO48; BMI270 0x68, M5PM1 0x6E, ES8311 0x18 | Use existing native bus; coordinate transactions, don't delete/recreate it |
 | EXT_5V | PMIC register `0x06`, bit 3 in candidate; IR and external expansion share rail | Default output off; reference-count/lease, never enable against external 5V source; verify direction and load before use |
 | Speaker amplifier | M5PM1 GPIO3; board source PMIC speaker state; vendor IR RX requires amp off | Coordinate through audio owner; restore desired state, not an obsolete snapshot |
-| Grove | GPIO9/10, GND and 5V | Optional sensor only; electrical/pin/bus checks before attach |
+| Grove | GPIO9/10, GND and 5V | Optional sensor (task 17, deferred) or, for task 21, one pin as an emitter output (section 8); electrical/pin/bus checks before attach |
 | HAT2 | Multiple exposed pins including Boot/power pins | No blind GPIO access or assumed universal compatibility |
 | Battery | Small integrated battery (vendor nominal 250 mAh) | Record actual operating conditions; no battery life promises |
 
@@ -277,6 +277,82 @@ Do not mechanically apply all v1 patches to newer upstream. Retain stable v1 unc
 | `sticks3-integration-lifecycle.patch` | Re-evaluate against current state machine; keep accurate listening/working/speaking/error transitions, remove only redundant code. |
 
 Upstream #310/404 realtime admission is server-dependent, not G0–G3 a blocker. Do not spoof identity or change server admission. Preserve tested voice-note path. Upstream #575/#686 affect stored node IDs/owner setup; verify migration/re-pair and owner-data behavior on actual hardware with owner consent. Fixed revision may have known open follow-ups: document, don't cherry-pick without approval.
+
+### 8. External IR emitters on the Grove port (task 21, proposed)
+
+Requirements 4.9 to 4.13. Nothing in this section is built. Labels: VERIFIED (read in a file or on a vendor page named here), INFERRED, OWNER-REPORTED, UNVERIFIED (not established; a bench step or a document is needed).
+
+**8.1 Why.** The built-in emitter reaches about 5 m and has to be aimed at the appliance (OWNER-REPORTED). Fixed external emitters, one in front of each appliance's IR window, let the StickS3 stay where it is. The first target is two emitters: the TV and the air conditioner.
+
+**8.2 Hardware the owner plans to buy.** Two CIRCUS Pi IR transmitter modules (icshop SKU 368112100007): 3.3 to 5 V supply, a 3 mm LED, 36 degree beam (shop listing, OWNER-REPORTED). From the owner's product photo the board carries a transistor driver Q1 with R1 to R3 and an indicator LED D1, and the silkscreen shows S1 (signal), V and G. The schematic is not available, so the driver's input network, its base or gate resistor and the LED current are UNVERIFIED.
+
+**8.3 Grove pins, wire colors and conflicts.**
+
+| Item | Fact | Source | Label |
+|---|---|---|---|
+| Connector | HY2.0-4P, listed as PORT.A / PORT.CUSTOM: GND, 5V, G9, G10 | M5Stack StickS3 page, "PinMap" section (https://docs.m5stack.com/en/core/StickS3, read 2026-12-23) | VERIFIED (external web page) |
+| Wire colors | Black, Red, Yellow, White, in the same order as GND, 5V, G9, G10: black = GND, red = 5V, yellow = GPIO9, white = GPIO10 | Same page; the color-to-pin pairing is by list order and matches the usual M5Stack Grove cable colors | INFERRED. Check with a continuity test on the actual cable before power |
+| 5V pin is EXT_5V | The Grove 5V pin is the GROVE_5V net, which the boost output feeds through a load switch; the PMIC reads it on an ADC divider. The vendor page says the EXT_5V output supplies Grove, the Hat EXT_5V pin and IR TX/RX | `docs/v2/ir-service.md` section 2.1 (d) and H7 (K150 schematic sheets 1 and 2, VERIFIED); vendor page "EXT_5V_EN" | VERIFIED (schematic and vendor page) |
+| Rail capacity | The vendor page gives a Grove load figure of 4.88 V at 0.38 A maximum. The K150 sheet annotates the boost for 0.6 A. The built-in LED peak is about 0.3 A (INFERRED) | Vendor page "Grove Load Capacity"; `docs/v2/ir-service.md` section 2.1 (a) | The built-in LED plus two modules may approach the 0.38 A figure. The module current is UNVERIFIED. This is why 4.13 measures the rail |
+| Board use of GPIO9 and GPIO10 | None. `board_m5stack_sticks3.c` defines the LCD on GPIO21, 38-41 and 45, I2C on 47 and 48, I2S on 14-18, keys on 11 and 12, and no other pin; the vendor pin map lists the Hat2 bus on G1-G8, G43, G44 and no G9 or G10; Amusant uses GPIO46 (TX) and GPIO42 (RX) | `.cache/v2/sdk/esp32/components/muse/boards/board_m5stack_sticks3.c`; `esp32/devices/sdkconfig.muse-m5stack-sticks3` (no GPIO9 or GPIO10 entry); vendor PinMap | VERIFIED for the pinned SDK and the vendor pin map. A hardware attachment on the Hat or Grove is not part of this check |
+| Strapping | GPIO9 and GPIO10 are not ESP32-S3 strapping pins (those are GPIO0, 3, 45, 46) | ESP32-S3 datasheet knowledge | INFERRED |
+| Task 17 overlap | Task 17 (deferred) would also use GPIO9 and GPIO10 for a sensor | `tasks.md` task 17 | One pin plan is needed if both go ahead |
+
+**8.4 Signal path (two options, option A proposed).** The RMT TX channel is created per send in `port_tx_open` (`components/amusant/amusant_ir_esp.c`, `.gpio_num = AMUSANT_IR_TX_GPIO`, one 48-symbol block, `init_level` 0, `eot_level` 0) and deleted in `port_tx_close`. The carrier (38 kHz, 33% duty) is applied inside the RMT channel, so whatever pad carries the RMT output carries the modulated signal.
+
+ESP-IDF v6.0.3 facts (read in `C:\esp\v6.0.3\esp-idf\components`):
+- `rmt_tx_channel_config_t` has one `gpio_num` and the flags `invert_out`, `with_dma`, `allow_pd`, `init_level`. There is no second-pin or loop-back option (`esp_driver_rmt/include/driver/rmt_tx.h`). `rmt_tx_switch_gpio()` moves the one pin to another GPIO and does not duplicate it.
+- The driver routes the pad through the GPIO matrix: `gpio_func_sel(...)` then `esp_rom_gpio_connect_out_signal(gpio, soc_rmt_signals[group].channels[ch].tx_sig, invert, false)` (`esp_driver_rmt/src/rmt_tx.c`). On the ESP32-S3 the TX signal indexes are `RMT_SIG_OUT0_IDX` to `RMT_SIG_OUT3_IDX`, 81 to 84 (`soc/esp32s3/include/soc/gpio_sig_map.h`, `esp_hal_rmt/esp32s3/rmt_periph.c`).
+- The channel id is private to the driver (`rmt_private.h`), so the signal index cannot be taken from the handle. The public `gpio_get_io_config(gpio, &cfg)` returns `cfg.sig_out`, the index of the peripheral signal that drives the pad (`esp_driver_gpio/include/driver/gpio.h`, `esp_hal_gpio/include/hal/gpio_types.h`). Amusant already calls `gpio_get_io_config` on the RX pin.
+- A GPIO-matrix output signal can drive more than one pad. `esp_rom_gpio_connect_out_signal(gpio, signal_idx, out_inv, oen_inv)` is declared in `esp_rom/include/esp_rom_gpio.h`. I did not find a `gpio_matrix_out` in the v6.0.3 public `driver/gpio.h`. The S3 has 4 TX and 4 RX channel candidates in one group, and TX synchronization is supported (`esp_hal_rmt/esp32s3/include/hal/rmt_ll.h`).
+
+*Option A (proposed): fan out one RMT signal to a second pad.* After `rmt_new_tx_channel` succeeds, read `gpio_get_io_config(AMUSANT_IR_TX_GPIO, &cfg)`, check that `cfg.sig_out` is in 81 to 84, then `gpio_func_sel(EXT, PIN_FUNC_GPIO)` and `esp_rom_gpio_connect_out_signal(EXT, cfg.sig_out, false, false)`. In `port_tx_close`, before `rmt_del_channel`, reconnect the pad to the plain GPIO output signal (`esp_rom_gpio_connect_out_signal(EXT, SIG_GPIO_OUT_IDX, false, false)`, index 256) and `gpio_set_level(EXT, 0)`. Cost: no extra RMT channel, no extra memory, the same encoder and the same transmission, so both pins switch together within the matrix delay. Trade-off: it relies on the pad still being routed to the RMT signal when read back (it is, right after the driver's own routing) and on a ROM-level call that the RMT driver itself uses. If the read-back is not an RMT TX signal, the send fails closed with an I/O error and nothing is sent (no half send). A later ESP-IDF change in the driver's routing would show up in the host test of the read-back and in the bench check.
+
+*Option B (alternative): a second RMT TX channel driven in sync.* Create a second channel on the Grove pin with its own encoder instance and start both with `rmt_new_sync_manager`. Cost: a second TX channel (the S3 has 4, and the RX learn uses a separate RX channel, so the count is not the limit), a second copy of the long-frame payload and encoder state, double the callbacks, two transmissions that start together but are not bit-locked, and more code to clean up on each error path. It uses only public RMT API. Use it only if option A fails the bench check.
+
+**8.5 Pin safety, power and diagnostics.**
+- Order inside one send (as in `amusant_ir.c`): rail claim, then `tx_open` (channel, then the external connect), the transmission, then `tx_close` (external disconnect and low, then channel delete), then rail release. The pad therefore carries the carrier only while the rail is claimed. A pad driven high while the module has no supply could back-feed it through the input protection; the order above prevents that.
+- Idle state: after `tx_close` the Grove pin is a GPIO output held low, so the transistor driver is off if the rail stays on after a failed release (the release is retried and the fault latched, ADR-6). Before the first send the pin is a floating input and the rail is off. Whether to also drive it low at boot is a task 21 decision; it is not needed for safety because the modules have no supply while the rail is off.
+- Wired fault: a cable that shorts S1 to the 5 V pin would put 5 V on a 3.3 V pad. An optional series resistor in the S1 line limits that fault current. The right value depends on the module's input network, which is UNVERIFIED without the schematic. The ESP32-S3 pad drive of two transistor bases in parallel is also UNVERIFIED; measure the pad voltage with both modules connected.
+- Power: the modules take V from the Grove 5V pin, so they are powered only while a send holds the rail, with no new rail code. The bench rule in `docs/v2/gate-g1.md` ("nothing on Grove") is relaxed by task 21 for passive load modules only; the board's refusal when the PMIC reports a source on 5VINOUT (`amusant_board_rail_claim`) stays.
+- Measurement: the existing `vout5_mv` field is read only around an RX learn (`pmic_snap` in `port_rail_claim`, `port_rx_open`, `port_rx_close`; printed by `put_pmic` in the learn and dump summary), not during a send. Task 21 therefore adds a read-only sample of `vout5_mv` under the board lock near the end of a send, while the rail is still claimed (ADR-6), or the owner uses a meter on the Grove 5V pin. A brownout also shows in the reset cause of the diagnostic snapshot.
+
+**8.6 Failure modes.**
+
+| Case | Behavior |
+|---|---|
+| A module is unplugged or fails | No effect on the firmware or its result. `sent` still means the RMT operation succeeded, never that the appliance reacted (4.4). The firmware cannot see the module (no current sense) |
+| Read-back of the RMT signal fails | The send fails closed (I/O error), nothing is transmitted, rail and channel are released |
+| Rail denied, busy or faulted | Refused as today, before any pin access |
+| Cancel, timeout, preemption, task failure after the external connect | `tx_close` disconnects the pad and drives it low, then the rail is released. A failed release keeps the claim and the pin stays low |
+| Rail droop with two modules plus the built-in LED | Possible if the combined load nears the vendor 0.38 A figure. Acceptance 4.13 measures it. If a brownout occurs, the options are one module or a changed design, not a silent workaround |
+| The gate is off | No code for it is linked and GPIO9 and GPIO10 are never touched (4.9) |
+
+**8.7 Wiring.** Both modules' S1 go to one Grove signal GPIO, V to Grove 5V, G to GND. No hub is needed: a breadboard row, a WAGO connector or Dupont splitters join the lines. A passive hub (one that only joins the lines) would work. An active hub of the M5Stack PbHUB type, which has a microcontroller that switches channels, cannot carry a 38 kHz RMT output (OWNER research, UNVERIFIED here).
+
+```text
+ StickS3 Grove (HY2.0-4P)   Grove-to-Dupont    joined with a breadboard row,       CIRCUS Pi IR modules
+ (colors INFERRED, see 8.3) cable + extension  WAGO or Dupont splitters
+
+ Red    5V  (EXT_5V) -------- red ----------+-------------------------+-- V   module A (TV)
+                                            '-------------------------+-- V   module B (A/C)
+ Black  GND ----------------- black --------+-------------------------+-- G   module A
+                                            '-------------------------+-- G   module B
+ Yellow G9  (default pin) --- yellow -------+-------------------------+-- S1  module A
+                                            '-------------------------+-- S1  module B
+ White  G10 ----------------- white  (not connected; kept for the build-time pin choice)
+
+ GPIO46 (built-in LED, unchanged) is not on this connector.
+ EXT_5V is on only while a send holds the rail. No hub, no external power.
+```
+
+**8.8 Rejected for RX: M5Stack Unit IR (U002).** Its receiver, an IRM-3638T, runs from 5 V with a 4.7 kohm pull-up of OUT to 5 V, so the signal line idles at 5 V, above what an ESP32-S3 GPIO tolerates (M5 schematic `ir_sch.JPG` in the `m5-docs` repository; OWNER research, not re-read here). It is also out of stock. Its TX side, an SS8050 driven through 1 kohm with about 23 mA of LED current, would be safe to drive from a GPIO (same source, not re-read). Learning keeps using the built-in receiver (task 20). A 3.3 V-safe external receiver is future work and out of scope for task 21 (4.12).
+
+**8.9 Test plan.**
+- Host tests, with a fake pin port (counters for connect, disconnect and level): the gate off makes no pin call; every send path (menu preset, NEC record, built-in long frame, authorized Muse `ir.send`) calls connect once after `tx_open` and disconnect once in `tx_close`; failure injected after the connect (channel enable fails, transmit fails, timeout, cancel, preemption) still disconnects and ends low; a denied or busy rail makes no pin call; a read-back that is not an RMT TX signal fails the send with nothing transmitted; the pin is only ever 9 or 10 (static assertion on the Kconfig choice) and never 42, 46, 11 or 12.
+- Config-rule test in `tests/v2/test_v2_tooling.py`, in the style of `test_rail_allowed_is_rejected_in_every_variant`: `v2_tools.py check_config` rejects `CONFIG_AMUSANT_IR_EXT_TX=y` in every variant whose overlay does not also turn the rail on, and the gate is on the IR must-stay-off list. Which variant carries the gate (`BetaRail` or a new variant that also sets the rail, which needs an `AGENTS.md` invariant 4 edit) is decided in task 21 and follows invariant 11 (manifest, overlay, symbol rules and tests together).
+- Post-build `v2_tools.py report`: the gates-off variants link no external-emitter symbols.
+- Hardware (owner-run, 4.13): both modules fixed in front of the TV and the air conditioner, the StickS3 not aimed at them, 10 or more sends from the menu and from Muse, EXT_5V sampled, reset cause checked, module count and measured drop or current recorded. UNVERIFIED until run.
 
 ## Data Models
 

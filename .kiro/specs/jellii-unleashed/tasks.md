@@ -208,6 +208,20 @@ These tasks are deliberately optional, not core-beta dependencies. Select only o
     - feature gates stay default off (requirement 4.8 and `AGENTS.md` invariants 4 and 5).
     Until all five are shown, learn stays NOT CLOSED.
   - _Requirements: 4.1-4.4, 4.6, 4.7, 4.8_
+- [ ] 21. Follow-up: external IR emitters on the Grove port
+  - Status: NEW, not started (owner scope decision 2026-12-23). It needs the owner's two emitter modules and an owner-attended bench session. This change adds the spec only; the firmware is a separate PR.
+  - Dependencies: 4, 5, 7 (IR service, store, UI and the combined gate). Not task 20: learning keeps using the built-in receiver.
+  - Problem (OWNER-REPORTED, not measured here): the built-in emitter reaches about 5 m and has to be aimed, so the owner must point the StickS3 at the TV or the air conditioner.
+  - Goal: the StickS3 stays in one place, and fixed external emitters sit in front of each appliance's IR window, at first two (the TV and the air conditioner). The owner plans two CIRCUS Pi IR transmitter modules (icshop SKU 368112100007; 3.3-5 V, 3 mm LED, 36 degrees), wired to the Grove port with a Grove-to-Dupont cable and Dupont extensions. Wiring, signal path, pin and power facts, and the unverified items are in `design.md`, section 8.
+  - Scope: a build-time gate `CONFIG_AMUSANT_IR_EXT_TX` (default n, depends on `AMUSANT_IR_RAIL_ALLOWED`); one build-time Grove GPIO (GPIO9 or GPIO10) used as an output only; every send goes out on the built-in LED and the external pin together; no per-record routing, no runtime pin selection, no generic pin write, no RX on the Grove pins. Learning stays on the built-in receiver (task 20). A 3.3 V-safe external receiver is future work. The M5Stack Unit IR (U002) is rejected for RX (design section 8.8).
+  - Done when (requirements 4.9-4.13; hardware items recorded in `docs/v2/gate-g1.md` or a successor record):
+    - gate and pin: `CONFIG_AMUSANT_IR_EXT_TX` is default n and depends on the rail switch; a build with it off links no code for it and leaves GPIO9 and GPIO10 untouched; `v2_tools.py check_config` rejects the gate without the rail in every variant; the pin is a build-time choice of GPIO9 or GPIO10 (requirement 4.9);
+    - send behavior: a send of a preset, a NEC record, a long frame and an authorized Muse `ir.send` drives the built-in LED and the external pin together, with the same waveform and no per-record routing, shown by host tests of every send path (requirement 4.10);
+    - safe states: the pin is low outside a send and is connected to the carrier only while EXT_5V is claimed and the TX channel is open; it is disconnected and driven low on success, error, timeout, cancel and preemption; the existing lease, rate and rail rules (ADR-6) are unchanged and no rail logic is added (requirement 4.11);
+    - no receive on Grove: the code never configures GPIO9 or GPIO10 as an input or an RMT RX source (requirement 4.12);
+    - hardware acceptance with the owner's two modules fixed in front of the TV and the air conditioner and the StickS3 not aimed at them: sends from the menu and from Muse actuate both appliances; EXT_5V under load shows no brownout in a session of at least 10 sends; the module count and the measured voltage drop or current are recorded (requirement 4.13).
+  - _Requirements: 4.7, 4.8, 4.9-4.13_
+
 ## Evidence template (use for each gate)
 
 ```text
@@ -228,7 +242,7 @@ A task checkbox only means its defined work and evidence are complete; do not ma
 
 ## Task Dependency Graph
 
-Derived strictly from each task's "Dependencies:" line. **Every task executes serially, one at a time, in dependency order; there is no parallel execution** (all tasks share one SDK worktree, firmware resources and physical hardware). Each wave contains exactly one task. Wave order is a listing order only: task 20 follows task 7 because it needs 4, 5 and 7, and it does not wait for, or block, the deferred tasks 8, 11, 12, 16, 17 and 19. Gate checkpoints 3, 7, 12 and 19 require owner acceptance and independent review before any later wave starts (gate 15 is cancelled). Tasks 16 and 17 are optional and each requires separate owner authorization; an unapproved optional task is skipped (recorded DEFERRED), not executed.
+Derived strictly from each task's "Dependencies:" line. **Every task executes serially, one at a time, in dependency order; there is no parallel execution** (all tasks share one SDK worktree, firmware resources and physical hardware). Each wave contains exactly one task. Wave order is a listing order only: tasks 20 and 21 follow task 7 because each needs 4, 5 and 7, and they do not wait for, or block, the deferred tasks 8, 11, 12, 16, 17 and 19. Gate checkpoints 3, 7, 12 and 19 require owner acceptance and independent review before any later wave starts (gate 15 is cancelled). Tasks 16 and 17 are optional and each requires separate owner authorization; an unapproved optional task is skipped (recorded DEFERRED), not executed.
 
 **Cancelled tasks (owner, 2026-12-23): 9, 13, 14, 15, 18.** They stay in this file with `- [ ]` and a status line, appear in the table as CANCELLED with no wave, and are left out of the JSON so that no tool schedules them. No remaining task depends on one of them: the dependency lines of 11, 12, 16, 17 and 19 were edited to drop them.
 
@@ -242,18 +256,19 @@ Derived strictly from each task's "Dependencies:" line. **Every task executes se
 | 5 | 6 | 4, 5 | core |
 | 6 | 7 | 4, 5, 6 | owner-acceptance gate G1 |
 | 7 | 20 | 4, 5, 7 | follow-up, separate PR (pending); deferred tasks are not prerequisites |
-| 8 | 8 | 7 | DEFERRED, decision pending task 22 |
+| 8 | 21 | 4, 5, 7 (not 20) | follow-up, separate PR (new, owner 2026-12-23); needs the owner's two emitter modules; BetaRail only |
+| 9 | 8 | 7 | DEFERRED, decision pending task 22 |
 | none | 9 | 8, 5 | CANCELLED (owner, 2026-12-23) |
-| 9 | 10 | 7 (serial with 8 and 9 on the shared source tree) | core, done |
-| 10 | 11 | 8, 10, 6 | DEFERRED, decision pending task 22 |
-| 11 | 12 | 8, 10, 11 | owner-acceptance gate G2, DEFERRED, decision pending task 22 |
+| 10 | 10 | 7 (serial with 8 and 9 on the shared source tree) | core, done |
+| 11 | 11 | 8, 10, 6 | DEFERRED, decision pending task 22 |
+| 12 | 12 | 8, 10, 11 | owner-acceptance gate G2, DEFERRED, decision pending task 22 |
 | none | 13 | 12 | CANCELLED (owner, 2026-12-23) |
 | none | 14 | 13, 6 | CANCELLED (owner, 2026-12-23) |
 | none | 15 | 13, 14 | CANCELLED (owner, 2026-12-23); was gate G3 |
-| 12 | 16 | 7 + explicit HID opt-in | optional, DEFERRED, separately authorized |
-| 13 | 17 | 7 + owner-selected sensor + opt-in | optional, DEFERRED, separately authorized |
+| 13 | 16 | 7 + explicit HID opt-in | optional, DEFERRED, separately authorized |
+| 14 | 17 | 7 + owner-selected sensor + opt-in | optional, DEFERRED, separately authorized |
 | none | 18 | 15 + WASM opt-in | CANCELLED (owner, 2026-12-23) |
-| 14 | 19 | owner-approved subset of 16-17 | optional, DEFERRED; owner-acceptance gate G4 |
+| 15 | 19 | owner-approved subset of 16-17 | optional, DEFERRED; owner-acceptance gate G4 |
 
 ```json
 {
@@ -266,13 +281,14 @@ Derived strictly from each task's "Dependencies:" line. **Every task executes se
     { "id": 5, "tasks": ["6"] },
     { "id": 6, "tasks": ["7"] },
     { "id": 7, "tasks": ["20"] },
-    { "id": 8, "tasks": ["8"] },
-    { "id": 9, "tasks": ["10"] },
-    { "id": 10, "tasks": ["11"] },
-    { "id": 11, "tasks": ["12"] },
-    { "id": 12, "tasks": ["16"] },
-    { "id": 13, "tasks": ["17"] },
-    { "id": 14, "tasks": ["19"] }
+    { "id": 8, "tasks": ["21"] },
+    { "id": 9, "tasks": ["8"] },
+    { "id": 10, "tasks": ["10"] },
+    { "id": 11, "tasks": ["11"] },
+    { "id": 12, "tasks": ["12"] },
+    { "id": 13, "tasks": ["16"] },
+    { "id": 14, "tasks": ["17"] },
+    { "id": 15, "tasks": ["19"] }
   ]
 }
 ```
