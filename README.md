@@ -300,12 +300,12 @@ The other variants (`Upstream`, `FeatureOff`, `IrOn`, `IrTools`, `IrMuse`) are b
 - **Cancelled (owner, 2026-12-23):** Motion Lab and timer (task 9), profiles and rules (task 13), scenes (task 14), gate G3 (task 15) and the temporary WASM app (task 18).
 - **Deferred, not started:** the BMI270 motion service and its Muse commands and gate (tasks 8, 11 and 12, which wait for the task 22 investigation), BLE HID (task 16), a Grove sensor (task 17) and gate G4 (task 19).
 
-**Next (owner scope, 2026-12-23).** Spec only, nothing built: task 21 adds external IR emitters on the Grove port, and task 22 investigates whether the device can push events to Muse; tasks 9, 13-15 and 18 are cancelled and 8, 11, 12, 16, 17 and 19 are deferred. See [`.kiro/specs/jellii-unleashed/tasks.md`](.kiro/specs/jellii-unleashed/tasks.md).
+**Next (owner scope, 2026-12-23).** Spec only, nothing built: task 21 adds external IR emitters on the Grove port, task 23 an external IR receiver (Hat2 3V3 and Grove G10), task 24 learned A/C long frames stored on the device, and task 22 investigates whether the device can push events to Muse; tasks 9, 13-15 and 18 are cancelled and 8, 11, 12, 16, 17 and 19 are deferred. See [`.kiro/specs/jellii-unleashed/tasks.md`](.kiro/specs/jellii-unleashed/tasks.md).
 **Safety rules** (the full list is in [`AGENTS.md`](AGENTS.md)).
 
 - The EXT_5V rail is off by default, released on every path, and allowed only in `BetaRail` (ADR-6: PMIC read-modify-write under the board lock).
 - Every feature gate defaults off. v1 behavior is unchanged.
-- IR accepts no raw timings or bytes from a remote party and never sweeps addresses. Besides NEC, only built-in, fixed, offline-generated long frames are sent, from the device menu or an authorized Muse `ir.send` of a stored record.
+- IR accepts no raw timings or bytes from a remote party and never sweeps addresses. Besides NEC and built-in fixed long frames, long frames learned on the device from the owner's own remote through the device's own receiver may be stored and sent (owner-approved 2026-12-23, task 24, not built yet), from the device menu or an authorized Muse `ir.send` of a stored record. Nothing remote-supplied is ever replayed.
 - Flashing, erasing and partition changes need the owner's explicit approval of that operation, after a fresh verified backup. The build scripts never flash.
 - No secrets, Wi-Fi names, device identifiers or serial logs in the repository. A secret scan runs before each commit.
 

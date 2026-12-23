@@ -1,6 +1,6 @@
 # Implementation Plan
 
-Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.md` before starting. Checkboxes show the state at 2026-12-23: tasks 1-7 and 10 are done (G1 PASS for transmit presets and Muse `ir.send`; RX learn is NOT CLOSED and is carried by follow-up task 20), tasks 9, 13, 14, 15 and 18 are CANCELLED (owner, 2026-12-23), tasks 8, 11, 12, 16, 17 and 19 are deferred and not started (8, 11 and 12 wait for the outcome of investigation task 22), the NEC learn follow-up (task 20) is pending, and tasks 21 (external Grove IR emitters), 22 (device-initiated events investigation) and 23 (external IR receiver) are new and not started. Cancelled and deferred tasks keep their text and carry a status line (cancelled tasks are marked optional, `- [ ]*`); see "Scope decision (owner, 2026-12-23)" below. Requirement references are acceptance-criterion numbers from `requirements.md`.
+Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.md` before starting. Checkboxes show the state at 2026-12-23: tasks 1-7 and 10 are done (G1 PASS for transmit presets and Muse `ir.send`; RX learn is NOT CLOSED and is carried by follow-up task 20), tasks 9, 13, 14, 15 and 18 are CANCELLED (owner, 2026-12-23), tasks 8, 11, 12, 16, 17 and 19 are deferred and not started (8, 11 and 12 wait for the outcome of investigation task 22), the NEC learn follow-up (task 20) is pending, and tasks 21 (external Grove IR emitters), 22 (device-initiated events investigation), 23 (external IR receiver) and 24 (learned long frames stored on the device) are new and not started. Cancelled and deferred tasks keep their text and carry a status line (cancelled tasks are marked optional, `- [ ]*`); see "Scope decision (owner, 2026-12-23)" below. Requirement references are acceptance-criterion numbers from `requirements.md`.
 
 **Execution policy:** Run tasks individually, in dependency order. Do not choose Run All across a gate. The gate tasks (3, 7, 12 and 19) require owner acceptance and independent review (gate 15 is cancelled, owner 2026-12-23); a missing device, toolchain, measurement or authorization is BLOCKED/NOT RUN, not PASS. An owner may explicitly authorize continuing *offline implementation only* after an unavailable physical test; this is not hardware acceptance or permission to execute a later physical/external action. Stretch tasks 16, 17 and 19 are optional and each needs separate scope approval (task 18 is cancelled, owner 2026-12-23). Within an approved scope, implement and test autonomously; do not ask about routine reversible coding choices.
 
@@ -151,6 +151,18 @@ Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.m
   - Done when the document exists with the answer and the recommendation, the claims are labeled VERIFIED (read in a cited file), INFERRED or UNVERIFIED, and the owner has made the decision for tasks 8, 11 and 12.
   - _Requirements: 6.6, 12.1-12.3_
 
+- [ ] 24. Follow-up: learned long frames stored on the device
+  - Status: NEW, not started (owner-approved change 2026-12-23, Amendment B). It needs the external receiver (task 23) and an owner-attended bench session with the owner's own Hitachi remote (RF09T1). This change adds the spec and the `AGENTS.md` invariant 5 edit only; the firmware is a separate PR.
+  - Dependencies: 23, 5 (the external receiver, and the bounded store; 4 and 7 follow through them).
+  - Goal: learn the air-conditioner ON and OFF frames from the owner's own remote, keep them on the device, and send them from the menu and from Muse, so the owner does not depend on the built-in table.
+  - Scope (requirements 4.16 to 4.19, `design.md` section 11): a build-time gate (default n, `BetaRail` only, depends on the external receiver gate); capture only from the device's own receiver during a local, owner-initiated learn; protocol-decoded bytes for known protocols first (AC344: 43 bytes, against about 1.4 KB for a raw frame of 346 pairs); a bounded raw record is not approved; validation on capture (38 kHz carrier, timing ranges, at most 1 s, at most 400 pairs, length and checksum); at most 64 payload bytes per record and 4 learned records in total; send only from the menu or an authorized Muse `ir.send` of the stored record (permission default off); no remote learn, no remote bytes or timings, no sweeps; unknown kinds are skipped per record, and the owner deletes learned records before a rollback to released firmware from before PR #7.
+  - Done when (hardware items recorded in `docs/v2/gate-g1.md` or a successor record):
+    - host tests as in `design.md` section 11.6 pass (validation refusals, caps, same send path as built-in frames, permission, no remote learn, unknown-kind skip, wipe);
+    - on hardware: the Hitachi ON and OFF frames are learned from the owner's RF09T1 remote through the external receiver, stored, sent from the menu and from Muse with the permission on, and the air conditioner actuates each time;
+    - the learned bytes are compared with the generator bytes for the same settings (`scripts/v2/ir/hitachi_ac344.py`) and every difference is listed field by field;
+    - the gate is default off, `v2_tools.py check_config` rejects it without the receiver gate, and `AGENTS.md` invariant 5 (edited in this change) matches the shipped behavior.
+  - _Requirements: 4.3, 4.4, 4.7, 4.8, 4.16-4.19_
+
 ## G2 — Motion, Jellii Life, timer and companion
 
 > Status 2026-12-23: task 10 is done. Task 9 (Motion Lab, timer, pet) is CANCELLED. Tasks 8, 11 and 12 are DEFERRED and wait for task 22. The text below is kept as history.
@@ -281,7 +293,7 @@ A task checkbox only means its defined work and evidence are complete; do not ma
 
 ## Task Dependency Graph
 
-Derived strictly from each task's "Dependencies:" line. **Every task executes serially, one at a time, in dependency order; there is no parallel execution** (all tasks share one SDK worktree, firmware resources and physical hardware). Each wave contains exactly one task. Waves are listed in the order of this file (the validator needs each task's wave to come after the tasks above it and before the tasks below it), and every dependency of a task is in an earlier wave. The file order is therefore: G0 (1-3), G1 (4-7), the follow-up group (20, 23, 21, 22), then G2 (8-12), G3 (13-15) and G4 (16-19). The follow-up group sits above G2 because task 22 is the decision gate for tasks 8, 11 and 12: **task 8 depends on 22, and 11 and 12 follow through 8**. Tasks 20, 23 and 21 need 4, 5 and 7 (task 21 also needs 23: its waveform check uses the external receiver), task 22 needs 6 and 7, and none of them waits for, or blocks, the deferred tasks 16, 17 and 19. Gate checkpoints 3, 7, 12 and 19 require owner acceptance and independent review before any later wave starts (gate 15 is cancelled). Tasks 16 and 17 are optional and each requires separate owner authorization; an unapproved optional task is skipped (recorded DEFERRED), not executed.
+Derived strictly from each task's "Dependencies:" line. **Every task executes serially, one at a time, in dependency order; there is no parallel execution** (all tasks share one SDK worktree, firmware resources and physical hardware). Each wave contains exactly one task. Waves are listed in the order of this file (the validator needs each task's wave to come after the tasks above it and before the tasks below it), and every dependency of a task is in an earlier wave. The file order is therefore: G0 (1-3), G1 (4-7), the follow-up group (20, 23, 21, 22, 24), then G2 (8-12), G3 (13-15) and G4 (16-19). The follow-up group sits above G2 because task 22 is the decision gate for tasks 8, 11 and 12: **task 8 depends on 22, and 11 and 12 follow through 8**. Tasks 20, 23 and 21 need 4, 5 and 7 (task 21 also needs 23: its waveform check uses the external receiver), task 22 needs 6 and 7, and none of them waits for, or blocks, the deferred tasks 16, 17 and 19. Gate checkpoints 3, 7, 12 and 19 require owner acceptance and independent review before any later wave starts (gate 15 is cancelled). Tasks 16 and 17 are optional and each requires separate owner authorization; an unapproved optional task is skipped (recorded DEFERRED), not executed.
 
 **Cancelled tasks (owner, 2026-12-23): 9, 13, 14, 15, 18.** They stay in this file with a status line, are marked optional (`- [ ]*`) so that batch queueing skips them, and appear in the table (kind CANCELLED) and in the JSON, each in its file-order wave; they are never executed. No remaining (non-cancelled) task depends on one of them: the dependency lines of 11, 12, 16, 17 and 19 were edited to drop them. A cancelled task may still list a cancelled dependency (9 lists 8, 18 lists 15), because it is not executed.
 
@@ -298,18 +310,19 @@ Derived strictly from each task's "Dependencies:" line. **Every task executes se
 | 8 | 23 | 4, 5, 7 (not 20) | follow-up, separate PR (new, owner 2026-12-23); needs the owner's one receiver module; BetaRail only; the fallback is 20 |
 | 9 | 21 | 4, 5, 7, 23 (not 20) | follow-up, separate PR (new, owner 2026-12-23); needs the owner's two emitter modules; BetaRail only |
 | 10 | 22 | 6, 7 | investigation, read-only, no firmware (new, owner 2026-12-23); its outcome decides 8, 11 and 12 |
-| 11 | 8 | 7, 22 | DEFERRED, decision pending task 22 |
-| 12 | 9 | 8, 5 | CANCELLED (owner, 2026-12-23) |
-| 13 | 10 | 7 | core, done |
-| 14 | 11 | 8, 10, 6 | DEFERRED, decision pending task 22 |
-| 15 | 12 | 8, 10, 11 | owner-acceptance gate G2, DEFERRED, decision pending task 22 |
-| 16 | 13 | 12 | CANCELLED (owner, 2026-12-23) |
-| 17 | 14 | 13, 6 | CANCELLED (owner, 2026-12-23) |
-| 18 | 15 | 13, 14 | CANCELLED (owner, 2026-12-23); was gate G3 |
-| 19 | 16 | 7 + explicit HID opt-in | optional, DEFERRED, separately authorized |
-| 20 | 17 | 7 + owner-selected sensor + opt-in | optional, DEFERRED, separately authorized |
-| 21 | 18 | 15 + WASM opt-in | CANCELLED (owner, 2026-12-23) |
-| 22 | 19 | owner-approved subset of 16-17 | optional, DEFERRED; owner-acceptance gate G4 |
+| 11 | 24 | 23, 5 | follow-up, separate PR (new, owner-approved 2026-12-23, Amendment B); needs 23 and the owner's own remote; BetaRail only |
+| 12 | 8 | 7, 22 | DEFERRED, decision pending task 22 |
+| 13 | 9 | 8, 5 | CANCELLED (owner, 2026-12-23) |
+| 14 | 10 | 7 | core, done |
+| 15 | 11 | 8, 10, 6 | DEFERRED, decision pending task 22 |
+| 16 | 12 | 8, 10, 11 | owner-acceptance gate G2, DEFERRED, decision pending task 22 |
+| 17 | 13 | 12 | CANCELLED (owner, 2026-12-23) |
+| 18 | 14 | 13, 6 | CANCELLED (owner, 2026-12-23) |
+| 19 | 15 | 13, 14 | CANCELLED (owner, 2026-12-23); was gate G3 |
+| 20 | 16 | 7 + explicit HID opt-in | optional, DEFERRED, separately authorized |
+| 21 | 17 | 7 + owner-selected sensor + opt-in | optional, DEFERRED, separately authorized |
+| 22 | 18 | 15 + WASM opt-in | CANCELLED (owner, 2026-12-23) |
+| 23 | 19 | owner-approved subset of 16-17 | optional, DEFERRED; owner-acceptance gate G4 |
 
 ```json
 {
@@ -325,18 +338,19 @@ Derived strictly from each task's "Dependencies:" line. **Every task executes se
     { "id": 8, "tasks": ["23"] },
     { "id": 9, "tasks": ["21"] },
     { "id": 10, "tasks": ["22"] },
-    { "id": 11, "tasks": ["8"] },
-    { "id": 12, "tasks": ["9"] },
-    { "id": 13, "tasks": ["10"] },
-    { "id": 14, "tasks": ["11"] },
-    { "id": 15, "tasks": ["12"] },
-    { "id": 16, "tasks": ["13"] },
-    { "id": 17, "tasks": ["14"] },
-    { "id": 18, "tasks": ["15"] },
-    { "id": 19, "tasks": ["16"] },
-    { "id": 20, "tasks": ["17"] },
-    { "id": 21, "tasks": ["18"] },
-    { "id": 22, "tasks": ["19"] }
+    { "id": 11, "tasks": ["24"] },
+    { "id": 12, "tasks": ["8"] },
+    { "id": 13, "tasks": ["9"] },
+    { "id": 14, "tasks": ["10"] },
+    { "id": 15, "tasks": ["11"] },
+    { "id": 16, "tasks": ["12"] },
+    { "id": 17, "tasks": ["13"] },
+    { "id": 18, "tasks": ["14"] },
+    { "id": 19, "tasks": ["15"] },
+    { "id": 20, "tasks": ["16"] },
+    { "id": 21, "tasks": ["17"] },
+    { "id": 22, "tasks": ["18"] },
+    { "id": 23, "tasks": ["19"] }
   ]
 }
 ```
