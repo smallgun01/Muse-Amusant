@@ -1,6 +1,6 @@
 # Implementation Plan
 
-Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.md` before starting. Checkboxes show the state at 2026-12-23: tasks 1-7 and 10 are done, tasks 8, 9 and 11-19 are deferred and not started, and the NEC learn follow-up (task 20) is pending. Requirement references are acceptance-criterion numbers from `requirements.md`.
+Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.md` before starting. Checkboxes show the state at 2026-12-23: tasks 1-7 and 10 are done (G1 PASS for transmit presets and Muse `ir.send`; RX learn is NOT CLOSED and is carried by follow-up task 20), tasks 8, 9 and 11-19 are deferred and not started, and the NEC learn follow-up (task 20) is pending. Requirement references are acceptance-criterion numbers from `requirements.md`.
 
 **Execution policy:** Run tasks individually, in dependency order. Do not choose Run All across a gate. The gate tasks (3, 7, 12, 15, 19) require owner acceptance and independent review; a missing device, toolchain, measurement or authorization is BLOCKED/NOT RUN, not PASS. An owner may explicitly authorize continuing *offline implementation only* after an unavailable physical test; this is not hardware acceptance or permission to execute a later physical/external action. Stretch tasks 16–19 are optional and each needs separate scope approval. Within an approved scope, implement and test autonomously; do not ask about routine reversible coding choices.
 
@@ -18,7 +18,7 @@ Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.m
 **Scope decision (owner, 2026-12-15).** This release = G1 (IR: tasks 4–6) + task 10 (rebase the necessary v1 companion patches: hedgehog avatar, Noto TC font, PTT/reply path, lifecycle; evaluate #661 status support) + ONE combined acceptance gate. That gate replaces the separate G1 gate (task 7) and G2 gate (task 12) for this release: one owner-attended hardware session covering IR and v1 parity (evidence in `docs/v2/gate-g1.md`).
 - *DEFERRED until after this release is used (kept, not deleted):* tasks 8, 9, 11 (motion service, Motion Lab/timer, motion/timer Muse commands); tasks 13–15 (profiles, rules, scenes; G3); optional tasks 16–19.
 - *Dependency change for this release:* task 10 depends on 6 (not 7).
-- *Reduced scope, as delivered (2026-12-23):* the release covers G1 IR plus companion parity. Task 7 became the combined gate, recorded in `docs/v2/gate-g1.md`: IR transmit of built-in presets and Muse `ir.send` PASS on hardware, v1 companion parity PASS with partial items, and RX learn DEGRADED (hardware) and NOT CLOSED. Interval-decode NEC learning is a follow-up (task 20). The owner approved built-in, fixed, offline-generated long-frame transmit presets (requirements 4.8; `docs/v2/ir-tx-presets.md`).
+- *Reduced scope, as delivered (2026-12-23):* the release covers G1 IR plus companion parity. Task 7 became the combined gate, recorded in `docs/v2/gate-g1.md`: IR transmit of built-in presets and Muse `ir.send` PASS on hardware (tested on image `BetaRail-tx2` (commit `7238894`); evidence grade: the appliance reaction is OWNER-REPORTED and the log counters (`sent` 10 to 17, `send_failed` 0, rail released, no reset) are VERIFIED, as defined in `docs/v2/gate-g1.md` section 0. The merged PR #7 head (`BetaRail-tx3`, `279d264`) has offline verification only (host tests and build) and no hardware run), v1 companion parity PASS with partial items, and RX learn DEGRADED (hardware) and NOT CLOSED. Interval-decode NEC learning is a follow-up (task 20). The owner approved built-in, fixed, offline-generated long-frame transmit presets (requirements 4.8; `docs/v2/ir-tx-presets.md`).
 - *Repository state:* the G1 work is on `main`, merged through owner-opened pull requests. The agent never pushes or opens a PR.
 
 ## G0 — Foundation (start here)
@@ -78,7 +78,7 @@ Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.m
   - _Requirements: 2.7, 3.1, 3.3–3.5, 4.4, 4.7, 6.1–6.4, 10.1–10.3_
 
 - [x] 7. Checkpoint G1 — real offline IR and Muse end-to-end validation
-  - Status: DONE as the combined gate for this release, with a recorded limitation. Evidence and verdict: `docs/v2/gate-g1.md` (independent review: `docs/v2/gate-g1-review.md`). PASS: IR transmit and Muse `ir.send` of built-in presets, v1 companion parity (with partial and not-run items listed there). NOT CLOSED: RX learn (hardware receive path degraded), carried by task 20. NOT MEASURED: A/C waveform. UNRESOLVED: brownout observation.
+  - Status: DONE as the combined gate for this release, with a recorded limitation. Evidence and verdict: `docs/v2/gate-g1.md` (independent review: `docs/v2/gate-g1-review.md`). PASS: IR transmit and Muse `ir.send` of built-in presets (image `BetaRail-tx2`, `7238894`: appliance reaction OWNER-REPORTED, log counters VERIFIED; merged head `BetaRail-tx3`, `279d264`, offline verification only), v1 companion parity (with partial and not-run items listed there). NOT CLOSED: RX learn (hardware receive path degraded), carried by task 20. NOT MEASURED: A/C waveform. UNRESOLVED: brownout observation.
   - Dependencies: 4, 5, 6.
   - Run all G1 host tests/local build and compare feature-off/on signed app size, registration/guide sizes, RAM/PSRAM evidence. Confirm unchanged partition table and owner lifecycle behavior. Produce flash manifest, restore plan, secure-token handling and independent pre-flash review; ask owner for exact flash authorization.
   - With owner-approved firmware and safe bare StickS3 bench, verify boot, pairing/Link, actual rail/amp behavior, NEC remote learning (3 independent captures), cancellation/timeout, save/reboot/load and 10 observed local replays. Demonstrate same operation offline, reconnect, then owner-issued `ir.list` / `ir.send` from Muse App. Verify disabled permissions, invalid ID, busy/timeout and disconnect do not actuate. Never claim TV state from TX alone. Confirm PTT and other enabled existing capabilities; if baseline features have not yet been restored, label G1 as experimental, not a replacement v1 release.
@@ -194,10 +194,16 @@ These tasks are deliberately optional, not core-beta dependencies. Select only o
 ## Follow-up after the G1 release
 - [ ] 20. Follow-up: on-device NEC learn by interval decoding
   - Status: PENDING, in progress on a separate branch; not part of the merged G1 work. Separate PR.
-  - Dependencies: 5, 7.
+  - Dependencies: 4, 5, 7 (IR service, store and UI, combined gate). No deferred task (8, 9, 11-19) is a prerequisite.
   - Context: the on-board receiver path delivers short end-of-mark pulses on the tested unit, so the standard NEC learn fails (`docs/v2/gate-g1.md` section 4.6, `docs/v2/ir-service.md` section 13). Pulse-distance codes can be recovered from the intervals between pulses (`docs/v2/ir-tx-presets.md` section 3). Decode NEC from pulse intervals on the device, combine several presses, keep the existing preview, local save confirmation, bounds and cleanup. No blind sweep, no remote-supplied waveform.
-  - Done when: three independent learn attempts, save/reboot/load and ten observed replays of a learned NEC record on hardware (requirements 4.6), recorded in `docs/v2/gate-g1.md` or a successor record. Until then learn stays NOT CLOSED.
-  - _Requirements: 4.1-4.4, 4.6, 4.7_
+  - Done when, on hardware and recorded in `docs/v2/gate-g1.md` or a successor record (requirement 4.6, with 4.1-4.4, 4.7 and 4.8):
+    - on-device learn success: three independent learn attempts of an owner-provided NEC remote, save/reboot/load and ten observed replays of a learned NEC record;
+    - on-device cancel: the learn ends, leases and EXT_5V are released (`rail_claims` 0, `leases` empty) and the amplifier and audio state are restored;
+    - on-device timeout and failure recovery: a timeout, noise or a bad frame gives a clear UI result, nothing is saved, and the next learn works;
+    - non-NEC input is reported as unsupported, with no save and no replay (requirement 4.2);
+    - feature gates stay default off (requirement 4.8 and `AGENTS.md` invariants 4 and 5).
+    Until all five are shown, learn stays NOT CLOSED.
+  - _Requirements: 4.1-4.4, 4.6, 4.7, 4.8_
 ## Evidence template (use for each gate)
 
 ```text
@@ -218,7 +224,7 @@ A task checkbox only means its defined work and evidence are complete; do not ma
 
 ## Task Dependency Graph
 
-Derived strictly from each task's "Dependencies:" line. **Every task executes serially, one at a time, in dependency order; there is no parallel execution** (all tasks share one SDK worktree, firmware resources and physical hardware). Each wave contains exactly one task. Gate checkpoints 3, 7, 12, 15 and 19 require owner acceptance and independent review before any later wave starts. Tasks 16–19 are optional and each requires separate owner authorization; an unapproved optional task is skipped (recorded DEFERRED), not executed.
+Derived strictly from each task's "Dependencies:" line. **Every task executes serially, one at a time, in dependency order; there is no parallel execution** (all tasks share one SDK worktree, firmware resources and physical hardware). Each wave contains exactly one task. Wave order is a listing order only: task 20 follows task 7 because it needs 4, 5 and 7, and it does not wait for, or block, the deferred tasks 8, 9 and 11-19. Gate checkpoints 3, 7, 12, 15 and 19 require owner acceptance and independent review before any later wave starts. Tasks 16–19 are optional and each requires separate owner authorization; an unapproved optional task is skipped (recorded DEFERRED), not executed.
 
 | Wave | Task | Depends on | Kind |
 |------|------|------------|------|
@@ -229,19 +235,19 @@ Derived strictly from each task's "Dependencies:" line. **Every task executes se
 | 4 | 5 | 4 | core |
 | 5 | 6 | 4, 5 | core |
 | 6 | 7 | 4, 5, 6 | owner-acceptance gate G1 |
-| 7 | 8 | 7 | core |
-| 8 | 9 | 8, 5 | core |
-| 9 | 10 | 7 (serial with 8 and 9 on the shared source tree) | core |
-| 10 | 11 | 8, 9, 10, 6 | core |
-| 11 | 12 | 8, 9, 10, 11 | owner-acceptance gate G2 |
-| 12 | 13 | 12 | core |
-| 13 | 14 | 13, 6 | core |
-| 14 | 15 | 13, 14 | owner-acceptance gate G3 |
-| 15 | 16 | 15 + explicit HID opt-in | optional, separately authorized |
-| 16 | 17 | 15 + owner-selected sensor + opt-in | optional, separately authorized |
-| 17 | 18 | 15 + WASM opt-in | optional, separately authorized |
-| 18 | 19 | owner-approved subset of 16–18 | optional; owner-acceptance gate G4 |
-| 19 | 20 | 5, 7 | follow-up, separate PR (pending) |
+| 7 | 20 | 4, 5, 7 | follow-up, separate PR (pending); deferred tasks are not prerequisites |
+| 8 | 8 | 7 | core |
+| 9 | 9 | 8, 5 | core |
+| 10 | 10 | 7 (serial with 8 and 9 on the shared source tree) | core |
+| 11 | 11 | 8, 9, 10, 6 | core |
+| 12 | 12 | 8, 9, 10, 11 | owner-acceptance gate G2 |
+| 13 | 13 | 12 | core |
+| 14 | 14 | 13, 6 | core |
+| 15 | 15 | 13, 14 | owner-acceptance gate G3 |
+| 16 | 16 | 15 + explicit HID opt-in | optional, separately authorized |
+| 17 | 17 | 15 + owner-selected sensor + opt-in | optional, separately authorized |
+| 18 | 18 | 15 + WASM opt-in | optional, separately authorized |
+| 19 | 19 | owner-approved subset of 16–18 | optional; owner-acceptance gate G4 |
 
 ```json
 {
@@ -253,19 +259,19 @@ Derived strictly from each task's "Dependencies:" line. **Every task executes se
     { "id": 4, "tasks": ["5"] },
     { "id": 5, "tasks": ["6"] },
     { "id": 6, "tasks": ["7"] },
-    { "id": 7, "tasks": ["8"] },
-    { "id": 8, "tasks": ["9"] },
-    { "id": 9, "tasks": ["10"] },
-    { "id": 10, "tasks": ["11"] },
-    { "id": 11, "tasks": ["12"] },
-    { "id": 12, "tasks": ["13"] },
-    { "id": 13, "tasks": ["14"] },
-    { "id": 14, "tasks": ["15"] },
-    { "id": 15, "tasks": ["16"] },
-    { "id": 16, "tasks": ["17"] },
-    { "id": 17, "tasks": ["18"] },
-    { "id": 18, "tasks": ["19"] },
-    { "id": 19, "tasks": ["20"] }
+    { "id": 7, "tasks": ["20"] },
+    { "id": 8, "tasks": ["8"] },
+    { "id": 9, "tasks": ["9"] },
+    { "id": 10, "tasks": ["10"] },
+    { "id": 11, "tasks": ["11"] },
+    { "id": 12, "tasks": ["12"] },
+    { "id": 13, "tasks": ["13"] },
+    { "id": 14, "tasks": ["14"] },
+    { "id": 15, "tasks": ["15"] },
+    { "id": 16, "tasks": ["16"] },
+    { "id": 17, "tasks": ["17"] },
+    { "id": 18, "tasks": ["18"] },
+    { "id": 19, "tasks": ["19"] }
   ]
 }
 ```
