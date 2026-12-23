@@ -59,6 +59,7 @@ Recorded after the G1 checkpoint (no private data). The acceptance criteria belo
 
   Requirements 7, 8.1-8.4 and 9, and the G2 and G3 parts of requirements 2, 5 and 6, describe a target that is now cancelled (tasks 9, 13, 14, 15) or deferred pending task 22 (tasks 8, 11, 12). Requirement 11.1 (BLE HID) and 11.2 (one Grove sensor) are deferred, and 11.3 (WASM) is cancelled. They stay as written for traceability and are not claims of planned work.
 - **New task 21 (owner, 2026-12-23): external IR emitters on the Grove port.** Requirements 4.9 to 4.13. The owner reports that the built-in emitter reaches about 5 m and has to be aimed (OWNER-REPORTED). Two externally mounted emitter modules would let the StickS3 stay in one place. This is an owner purchase of two modules; "No external hardware purchase is required for G0-G3" below describes the original G0-G3 scope and does not apply to this task. Receive on the Grove port is out of scope (4.12).
+- **New task 22 (owner, 2026-12-23): investigation, can the device push events to Muse?** Requirement 12 (a stub). It asks whether a gadget can send an unsolicited event that Muse receives and can act on, for example "picked up" making Muse offer to turn the TV on. Its answer decides tasks 8, 11 and 12. This change only adds the task and the stub; the investigation and its document, `docs/v2/muse-device-events.md`, are not part of it.
 
 Out of scope unless separately approved: hardware replacement, OTA rollout, repartitioning, permanent WASM installation, arbitrary remote shell/keyboard execution, continuous audio capture, public publishing, commercial claims, unapproved external integrations, server-side protocol bypasses, and replacement of the existing Muse voice path. No NFC/RFID/sub-GHz capabilities are implied. No external hardware purchase is required for G0–G3. IR is for the owner's authorized consumer appliances, not access-control systems. Do not scan or control third-party devices.
 
@@ -211,6 +212,18 @@ Out of scope unless separately approved: hardware replacement, OTA rollout, repa
 2. WHEN an owner-selected Grove sensor is available and authorized, THE SYSTEM SHALL verify electrical requirements, address and pins, isolate power ownership, and report readings through upstream `sensors.read` where applicable; it SHALL not implement generic blind bus probing or unbounded GPIO control.
 3. WHEN WASM feasibility is authorized, THE SYSTEM SHALL evaluate `MUSE_WASM_APPS` separately using pinned upstream, existing 8 MiB partitions and actual heap; it SHALL test one temporary benign app if supported, respecting upstream app admission/permissions and BLE-command incompatibility. It SHALL not promise persistent installs or change partition layout.
 4. IF a stretch capability violates a resource/compatibility gate, THEN THE SYSTEM SHALL keep it disabled and report why; the core release SHALL not depend on it.
+
+### Requirement 12: Device-initiated events to Muse (investigation, task 22)
+
+**User Story:** As the owner, I want to know whether the device can tell Muse that something happened, so that I can decide whether the motion and timer tasks (8, 11, 12) are worth keeping.
+
+This is a stub. It asks a question and does not describe a feature to build.
+
+#### Acceptance Criteria
+
+1. THE SYSTEM SHALL answer, from the pinned SDK and protocol documents only, whether a gadget can send an unsolicited event that Muse receives and can act on, or whether the gadget is only called through `commands_v2`. The answer SHALL cite files and lines and label each claim VERIFIED, INFERRED or UNVERIFIED.
+2. THE SYSTEM SHALL give a recommendation for tasks 8, 11 and 12 (cancel, keep deferred, or rescope) and record the owner's decision.
+3. THE SYSTEM SHALL do the investigation without firmware changes, hardware access or a new toolchain, and SHALL NOT invent a device-to-agent push API (6.6).
 
 ## Success definition
 

@@ -1,6 +1,6 @@
 # Implementation Plan
 
-Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.md` before starting. Checkboxes show the state at 2026-12-23: tasks 1-7 and 10 are done (G1 PASS for transmit presets and Muse `ir.send`; RX learn is NOT CLOSED and is carried by follow-up task 20), tasks 9, 13, 14, 15 and 18 are CANCELLED (owner, 2026-12-23), tasks 8, 11, 12, 16, 17 and 19 are deferred and not started (8, 11 and 12 wait for the outcome of investigation task 22), and the NEC learn follow-up (task 20) is pending. Cancelled and deferred tasks keep their checkbox and text and carry a status line; see "Scope decision (owner, 2026-12-23)" below. Requirement references are acceptance-criterion numbers from `requirements.md`.
+Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.md` before starting. Checkboxes show the state at 2026-12-23: tasks 1-7 and 10 are done (G1 PASS for transmit presets and Muse `ir.send`; RX learn is NOT CLOSED and is carried by follow-up task 20), tasks 9, 13, 14, 15 and 18 are CANCELLED (owner, 2026-12-23), tasks 8, 11, 12, 16, 17 and 19 are deferred and not started (8, 11 and 12 wait for the outcome of investigation task 22), the NEC learn follow-up (task 20) is pending, and tasks 21 (external Grove IR emitters) and 22 (device-initiated events investigation) are new and not started. Cancelled and deferred tasks keep their checkbox and text and carry a status line; see "Scope decision (owner, 2026-12-23)" below. Requirement references are acceptance-criterion numbers from `requirements.md`.
 
 **Execution policy:** Run tasks individually, in dependency order. Do not choose Run All across a gate. The gate tasks (3, 7, 12, 15, 19) require owner acceptance and independent review; a missing device, toolchain, measurement or authorization is BLOCKED/NOT RUN, not PASS. An owner may explicitly authorize continuing *offline implementation only* after an unavailable physical test; this is not hardware acceptance or permission to execute a later physical/external action. Stretch tasks 16–19 are optional and each needs separate scope approval. Within an approved scope, implement and test autonomously; do not ask about routine reversible coding choices.
 
@@ -222,6 +222,16 @@ These tasks are deliberately optional, not core-beta dependencies. Select only o
     - hardware acceptance with the owner's two modules fixed in front of the TV and the air conditioner and the StickS3 not aimed at them: sends from the menu and from Muse actuate both appliances; EXT_5V under load shows no brownout in a session of at least 10 sends; the module count and the measured voltage drop or current are recorded (requirement 4.13).
   - _Requirements: 4.7, 4.8, 4.9-4.13_
 
+- [ ] 22. Investigation: can the device push events to Muse?
+  - Status: NEW, not started (owner scope decision 2026-12-23). Read-only investigation, no firmware. Its answer decides tasks 8, 11 and 12.
+  - Dependencies: 6, 7 (the Muse command adapter and the combined gate record). No deferred task is a prerequisite.
+  - Question: in the pinned SDK and protocol, can a gadget send an unsolicited event that Muse (the agent or the server) receives and can act on, for example "picked up" making Muse offer to turn the TV on? Or is the gadget only called through `commands_v2`, with Muse always the caller?
+  - Pointers (starting points, not findings): `protocols/DEVICE.md` describes a `capabilities.devices[].events` field in `device.guide` (its text says that describing events does not read sensors or operate hardware); the talk key starts a conversation; `esp32/main/noise_control.cpp` (the Link and Noise control code, `build_register_json`, `noise_ctrl_send_command_result`, `noise_ctrl_req_open`); the other files under `protocols/`; `esp32/AGENTS.md` (Adding a command).
+  - Method: read-only reading of `protocols/*.md`, the link and noise control code and `build_register_json`. Also check what a held or short talk key sends and whether a gadget can attach any text, state or event to it. No hardware, no flash, no new toolchain.
+  - Deliverable: `docs/v2/muse-device-events.md` with the answer, file and line citations, a confidence statement, what stays UNVERIFIED (anything that needs the real Muse server), and a recommendation for tasks 8, 11 and 12 (cancel, keep deferred, or rescope). Requirement 6.6 stays in force: the investigation looks for an existing supported mechanism and does not invent a device-to-agent push API.
+  - Done when the document exists with the answer and the recommendation, the claims are labeled VERIFIED (read in a cited file), INFERRED or UNVERIFIED, and the owner has made the decision for tasks 8, 11 and 12.
+  - _Requirements: 6.6, 12.1-12.3_
+
 ## Evidence template (use for each gate)
 
 ```text
@@ -242,7 +252,7 @@ A task checkbox only means its defined work and evidence are complete; do not ma
 
 ## Task Dependency Graph
 
-Derived strictly from each task's "Dependencies:" line. **Every task executes serially, one at a time, in dependency order; there is no parallel execution** (all tasks share one SDK worktree, firmware resources and physical hardware). Each wave contains exactly one task. Wave order is a listing order only: tasks 20 and 21 follow task 7 because each needs 4, 5 and 7, and they do not wait for, or block, the deferred tasks 8, 11, 12, 16, 17 and 19. Gate checkpoints 3, 7, 12 and 19 require owner acceptance and independent review before any later wave starts (gate 15 is cancelled). Tasks 16 and 17 are optional and each requires separate owner authorization; an unapproved optional task is skipped (recorded DEFERRED), not executed.
+Derived strictly from each task's "Dependencies:" line. **Every task executes serially, one at a time, in dependency order; there is no parallel execution** (all tasks share one SDK worktree, firmware resources and physical hardware). Each wave contains exactly one task. Wave order is a listing order only: tasks 20 and 21 follow task 7 because each needs 4, 5 and 7, task 22 follows it because it needs 6 and 7, and none of them waits for, or blocks, the deferred tasks 8, 11, 12, 16, 17 and 19. Gate checkpoints 3, 7, 12 and 19 require owner acceptance and independent review before any later wave starts (gate 15 is cancelled). Tasks 16 and 17 are optional and each requires separate owner authorization; an unapproved optional task is skipped (recorded DEFERRED), not executed.
 
 **Cancelled tasks (owner, 2026-12-23): 9, 13, 14, 15, 18.** They stay in this file with `- [ ]` and a status line, appear in the table as CANCELLED with no wave, and are left out of the JSON so that no tool schedules them. No remaining task depends on one of them: the dependency lines of 11, 12, 16, 17 and 19 were edited to drop them.
 
@@ -257,18 +267,19 @@ Derived strictly from each task's "Dependencies:" line. **Every task executes se
 | 6 | 7 | 4, 5, 6 | owner-acceptance gate G1 |
 | 7 | 20 | 4, 5, 7 | follow-up, separate PR (pending); deferred tasks are not prerequisites |
 | 8 | 21 | 4, 5, 7 (not 20) | follow-up, separate PR (new, owner 2026-12-23); needs the owner's two emitter modules; BetaRail only |
-| 9 | 8 | 7 | DEFERRED, decision pending task 22 |
+| 9 | 22 | 6, 7 | investigation, read-only, no firmware (new, owner 2026-12-23); its outcome decides 8, 11 and 12 |
+| 10 | 8 | 7 | DEFERRED, decision pending task 22 |
 | none | 9 | 8, 5 | CANCELLED (owner, 2026-12-23) |
-| 10 | 10 | 7 (serial with 8 and 9 on the shared source tree) | core, done |
-| 11 | 11 | 8, 10, 6 | DEFERRED, decision pending task 22 |
-| 12 | 12 | 8, 10, 11 | owner-acceptance gate G2, DEFERRED, decision pending task 22 |
+| 11 | 10 | 7 (serial with 8 and 9 on the shared source tree) | core, done |
+| 12 | 11 | 8, 10, 6 | DEFERRED, decision pending task 22 |
+| 13 | 12 | 8, 10, 11 | owner-acceptance gate G2, DEFERRED, decision pending task 22 |
 | none | 13 | 12 | CANCELLED (owner, 2026-12-23) |
 | none | 14 | 13, 6 | CANCELLED (owner, 2026-12-23) |
 | none | 15 | 13, 14 | CANCELLED (owner, 2026-12-23); was gate G3 |
-| 13 | 16 | 7 + explicit HID opt-in | optional, DEFERRED, separately authorized |
-| 14 | 17 | 7 + owner-selected sensor + opt-in | optional, DEFERRED, separately authorized |
+| 14 | 16 | 7 + explicit HID opt-in | optional, DEFERRED, separately authorized |
+| 15 | 17 | 7 + owner-selected sensor + opt-in | optional, DEFERRED, separately authorized |
 | none | 18 | 15 + WASM opt-in | CANCELLED (owner, 2026-12-23) |
-| 15 | 19 | owner-approved subset of 16-17 | optional, DEFERRED; owner-acceptance gate G4 |
+| 16 | 19 | owner-approved subset of 16-17 | optional, DEFERRED; owner-acceptance gate G4 |
 
 ```json
 {
@@ -282,13 +293,14 @@ Derived strictly from each task's "Dependencies:" line. **Every task executes se
     { "id": 6, "tasks": ["7"] },
     { "id": 7, "tasks": ["20"] },
     { "id": 8, "tasks": ["21"] },
-    { "id": 9, "tasks": ["8"] },
-    { "id": 10, "tasks": ["10"] },
-    { "id": 11, "tasks": ["11"] },
-    { "id": 12, "tasks": ["12"] },
-    { "id": 13, "tasks": ["16"] },
-    { "id": 14, "tasks": ["17"] },
-    { "id": 15, "tasks": ["19"] }
+    { "id": 9, "tasks": ["22"] },
+    { "id": 10, "tasks": ["8"] },
+    { "id": 11, "tasks": ["10"] },
+    { "id": 12, "tasks": ["11"] },
+    { "id": 13, "tasks": ["12"] },
+    { "id": 14, "tasks": ["16"] },
+    { "id": 15, "tasks": ["17"] },
+    { "id": 16, "tasks": ["19"] }
   ]
 }
 ```

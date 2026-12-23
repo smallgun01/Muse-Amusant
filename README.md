@@ -299,6 +299,7 @@ The other variants (`Upstream`, `FeatureOff`, `IrOn`, `IrTools`, `IrMuse`) are b
 - **IR receive and learn: DEGRADED, follow-up.** On the tested unit the receiver path delivers only short end-of-mark pulses, so the standard NEC learn fails. A wired raw dump plus offline interval decoding recovered a TV code. On-device interval-decode learning is a separate follow-up and is not merged; learn is not closed.
 - **Deferred, not started:** motion service, timer, profiles, rules and scenes.
 
+**Next (owner scope, 2026-12-23).** Spec only, nothing built: task 21 adds external IR emitters on the Grove port, and task 22 investigates whether the device can push events to Muse; tasks 9, 13-15 and 18 are cancelled and 8, 11, 12, 16, 17 and 19 are deferred. See [`.kiro/specs/jellii-unleashed/tasks.md`](.kiro/specs/jellii-unleashed/tasks.md).
 **Safety rules** (the full list is in [`AGENTS.md`](AGENTS.md)).
 
 - The EXT_5V rail is off by default, released on every path, and allowed only in `BetaRail` (ADR-6: PMIC read-modify-write under the board lock).
