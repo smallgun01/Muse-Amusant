@@ -415,7 +415,7 @@ Starting points seen while preparing this note, not findings and not verified be
 - The BLE path has unsolicited device-to-client messages (for example a speaker volume change reported without being asked, `esp32/AGENTS.md`). That is a client protocol, not a path to the Muse agent.
 - `esp32/main/noise_control.cpp` has `noise_ctrl_send_command_result` (an answer to a command Muse sent) and `noise_ctrl_req_open` (a request opened by the device). What the second one reaches is not yet read.
 
-The deliverable is `docs/v2/muse-device-events.md` (not yet written), with the answer, the citations, the confidence and the recommendation for tasks 8, 11 and 12. If the answer is "no push", the likely outcome is that 8, 11 and 12 are cancelled; if it is "yes", the document names the event, its limits and the policy it would need (requirements 3.4, 6.3).
+The deliverable is [`docs/v2/muse-device-events.md`](../../../docs/v2/muse-device-events.md) (preliminary), with the answer, the citations, the confidence and the recommendation for tasks 8, 11 and 12. If the answer is "no push", the likely outcome is that 8, 11 and 12 are cancelled; if it is "yes", the document names the event, its limits and the policy it would need (requirements 3.4, 6.3).
 
 ### 10. External IR receiver on Hat2 3V3 and Grove G10 (task 23, proposed)
 
