@@ -23,7 +23,7 @@
 
 **Hardware evidence for the transmit result:** Tested on image `BetaRail-tx2` (commit `7238894`); evidence grade: the appliance reaction is OWNER-REPORTED and the log counters (`sent` 10 to 17, `send_failed` 0, rail released, no reset) are VERIFIED, as defined in `docs/v2/gate-g1.md` section 0. The merged PR #7 head (`BetaRail-tx3`, `279d264`) has offline verification only (host tests and build) and no hardware run.
 
-This section records what the merged code does where the proposals below differ or add detail. It links to the docs on `main` instead of repeating them; where the text below disagrees with this section or with those docs, they win. Scope: G1 IR plus companion parity (tasks 4-7 and 10). Tasks 8, 9 and 11-19 are deferred and not built, so the motion, timer, rule and scene parts of this design are still proposals. Task 7 became the combined gate, recorded in [`gate-g1.md`](../../../docs/v2/gate-g1.md).
+This section records what the merged code does where the proposals below differ or add detail. It links to the docs on `main` instead of repeating them; where the text below disagrees with this section or with those docs, they win. Scope: G1 IR plus companion parity (tasks 4-7 and 10). Tasks 9, 13, 14, 15 and 18 are cancelled and tasks 8, 11, 12, 16, 17 and 19 are deferred (owner, 2026-12-23; see "Scope changes after G1" below), so the motion, timer, rule and scene parts of this design are proposals and history, not plans. Task 7 became the combined gate, recorded in [`gate-g1.md`](../../../docs/v2/gate-g1.md).
 
 | Topic | As built | Where |
 |---|---|---|
@@ -251,6 +251,9 @@ sequenceDiagram
 
 ### 6. Profiles, rules, scenes (after G2 acceptance)
 
+> **Cancelled 2026-12-23 (tasks 13, 14, 15).** Rules and scenes are left to Muse. The text below is kept as history and is not a plan. See "Scope changes after G1".
+
+
 Keep a tiny typed rule table, not a general interpreter. Proposed maximums: 8 rules total, 4 profiles in first version, 4 named scenes of at most 4 actions, event queue depth 16, bounded execution <=5 seconds per scene unless separately reviewed, cooldown >=1 second for physical actions. Local rules may contain trigger enum, profile, enabled bit, typed condition, action enum/argument, cooldown, schema version and integrity metadata. Store only validated configurations via the same bounded NVS discipline. UI/physical confirmation commits policy changes; Muse may propose or request a named action, cannot grant authority. Default profile Companion on boot; remote physical controls remain disabled until explicit local enablement. No activation action while restoring settings. Rules dispatch asynchronously; ignore rule-generated events for further rules in v2, coalesce repetitive sensor updates and log queue drops without executing stale actions. Provide emergency local disable for rules and remote action policy. Scene execution stops on error with partial results; no physical rollback or automatic retry. Keep physical actions deliberate (a confirmed named IR button action), no shake-triggered appliance activation by default.
 
 | Profile | Active modules / examples |
@@ -345,9 +348,35 @@ feature-off builds do not link optional drivers/runtime or advertise disabled op
 
 Gate status per acceptance criterion = PASS / FAIL / BLOCKED / NOT RUN. Keep redacted evidence in `docs/v2/` or agreed local evidence directory, never credentials or flash backups. A gate report contains SHA, config hash, toolchain, test commands, measurements with units, outcomes, diff summary, risks, rollback, reviewer identity/session type, and owner decision. Mark Kiro implementation tasks complete only for delivered artifacts; physical validation and review tasks remain unchecked until evidence exists. Do not make the calendar deadline override any gate.
 
+## Scope changes after G1 (owner, 2026-12-23)
+
+Cancelled: tasks 9, 13, 14, 15 and 18. Deferred, decision pending task 22: tasks 8, 11 and 12. Deferred: tasks 16, 17 and 19. Reasons are in `requirements.md`, "Owner decisions and release scope". The sections above that describe motion, timer, pet, rules, scenes, profiles and WASM are kept as history. Where this section differs from them, this section wins.
+
+### Muse composes scenes (task 14 cancelled): device guide hint
+
+A scene is a sequence of device actions. Muse already composes one by calling `ir.send` several times, one stored record per call, each with its own authorization, rate limit and result (`docs/v2/ir-muse.md`). The device keeps no scene store, no sequencing and no rule engine. This costs nothing in firmware and keeps every send inside the one-transaction-per-second limit and the per-record permission.
+
+Possible firmware follow-up (not done here; nothing in this change touches `components/amusant/guide/`): one sentence in the IR part of the device guide, for example that Muse may call `ir.send` repeatedly to run a sequence, one record per call, and should wait for each result before the next. The guide has a 4096-byte UTF-8 limit (requirement 6.1), so a follow-up must measure the guide size first.
+
+### BLE HID findings (task 16, deferred)
+
+Read-only findings from the pinned SDK (`6649734181e019e242607db6569e344e70c6f59a`). Nothing here was run on hardware.
+
+| # | Finding | Source | Label |
+|---|---|---|---|
+| 1 | `MUSE_GADGET_BLE_HID` is described as HID over GATT (HOGP, service 0x1812) for a board with a touchscreen. It is a one-finger touchscreen, an absolute pointer or a relative pointer, chosen by the client's `hid_map`, on the same BLE connection as the companion app. It needs a bonded, encrypted link, so it turns on NimBLE's security manager with bonding and keeps bonds in NVS | `esp32/components/muse_gadget_ble/Kconfig` (help text of `MUSE_GADGET_BLE_HID`) | VERIFIED (source read) |
+| 2 | The report map has a Digitizer collection, Generic Desktop pointer and button collections, and a Consumer Control collection. The Consumer collection holds one 16-bit usage (range 0 to 0x3FF) and upstream drives it only for AC Back (0x224) and AC Home (0x223), from the app's `ui_input` `hid_key` request. The map has no Keyboard usage page (0x07). So there is no keyboard and no media-key feature upstream. The Consumer collection is a possible starting point for media keys, but a new caller of `mg_hid_key` would be firmware beyond upstream and was not tried | `esp32/components/muse_gadget_ble/mg_ui.c` (`mg_hid_report_map`, `mg_hid_key`), `mg_ui.h`, `protocols/UI.md` | VERIFIED (source read). Correction to the first reading "no consumer usage": a Consumer collection exists, but only for AC Back and AC Home |
+| 3 | The HID profile sets `CONFIG_BT_NIMBLE_MAX_BONDS=4`, an 8 KB NimBLE host task stack and `CONFIG_BT_NIMBLE_MAX_CCCDS=40`; its comment says a bonded phone keeps about 10 subscriptions. Upstream keeps at most 4 bonds | `esp32/devices/sdkconfig.muse-hid` | VERIFIED (source read) |
+| 4 | The StickS3 image defers BLE on a paired device (patch 0007, lazy BLE) because internal and DMA RAM are short. With BLE off at Link-up the `Beta` image showed internal 77K free and a 58K largest block (the owner's rounding: about 75 KB and 58 KB), DMA 69K/58K. The G0 reference with BLE on was internal 36-37K/20K, DMA 28-29K/20K | `patches/v2/0007-amusant-companion-lazy-ble.patch`, `docs/v2/companion-beta.md`, `docs/v2/gate-g1.md` section 4.2 | VERIFIED (log numbers); the gain is attributed to BLE off by inference |
+| 5 | A HID peripheral is connected to one host at a time | General BLE behavior, owner research | NOT VERIFIED here |
+| 6 | Xbox Series consoles do not accept Bluetooth keyboards, so IR is the better route there | External web source, owner research | NOT VERIFIED on hardware; not read by this change |
+| 7 | Whether a Chromecast or Google TV device wakes from a third-party BLE device is not assured; HDMI-CEC wake through the TV is the common path | External web source, owner research | NOT VERIFIED on hardware; not read by this change |
+
+Consequence: a HID mode would compete with the lazy-BLE memory decision (finding 4), could not reuse an upstream keyboard or media feature (finding 2), and would hold the BLE link that the companion app uses (finding 1). The task stays deferred.
+
 ## Expansion notes (G4 only)
 
-- BLE HID: candidate upstream offers `CONFIG_MUSE_GADGET_BLE_HID`/`MUSE_HID=1`; verify exact profile, controller support, pairing and coexistence memory; allow only approved presentation/media controls and explicit local mode. Do not implement arbitrary keystroke injection.
+- BLE HID (deferred 2026-12-23; see "BLE HID findings (task 16)"): candidate upstream offers `CONFIG_MUSE_GADGET_BLE_HID`/`MUSE_HID=1`; verify exact profile, controller support, pairing and coexistence memory; allow only approved presentation/media controls and explicit local mode. Do not implement arbitrary keystroke injection.
 - Grove: select one real sensor after owner provides hardware; verify power/pins/address and rail sharing, use upstream environmental sensor command if applicable. No generic blind scanning.
 - WASM: candidate apps API 1.3 / WAMR 2.4.5 (verify pin); existing `MUSE_WASM_APPS` excludes `HOMEHUB_BLE_COMMANDS` because registration can exceed 8 KB. App budget is dynamically capped at 2 MiB PSRAM, reserves 1 MiB, refuses below its minimum per upstream; docs report fonts/decoders add ~320 KB Flash but total StickS3 incremental size is unknown. Existing 8 MiB table lacks apps/files storage. Test feature-on compilation and temporary benign app (e.g. hello/timer) only if admission and resources permit; no persistent install promise, no repartitioning. Do not disable BLE features silently to fit. If native tools already solve the use case, keep WASM deferred.
 

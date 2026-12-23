@@ -1,6 +1,6 @@
 # Implementation Plan
 
-Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.md` before starting. Checkboxes show the state at 2026-12-23: tasks 1-7 and 10 are done (G1 PASS for transmit presets and Muse `ir.send`; RX learn is NOT CLOSED and is carried by follow-up task 20), tasks 8, 9 and 11-19 are deferred and not started, and the NEC learn follow-up (task 20) is pending. Requirement references are acceptance-criterion numbers from `requirements.md`.
+Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.md` before starting. Checkboxes show the state at 2026-12-23: tasks 1-7 and 10 are done (G1 PASS for transmit presets and Muse `ir.send`; RX learn is NOT CLOSED and is carried by follow-up task 20), tasks 9, 13, 14, 15 and 18 are CANCELLED (owner, 2026-12-23), tasks 8, 11, 12, 16, 17 and 19 are deferred and not started (8, 11 and 12 wait for the outcome of investigation task 22), and the NEC learn follow-up (task 20) is pending. Cancelled and deferred tasks keep their checkbox and text and carry a status line; see "Scope decision (owner, 2026-12-23)" below. Requirement references are acceptance-criterion numbers from `requirements.md`.
 
 **Execution policy:** Run tasks individually, in dependency order. Do not choose Run All across a gate. The gate tasks (3, 7, 12, 15, 19) require owner acceptance and independent review; a missing device, toolchain, measurement or authorization is BLOCKED/NOT RUN, not PASS. An owner may explicitly authorize continuing *offline implementation only* after an unavailable physical test; this is not hardware acceptance or permission to execute a later physical/external action. Stretch tasks 16–19 are optional and each needs separate scope approval. Within an approved scope, implement and test autonomously; do not ask about routine reversible coding choices.
 
@@ -20,6 +20,10 @@ Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.m
 - *Dependency change for this release:* task 10 depends on 6 (not 7).
 - *Reduced scope, as delivered (2026-12-23):* the release covers G1 IR plus companion parity. Task 7 became the combined gate, recorded in `docs/v2/gate-g1.md`: IR transmit of built-in presets and Muse `ir.send` PASS on hardware (tested on image `BetaRail-tx2` (commit `7238894`); evidence grade: the appliance reaction is OWNER-REPORTED and the log counters (`sent` 10 to 17, `send_failed` 0, rail released, no reset) are VERIFIED, as defined in `docs/v2/gate-g1.md` section 0. The merged PR #7 head (`BetaRail-tx3`, `279d264`) has offline verification only (host tests and build) and no hardware run), v1 companion parity PASS with partial items, and RX learn DEGRADED (hardware) and NOT CLOSED. Interval-decode NEC learning is a follow-up (task 20). The owner approved built-in, fixed, offline-generated long-frame transmit presets (requirements 4.8; `docs/v2/ir-tx-presets.md`).
 - *Repository state:* the G1 work is on `main`, merged through owner-opened pull requests. The agent never pushes or opens a PR.
+
+**Scope decision (owner, 2026-12-23), after the G1 release.** Recorded in `requirements.md` ("Owner decisions and release scope"). It supersedes the "DEFERRED until after this release" bullet above where the two differ. Nothing is deleted: a cancelled or deferred task keeps `- [ ]` and its text, and only its status line (and, where it named a cancelled task, its dependency line) changed.
+- *CANCELLED:* task 9 (two buttons give too little to play with, and a phone timer is better), task 13 (rules are left to Muse), task 14 (scenes are left to Muse, which can already call `ir.send` several times in sequence), task 15 (its G3 basis is cancelled) and task 18 (no use case).
+- *DEFERRED, decision pending:* tasks 8, 11 and 12 wait for the outcome of new investigation task 22; if the device cannot push events to Muse they will likely be cancelled. Task 16 (BLE HID) is deferred, with findings in `design.md`. Task 17 (one Grove sensor) is deferred; the owner is still deciding. Task 19 is deferred and depends on 16 and 17.
 
 ## G0 — Foundation (start here)
 
@@ -90,7 +94,7 @@ Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.m
 ## G2 — Motion, Jellii Life, timer and companion
 
 - [ ] 8. Port BMI270 adapter and implement motion service
-  - Status: DEFERRED, not started (owner scope decision 2026-12-15, kept and not deleted). Do not start without a new owner decision.
+  - Status: DEFERRED, decision pending (owner, 2026-12-23): waits for the outcome of task 22 (can the device push events to Muse?). If it cannot, this task will likely be cancelled. Not started; do not start without a new owner decision.
   - Dependencies: 7 (owner authorization for G2).
   - Inspect and reuse upstream `bmi270_device`, `imu_events` and `capabilities_registry` gates/dependencies; add StickS3 board registration with existing bus, verified address and axis/sign mapping. Resolve optional vendor component compatibility with ESP-IDF pin, no wholesale driver rewrite. Maintain feature-off dependency isolation and safe shared I2C/PMIC/audio behavior.
   - Implement bounded lazy-start/stop, timestamped six-axis snapshot, roll/pitch and stale status, reference-counted consumers, supported gesture events/cooldowns. Absolute compass heading is out of scope; step counter and wake gestures only if verified. Do not enable always-on IMU by default.
@@ -99,7 +103,7 @@ Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.m
   - _Requirements: 1.3, 2.2–2.6, 3.1–3.5, 7.1–7.6, 10.3_
 
 - [ ] 9. Add native Motion Lab, local timer and pet interactions
-  - Status: DEFERRED, not started (owner scope decision 2026-12-15, kept and not deleted). Do not start without a new owner decision.
+  - Status: CANCELLED (owner, 2026-12-23): two buttons give too little to play with, and a phone timer is better. Not started; the task text below is kept for the record.
   - Dependencies: 8, 5.
   - Extend existing Tools menu with level/sensor view, monotonic countdown timer and developer diagnostic view. Keep controls usable with two buttons and 135x240 display. Use existing app view and lock/cleanup contract. Add local idle pet reactions to approved gestures only; don't shadow pairing, active Muse states or error/captions.
   - Timer: start/pause/resume/cancel, 1–7200 s, one-shot visual expiry, optional safe audio fallback; documented reset/light sleep semantics. No automatic appliance actions from timer. Introduce narrow event dispatcher for only the local consumers needed; don't replace upstream registry or invent cloud event push.
@@ -117,16 +121,16 @@ Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.m
   - _Requirements: 1.2–1.4, 2.2–2.3, 5.5, 8.1–8.2, 8.5–8.6, 10.1–10.4_
 
 - [ ] 11. Expose bounded motion/timer capability to Muse
-  - Status: DEFERRED, not started (owner scope decision 2026-12-15, kept and not deleted). Do not start without a new owner decision.
-  - Dependencies: 8, 9, 10, 6.
+  - Status: DEFERRED, decision pending (owner, 2026-12-23): waits for the outcome of task 22. If the device cannot push events to Muse, this task will likely be cancelled; its timer commands also relied on cancelled task 9 and would need a new scope. Not started; do not start without a new owner decision.
+  - Dependencies: 8, 10, 6 (task 9 cancelled 2026-12-23).
   - Add `motion.read`, `timer.start`, `timer.status` only after owner opt-in and local service availability; reuse existing broker and Link async result contracts. Validate numeric/type/range, stale sensor state and timer busy; no continuous telemetry or arbitrary actuation. Keep serialized registration/guide within budget.
   - Host regression of all G1 paths plus new methods, unavailable features, reconnect/session changes, timer state and consent. Local build and resource report.
   - Deliverable: bounded native service adapters and command matrix.
   - _Requirements: 2.7, 3.1–3.5, 6.1–6.4, 6.6, 7.1, 8.3–8.4, 10.3_
 
 - [ ] 12. Checkpoint G2 — measured companion and motion beta
-  - Status: DEFERRED, not started (owner scope decision 2026-12-15, kept and not deleted). Do not start without a new owner decision.
-  - Dependencies: 8, 9, 10, 11.
+  - Status: DEFERRED, decision pending (owner, 2026-12-23): waits for the outcome of task 22 (it gates 8 and 11). If those are cancelled, this gate goes with them. Not started; do not start without a new owner decision.
+  - Dependencies: 8, 10, 11 (task 9 cancelled 2026-12-23).
   - Run integrated local build and host regression. Compare resource gate results, v1 patch feature parity, guide/registration, heap/PSRAM and soak. Prepare independent pre-flash review and obtain owner consent for actual firmware installation.
   - On real device, test six static orientations, known level (target <=3 degrees roll/pitch), 10 trials per enabled gesture (target >=9 detections, record false positives), step count only if enabled, sensor shutdown, shared bus with audio/power, offline timer/light sleep, gesture pet priority, Chinese/English captions and PTT/replies, original and new menu/exit, authorized Muse motion/timer calls, G1 IR regression.
   - Verify #661 only if supported and account/session allows; preserve limitations. Record power delta, 30 open/close and 10 reconnect/PTT cycles, actual lowest heap and failures; no mock substituted for hardware. Review patch removals and any functionality gaps with owner.
@@ -136,7 +140,7 @@ Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.m
 ## G3 — Composable local actions, rules and profiles
 
 - [ ] 13. Implement bounded profile/rule store and event-action execution
-  - Status: DEFERRED, not started (owner scope decision 2026-12-15, kept and not deleted). Do not start without a new owner decision.
+  - Status: CANCELLED (owner, 2026-12-23): rules are left to Muse. Not started; the task text below is kept for the record.
   - Dependencies: 12 (owner authorization for G3).
   - Add typed profiles (Companion/Home/Office/Developer), safe boot defaults and emergency local disable. Reuse broker/event dispatcher and versioned storage. Validate bounded trigger/conditions/actions, quotas, cooldown, permission, no recursion, no remote policy mutation. Introduce only initial rules: face-down pauses running timer, shake reacts with pet, deliberate button runs locally approved saved IR action. No gesture-triggered appliance activation by default.
   - Build minimal native configuration/confirmation UX: fixed presets or bounded selector, not a general scripting editor. Persist locally confirmed rules only, never apply physical actions on config load. Clear owner data on reset/unpair.
@@ -145,7 +149,7 @@ Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.m
   - _Requirements: 2.3–2.5, 3.1–3.5, 9.1–9.5, 10.1–10.3_
 
 - [ ] 14. Implement approved named scenes and optional Muse scene invocation
-  - Status: DEFERRED, not started (owner scope decision 2026-12-15, kept and not deleted). Do not start without a new owner decision.
+  - Status: CANCELLED (owner, 2026-12-23): scenes are left to Muse, which can already call `ir.send` several times in sequence. A device-guide sentence is a possible firmware follow-up (see `design.md`, "Muse composes scenes"). Not started; the task text below is kept for the record.
   - Dependencies: 13, 6.
   - Support locally approved bounded sequences (initial max 4 scenes, 4 actions each) and per-scene permission. Execute through broker sequentially with bounded deadline, stop on error, accurate partial completion and no blind retry. Add `scene.run` only if justified and explicitly enabled; optional proposal flow cannot change policy or persist without physical confirmation. No arbitrary scripting/remote rule creation.
   - Test partial completion, busy/expired/disconnected requests, deduplication, disabled features, profile mismatch and rejection paths. Check full registration/guide size, storage and signed app size.
@@ -153,7 +157,7 @@ Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.m
   - _Requirements: 2.7, 3.1–3.5, 6.3–6.4, 6.7, 9.3–9.6, 10.3_
 
 - [ ] 15. Checkpoint G3 — v2 beta acceptance and handoff
-  - Status: DEFERRED, not started (owner scope decision 2026-12-15, kept and not deleted). Do not start without a new owner decision.
+  - Status: CANCELLED (owner, 2026-12-23): its basis, the G3 tasks 13 and 14, is cancelled. Not started; the task text below is kept for the record.
   - Dependencies: 13, 14.
   - Run full local build/host matrix and prior regression suite. Verify actual resource budgets, feature flags, NVS integrity/owner wipe, signed binary/partition, permissions, no secrets, deterministic build docs and known limitations. Independent pre-flash review; request explicit flash consent if needed.
   - Owner-approved hardware test: offline local rules/profile switch, no unintended actuation, emergency disable, scene partial failure and actual Muse authorized invocation; verify companion/IR/IMU/timer regression, power/heap/registration stability. Document any blocked tests. Produce operator guide (two-button navigation, learn/send, local vs remote policy, how to disable/recover) and maintainers' architecture/patch guide.
@@ -165,29 +169,29 @@ Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.m
 These tasks are deliberately optional, not core-beta dependencies. Select only one at a time after G3 resource review; keep separate feature flags and use the same gate discipline. If the owner declines, leave unchecked and record DEFERRED in the gate report.
 
 - [ ] 16. Optional: BLE HID presentation/media controller feasibility
-  - Status: DEFERRED, optional, not started (needs separate owner approval).
-  - Dependencies: 15 and explicit opt-in for HID.
+  - Status: DEFERRED, optional (owner, 2026-12-23). Not started. Findings from reading the pinned SDK are in `design.md` ("BLE HID findings (task 16)"); revisit only on a new owner decision.
+  - Dependencies: 7 and explicit opt-in for HID (task 15 cancelled 2026-12-23; the G1 combined gate is the baseline).
   - Inspect upstream HID profile and coexistence constraints. Add explicit controller mode for approved presentation/media keys only, paired owner's computer; no arbitrary text/scripts or hidden injection. Evaluate connection lifecycle, heap/DMA, no accidental PTT, emergency exit and release all keys on exit. Optional tilt gesture only after owner confirms, with bounded repeat and no key leakage.
   - Host/local build first; physical pairing and input testing only with owner consent. Record actual supported combinations and disable if budget/compatibility fails.
   - _Requirements: 2.2–2.7, 3.1–3.5, 10.3–10.5, 11.1, 11.4_
 
 - [ ] 17. Optional: one Grove sensor feasibility
-  - Status: DEFERRED, optional, not started (needs separate owner approval).
-  - Dependencies: 15, actual owner-selected sensor and explicit opt-in.
+  - Status: DEFERRED, optional (owner, 2026-12-23): the owner is still deciding. Not started. Note: task 21 would use the Grove port as an IR output, so the two need one pin plan if both go ahead.
+  - Dependencies: 7, actual owner-selected sensor and explicit opt-in (task 15 cancelled 2026-12-23).
   - Verify electrical compatibility, address, GPIO9/10 or chosen safe interface, 5V direction and concurrent IR/rail behavior; implement only the selected sensor with bounded data age, existing `sensors.read` for environmental readings. No blind scanning, generic pin writes or new hardware purchase by agent.
   - Host/local build first; actual sensor read and power/heap test only with owner consent; document unavailable hardware and fail-closed behavior.
   - _Requirements: 2.2–2.7, 3.1–3.5, 10.3–10.5, 11.2, 11.4_
 
 - [ ] 18. Optional: temporary WASM app feasibility
-  - Status: DEFERRED, optional, not started (needs separate owner approval).
+  - Status: CANCELLED (owner, 2026-12-23): no use case. Not started; the task text below is kept for the record.
   - Dependencies: 15 and explicit opt-in for WASM.
   - Build separate feature configuration with upstream WAMR/app support and current 8 MiB partition table, check actual Kconfig incompatibilities, signed app/heap, app admission and registration length. Do not silently disable a working BLE feature. If feasible and separately authorized, test one benign temporary hello/timer app with supported API and permissions; verify cleanup and restart behavior. No persistent install/files claim, no repartitioning, no generated arbitrary physical-control app.
   - Record resource/UX tradeoff and GO/NO-GO; default core unaffected.
   - _Requirements: 1.3–1.4, 2.2–2.7, 3.1–3.5, 10.3–10.5, 11.3–11.4_
 
 - [ ] 19. Checkpoint G4 — optional experiment report
-  - Status: DEFERRED, optional, not started (needs separate owner approval).
-  - Dependencies: owner-approved subset of 16–18; do not require unapproved tasks.
+  - Status: DEFERRED, optional (owner, 2026-12-23): depends on tasks 16 and 17, which are deferred. Not started.
+  - Dependencies: owner-approved subset of 16-17 (task 18 cancelled 2026-12-23); do not require unapproved tasks.
   - Summarize feature-specific baseline vs delta, explicit configurations, risks, tests and independent review. Keep unsupported options disabled. Request owner decisions separately for inclusion in beta, external publishing, additional hardware/flash layout changes or other expansion. No automatic release.
   - _Requirements: 1.6, 2.1–2.7, 10.4–10.5, 11.1–11.4_
 
@@ -224,7 +228,9 @@ A task checkbox only means its defined work and evidence are complete; do not ma
 
 ## Task Dependency Graph
 
-Derived strictly from each task's "Dependencies:" line. **Every task executes serially, one at a time, in dependency order; there is no parallel execution** (all tasks share one SDK worktree, firmware resources and physical hardware). Each wave contains exactly one task. Wave order is a listing order only: task 20 follows task 7 because it needs 4, 5 and 7, and it does not wait for, or block, the deferred tasks 8, 9 and 11-19. Gate checkpoints 3, 7, 12, 15 and 19 require owner acceptance and independent review before any later wave starts. Tasks 16–19 are optional and each requires separate owner authorization; an unapproved optional task is skipped (recorded DEFERRED), not executed.
+Derived strictly from each task's "Dependencies:" line. **Every task executes serially, one at a time, in dependency order; there is no parallel execution** (all tasks share one SDK worktree, firmware resources and physical hardware). Each wave contains exactly one task. Wave order is a listing order only: task 20 follows task 7 because it needs 4, 5 and 7, and it does not wait for, or block, the deferred tasks 8, 11, 12, 16, 17 and 19. Gate checkpoints 3, 7, 12 and 19 require owner acceptance and independent review before any later wave starts (gate 15 is cancelled). Tasks 16 and 17 are optional and each requires separate owner authorization; an unapproved optional task is skipped (recorded DEFERRED), not executed.
+
+**Cancelled tasks (owner, 2026-12-23): 9, 13, 14, 15, 18.** They stay in this file with `- [ ]` and a status line, appear in the table as CANCELLED with no wave, and are left out of the JSON so that no tool schedules them. No remaining task depends on one of them: the dependency lines of 11, 12, 16, 17 and 19 were edited to drop them.
 
 | Wave | Task | Depends on | Kind |
 |------|------|------------|------|
@@ -236,18 +242,18 @@ Derived strictly from each task's "Dependencies:" line. **Every task executes se
 | 5 | 6 | 4, 5 | core |
 | 6 | 7 | 4, 5, 6 | owner-acceptance gate G1 |
 | 7 | 20 | 4, 5, 7 | follow-up, separate PR (pending); deferred tasks are not prerequisites |
-| 8 | 8 | 7 | core |
-| 9 | 9 | 8, 5 | core |
-| 10 | 10 | 7 (serial with 8 and 9 on the shared source tree) | core |
-| 11 | 11 | 8, 9, 10, 6 | core |
-| 12 | 12 | 8, 9, 10, 11 | owner-acceptance gate G2 |
-| 13 | 13 | 12 | core |
-| 14 | 14 | 13, 6 | core |
-| 15 | 15 | 13, 14 | owner-acceptance gate G3 |
-| 16 | 16 | 15 + explicit HID opt-in | optional, separately authorized |
-| 17 | 17 | 15 + owner-selected sensor + opt-in | optional, separately authorized |
-| 18 | 18 | 15 + WASM opt-in | optional, separately authorized |
-| 19 | 19 | owner-approved subset of 16–18 | optional; owner-acceptance gate G4 |
+| 8 | 8 | 7 | DEFERRED, decision pending task 22 |
+| none | 9 | 8, 5 | CANCELLED (owner, 2026-12-23) |
+| 9 | 10 | 7 (serial with 8 and 9 on the shared source tree) | core, done |
+| 10 | 11 | 8, 10, 6 | DEFERRED, decision pending task 22 |
+| 11 | 12 | 8, 10, 11 | owner-acceptance gate G2, DEFERRED, decision pending task 22 |
+| none | 13 | 12 | CANCELLED (owner, 2026-12-23) |
+| none | 14 | 13, 6 | CANCELLED (owner, 2026-12-23) |
+| none | 15 | 13, 14 | CANCELLED (owner, 2026-12-23); was gate G3 |
+| 12 | 16 | 7 + explicit HID opt-in | optional, DEFERRED, separately authorized |
+| 13 | 17 | 7 + owner-selected sensor + opt-in | optional, DEFERRED, separately authorized |
+| none | 18 | 15 + WASM opt-in | CANCELLED (owner, 2026-12-23) |
+| 14 | 19 | owner-approved subset of 16-17 | optional, DEFERRED; owner-acceptance gate G4 |
 
 ```json
 {
@@ -261,17 +267,12 @@ Derived strictly from each task's "Dependencies:" line. **Every task executes se
     { "id": 6, "tasks": ["7"] },
     { "id": 7, "tasks": ["20"] },
     { "id": 8, "tasks": ["8"] },
-    { "id": 9, "tasks": ["9"] },
-    { "id": 10, "tasks": ["10"] },
-    { "id": 11, "tasks": ["11"] },
-    { "id": 12, "tasks": ["12"] },
-    { "id": 13, "tasks": ["13"] },
-    { "id": 14, "tasks": ["14"] },
-    { "id": 15, "tasks": ["15"] },
-    { "id": 16, "tasks": ["16"] },
-    { "id": 17, "tasks": ["17"] },
-    { "id": 18, "tasks": ["18"] },
-    { "id": 19, "tasks": ["19"] }
+    { "id": 9, "tasks": ["10"] },
+    { "id": 10, "tasks": ["11"] },
+    { "id": 11, "tasks": ["12"] },
+    { "id": 12, "tasks": ["16"] },
+    { "id": 13, "tasks": ["17"] },
+    { "id": 14, "tasks": ["19"] }
   ]
 }
 ```

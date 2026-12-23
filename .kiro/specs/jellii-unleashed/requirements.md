@@ -4,7 +4,7 @@
 
 **Feature:** Jellii Unleashed — Amusant v2, an AI-augmented pocket multitool\
 **Target:** M5Stack StickS3 (K150), ESP32-S3, Muse-Amusant\
-**Spec revision:** 1.1 | 2026-12-23 | Requirements-first Feature Spec (1.0 of 2026-12-13, amended: see "Owner decisions and release scope")
+**Spec revision:** 1.2 | 2026-12-23 | Requirements-first Feature Spec (1.0 of 2026-12-13, amended: see "Owner decisions and release scope")
 
 Turn Jellii from a Muse voice endpoint into a useful offline multitool with an optional AI control plane. Preserve the working Muse companion experience. Reuse upstream Muse Gadget SDK mechanisms, provide one implementation of each hardware operation, and make local UI and authorized Muse requests share it. Prioritize a demonstrable IR vertical slice, then motion tools, the hedgehog, and bounded offline automation. Do not rebuild a phone app or compete on native live voice.
 
@@ -41,6 +41,23 @@ Recorded after the G1 checkpoint (no private data). The acceptance criteria belo
 - **Amendment A, owner-approved 2026-12-21: built-in long-frame transmit presets.** Criterion 4.8 (added below) allows built-in, fixed, offline-generated long-frame presets (for example a Hitachi AC344 air-conditioner frame). They can be sent only from the device menu or by an authorized Muse `ir.send` of a stored record (Muse permission default off). They are never remote-supplied waveforms, and nothing sweeps. This narrows the "air-conditioner state frames are stretch investigations" sentence of 4.2 for built-in presets only. Wording is kept consistent with `docs/v2/ir-tx-presets.md` section 5 and `AGENTS.md` invariant 5.
 - **G1 result against this spec** (`docs/v2/gate-g1.md`): transmit of built-in presets and Muse `ir.send` PASS on hardware (tested on image `BetaRail-tx2` (commit `7238894`); evidence grade: the appliance reaction is OWNER-REPORTED and the log counters (`sent` 10 to 17, `send_failed` 0, rail released, no reset) are VERIFIED, as defined in `docs/v2/gate-g1.md` section 0. The merged PR #7 head (`BetaRail-tx3`, `279d264`) has offline verification only (host tests and build) and no hardware run; see `docs/v2/ir-tx-presets.md` section 10); criterion 4.6 is **not met for learning**: the on-board receiver path is degraded (short end-of-mark pulses, so standard NEC learn fails on the tested unit), so three learn attempts and a learned-signal replay were not demonstrated. RX learn stays NOT CLOSED.
 - **Follow-up (pending, separate PR on another branch):** on-device NEC learning by decoding pulse intervals. Until it is merged and run on the device, learn stays NOT CLOSED.
+- **Scope decisions after the G1 release (owner, 2026-12-23).** They supersede the "Deferred, not started" bullet above where the two differ. Nothing was deleted from `tasks.md`; a cancelled or deferred task keeps its text and a status line. The reasons are the owner's, paraphrased.
+
+| Task | Decision | Reason |
+|---|---|---|
+| 9 Motion Lab, timer, pet | CANCELLED | Two buttons give too little to play with, and a phone timer is better. |
+| 13 Profiles and rules | CANCELLED | Rules are left to Muse. |
+| 14 Scenes | CANCELLED | Scenes are left to Muse. Muse can already call `ir.send` several times in sequence. |
+| 15 Gate G3 | CANCELLED | Its basis (13 and 14) is cancelled. |
+| 18 Temporary WASM app | CANCELLED | No use case. |
+| 8 BMI270 motion service | DEFERRED, decision pending | Waits for new task 22. If the device cannot push events to Muse, 8, 11 and 12 will likely be cancelled. |
+| 11 Motion and timer Muse commands | DEFERRED, decision pending | Same as task 8. |
+| 12 Gate G2 | DEFERRED, decision pending | Same as task 8; it gates 8 and 11. |
+| 16 BLE HID | DEFERRED | Findings are in the design ("BLE HID findings (task 16)"). |
+| 17 One Grove sensor | DEFERRED | The owner is still deciding. |
+| 19 Gate G4 | DEFERRED | Depends on 16 and 17. |
+
+  Requirements 7, 8.1-8.4 and 9, and the G2 and G3 parts of requirements 2, 5 and 6, describe a target that is now cancelled (tasks 9, 13, 14, 15) or deferred pending task 22 (tasks 8, 11, 12). Requirement 11.1 (BLE HID) and 11.2 (one Grove sensor) are deferred, and 11.3 (WASM) is cancelled. They stay as written for traceability and are not claims of planned work.
 
 Out of scope unless separately approved: hardware replacement, OTA rollout, repartitioning, permanent WASM installation, arbitrary remote shell/keyboard execution, continuous audio capture, public publishing, commercial claims, unapproved external integrations, server-side protocol bypasses, and replacement of the existing Muse voice path. No NFC/RFID/sub-GHz capabilities are implied. No external hardware purchase is required for G0–G3. IR is for the owner's authorized consumer appliances, not access-control systems. Do not scan or control third-party devices.
 
