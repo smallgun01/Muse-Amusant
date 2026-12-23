@@ -27,8 +27,8 @@ Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.m
 
 **Final scope decision (owner, 2026-12-23).** Recorded in `requirements.md` ("Owner decisions and release scope"). It supersedes the decisions above where they differ. Nothing is deleted: the text of every task is kept.
 - *New v2 goal:* **Muse's home-appliance IR bridge.** The StickS3 stays in one place and lets Muse control the owner's appliances over IR. The local UI is the setup, consent and fallback console: learning, Muse permission (default off), local confirmation, and menu send when offline. The Muse voice companion (task 10) stays. The owner's reasons, paraphrased: it is a personal hobby project; BLE or Wi-Fi control of smart devices is better done by the Muse phone app itself than by the ESP32; and the owner has few smart devices.
-- *CANCELLED:* tasks 8, 11 and 12. Task 22 found that the device cannot push events to Muse (`docs/v2/muse-device-events.md`), and the StickS3 stays stationary under the new goal, so motion sensing has little use.
-- *OUT OF v2 SCOPE:* tasks 16 (BLE HID), 17 (Grove sensor) and 19 (G4 report). The v2 scope is frozen here; the owner said that later ideas go into a v3. These three tasks are marked `- [ ]*` so that batch queueing skips them. (This is the orchestrator's reading of the owner's "stop here, open v3 after" and is to be confirmed with the owner.)
+- *CANCELLED:* tasks 8, 11 and 12. Task 22 found no supported device-to-Muse event path in the pinned SDK (`6649734`) and the v2 configuration (the Muse server side is UNVERIFIED) (`docs/v2/muse-device-events.md`), and the StickS3 stays stationary under the new goal, so motion sensing has little use.
+- *OUT OF v2 SCOPE:* tasks 16 (BLE HID), 17 (Grove sensor) and 19 (G4 report). The v2 scope is frozen here; the owner said that later ideas go into a v3. These three tasks are marked `- [ ]*` so that batch queueing skips them. The owner confirmed on 2026-12-23 that tasks 16, 17 and 19 are out of v2 scope and frozen ("stop here, open v3 after").
 - *REMAINING v2 WORK:* tasks 20, 23, 21 and 24, in file order.
 - *DONE:* task 22 (its done-when, the owner's decision for tasks 8, 11 and 12, is met).
 
@@ -149,7 +149,7 @@ Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.m
   - _Requirements: 4.7, 4.8, 4.9-4.13 (the receiver for 4.13(b): 4.14, 4.15)_
 
 - [x] 22. Investigation: can the device push events to Muse?
-  - Status: DONE (owner decisions 2026-12-23: 8, 11 and 12 cancelled). The document is `docs/v2/muse-device-events.md`.
+  - Status: DONE (owner decisions 2026-12-23: 8, 11 and 12 cancelled). The document is `docs/v2/muse-device-events.md`. Finding: no supported device-to-Muse event path in the pinned SDK (`6649734`) and the v2 configuration; the Muse server side is UNVERIFIED.
   - Dependencies: 6, 7 (the Muse command adapter and the combined gate record). No cancelled or out-of-scope task is a prerequisite.
   - Question: in the pinned SDK and protocol, can a gadget send an unsolicited event that Muse (the agent or the server) receives and can act on, for example "picked up" making Muse offer to turn the TV on? Or is the gadget only called through `commands_v2`, with Muse always the caller?
   - Pointers (starting points, not findings): `protocols/DEVICE.md` describes a `capabilities.devices[].events` field in `device.guide` (its text says that describing events does not read sensors or operate hardware); the talk key starts a conversation; `esp32/main/noise_control.cpp` (the Link and Noise control code, `build_register_json`, `noise_ctrl_send_command_result`, `noise_ctrl_req_open`); the other files under `protocols/`; `esp32/AGENTS.md` (Adding a command).
@@ -174,10 +174,10 @@ Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.m
 
 ## G2 — Motion, Jellii Life, timer and companion
 
-> Status 2026-12-23: task 10 is done. Tasks 8, 9, 11 and 12 are CANCELLED (owner; 8, 11 and 12 after task 22 found that the device cannot push events to Muse). The text below is kept as history.
+> Status 2026-12-23: task 10 is done. Tasks 8, 9, 11 and 12 are CANCELLED (owner; 8, 11 and 12 after task 22 found no supported device-to-Muse event path in the pinned SDK (`6649734`) and the v2 configuration (the Muse server side is UNVERIFIED)). The text below is kept as history.
 
 - [ ]* 8. Port BMI270 adapter and implement motion service
-  - Status: CANCELLED (owner, 2026-12-23): task 22 found that the device cannot push events to Muse (`docs/v2/muse-device-events.md`), and under the new goal (Muse's home-appliance IR bridge) the StickS3 stays stationary, so motion sensing has little use. Not started; the task text below is kept for the record.
+  - Status: CANCELLED (owner, 2026-12-23): task 22 found no supported device-to-Muse event path in the pinned SDK (`6649734`) and the v2 configuration (the Muse server side is UNVERIFIED) (`docs/v2/muse-device-events.md`), and under the new goal (Muse's home-appliance IR bridge) the StickS3 stays stationary, so motion sensing has little use. Not started; the task text below is kept for the record.
   - Dependencies: 7 (owner authorization for G2), 22 (the decision gate; done, and the owner decided to cancel; tasks 11 and 12 follow through 8).
   - Inspect and reuse upstream `bmi270_device`, `imu_events` and `capabilities_registry` gates/dependencies; add StickS3 board registration with existing bus, verified address and axis/sign mapping. Resolve optional vendor component compatibility with ESP-IDF pin, no wholesale driver rewrite. Maintain feature-off dependency isolation and safe shared I2C/PMIC/audio behavior.
   - Implement bounded lazy-start/stop, timestamped six-axis snapshot, roll/pitch and stale status, reference-counted consumers, supported gesture events/cooldowns. Absolute compass heading is out of scope; step counter and wake gestures only if verified. Do not enable always-on IMU by default.
@@ -204,7 +204,7 @@ Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.m
   - _Requirements: 1.2–1.4, 2.2–2.3, 5.5, 8.1–8.2, 8.5–8.6, 10.1–10.4_
 
 - [ ]* 11. Expose bounded motion/timer capability to Muse
-  - Status: CANCELLED (owner, 2026-12-23): task 22 found that the device cannot push events to Muse (`docs/v2/muse-device-events.md`), and the StickS3 stays stationary under the new goal. Its timer commands also relied on cancelled task 9. Not started; the task text below is kept for the record.
+  - Status: CANCELLED (owner, 2026-12-23): task 22 found no supported device-to-Muse event path in the pinned SDK (`6649734`) and the v2 configuration (the Muse server side is UNVERIFIED) (`docs/v2/muse-device-events.md`), and the StickS3 stays stationary under the new goal. Its timer commands also relied on cancelled task 9. Not started; the task text below is kept for the record.
   - Dependencies: 8, 10, 6 (task 9 cancelled 2026-12-23).
   - Add `motion.read`, `timer.start`, `timer.status` only after owner opt-in and local service availability; reuse existing broker and Link async result contracts. Validate numeric/type/range, stale sensor state and timer busy; no continuous telemetry or arbitrary actuation. Keep serialized registration/guide within budget.
   - Host regression of all G1 paths plus new methods, unavailable features, reconnect/session changes, timer state and consent. Local build and resource report.
@@ -212,7 +212,7 @@ Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.m
   - _Requirements: 2.7, 3.1–3.5, 6.1–6.4, 6.6, 7.1, 8.3–8.4, 10.3_
 
 - [ ]* 12. Checkpoint G2 — measured companion and motion beta
-  - Status: CANCELLED (owner, 2026-12-23): its basis, tasks 8 and 11, is cancelled (task 22 found that the device cannot push events to Muse, and the StickS3 stays stationary under the new goal). Not started; the task text below is kept for the record.
+  - Status: CANCELLED (owner, 2026-12-23): its basis, tasks 8 and 11, is cancelled (task 22 found no supported device-to-Muse event path in the pinned SDK (`6649734`) and the v2 configuration (the Muse server side is UNVERIFIED), and the StickS3 stays stationary under the new goal). Not started; the task text below is kept for the record.
   - Dependencies: 8, 10, 11 (task 9 cancelled 2026-12-23).
   - Run integrated local build and host regression. Compare resource gate results, v1 patch feature parity, guide/registration, heap/PSRAM and soak. Prepare independent pre-flash review and obtain owner consent for actual firmware installation.
   - On real device, test six static orientations, known level (target <=3 degrees roll/pitch), 10 trials per enabled gesture (target >=9 detections, record false positives), step count only if enabled, sensor shutdown, shared bus with audio/power, offline timer/light sleep, gesture pet priority, Chinese/English captions and PTT/replies, original and new menu/exit, authorized Muse motion/timer calls, G1 IR regression.
@@ -251,19 +251,19 @@ Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.m
 
 ## G4 — Optional expansion (DO NOT start without separate owner approval)
 
-> Status 2026-12-23: task 18 (WASM) is CANCELLED. Tasks 16, 17 and 19 are OUT OF v2 SCOPE (owner 2026-12-23: v2 scope frozen; candidates for a future v3).
+> Status 2026-12-23: task 18 (WASM) is CANCELLED. Tasks 16, 17 and 19 are OUT OF v2 SCOPE (owner, confirmed 2026-12-23; v2 scope frozen; candidate for v3).
 
 These tasks were deliberately optional, not core-beta dependencies. HISTORY: they were to be selected one at a time after G3 resource review, with separate feature flags and the same gate discipline. They are now out of v2 scope and are not executed; a future v3 may take them up with a new owner decision.
 
 - [ ]* 16. Optional: BLE HID presentation/media controller feasibility
-  - Status: OUT OF v2 SCOPE (owner 2026-12-23: v2 scope frozen; candidate for a future v3). Not started. Findings from reading the pinned SDK are in `design.md` ("BLE HID findings (task 16)"); revisit only on a new owner decision.
+  - Status: OUT OF v2 SCOPE (owner, confirmed 2026-12-23; v2 scope frozen; candidate for v3). Not started. Findings from reading the pinned SDK are in `design.md` ("BLE HID findings (task 16)"); revisit only on a new owner decision.
   - Dependencies: 7 and explicit opt-in for HID (task 15 cancelled 2026-12-23; the G1 combined gate is the baseline).
   - Inspect upstream HID profile and coexistence constraints. Add explicit controller mode for approved presentation/media keys only, paired owner's computer; no arbitrary text/scripts or hidden injection. Evaluate connection lifecycle, heap/DMA, no accidental PTT, emergency exit and release all keys on exit. Optional tilt gesture only after owner confirms, with bounded repeat and no key leakage.
   - Host/local build first; physical pairing and input testing only with owner consent. Record actual supported combinations and disable if budget/compatibility fails.
   - _Requirements: 2.2–2.7, 3.1–3.5, 10.3–10.5, 11.1, 11.4_
 
 - [ ]* 17. Optional: one Grove sensor feasibility
-  - Status: OUT OF v2 SCOPE (owner 2026-12-23: v2 scope frozen; candidate for a future v3). Not started. Note: tasks 21 and 23 use both Grove signal pins (G9 as the external emitter output, G10 as the external receiver input; `design.md` sections 8.3 and 10), so this task conflicts with them and would need a new pin plan.
+  - Status: OUT OF v2 SCOPE (owner, confirmed 2026-12-23; v2 scope frozen; candidate for v3). Not started. Note: tasks 21 and 23 use both Grove signal pins (G9 as the external emitter output, G10 as the external receiver input; `design.md` sections 8.3 and 10), so this task conflicts with them and would need a new pin plan.
   - Dependencies: 7, actual owner-selected sensor and explicit opt-in (task 15 cancelled 2026-12-23).
   - Verify electrical compatibility, address, GPIO9/10 or chosen safe interface, 5V direction and concurrent IR/rail behavior; implement only the selected sensor with bounded data age, existing `sensors.read` for environmental readings. No blind scanning, generic pin writes or new hardware purchase by agent.
   - Host/local build first; actual sensor read and power/heap test only with owner consent; document unavailable hardware and fail-closed behavior.
@@ -277,7 +277,7 @@ These tasks were deliberately optional, not core-beta dependencies. HISTORY: the
   - _Requirements: 1.3–1.4, 2.2–2.7, 3.1–3.5, 10.3–10.5, 11.3–11.4_
 
 - [ ]* 19. Checkpoint G4 — optional experiment report
-  - Status: OUT OF v2 SCOPE (owner 2026-12-23: v2 scope frozen; candidate for a future v3): depends on tasks 16 and 17, which are out of v2 scope. Not started.
+  - Status: OUT OF v2 SCOPE (owner, confirmed 2026-12-23; v2 scope frozen; candidate for v3): depends on tasks 16 and 17, which are out of v2 scope. Not started.
   - Dependencies: owner-approved subset of 16-17 (task 18 cancelled 2026-12-23); do not require unapproved tasks.
   - Summarize feature-specific baseline vs delta, explicit configurations, risks, tests and independent review. Keep unsupported options disabled. Request owner decisions separately for inclusion in beta, external publishing, additional hardware/flash layout changes or other expansion. No automatic release.
   - _Requirements: 1.6, 2.1–2.7, 10.4–10.5, 11.1–11.4_
@@ -328,10 +328,10 @@ Derived strictly from each task's "Dependencies:" line. **Every task executes se
 | 17 | 13 | 12 | CANCELLED (owner, 2026-12-23) |
 | 18 | 14 | 13, 6 | CANCELLED (owner, 2026-12-23) |
 | 19 | 15 | 13, 14 | CANCELLED (owner, 2026-12-23); was gate G3 |
-| 20 | 16 | 7 + explicit HID opt-in | OUT OF v2 SCOPE (owner, 2026-12-23); candidate for a future v3 |
-| 21 | 17 | 7 + owner-selected sensor + opt-in | OUT OF v2 SCOPE (owner, 2026-12-23); candidate for a future v3 |
+| 20 | 16 | 7 + explicit HID opt-in | OUT OF v2 SCOPE (owner, confirmed 2026-12-23; v2 scope frozen; candidate for v3) |
+| 21 | 17 | 7 + owner-selected sensor + opt-in | OUT OF v2 SCOPE (owner, confirmed 2026-12-23; v2 scope frozen; candidate for v3) |
 | 22 | 18 | 15 + WASM opt-in | CANCELLED (owner, 2026-12-23) |
-| 23 | 19 | owner-approved subset of 16-17 | OUT OF v2 SCOPE (owner, 2026-12-23); was owner-acceptance gate G4 |
+| 23 | 19 | owner-approved subset of 16-17 | OUT OF v2 SCOPE (owner, confirmed 2026-12-23; v2 scope frozen; candidate for v3); was owner-acceptance gate G4 |
 
 ```json
 {

@@ -30,7 +30,7 @@ This is a staged spec, not permission to execute every stage. Start with Foundat
 |---|---|---|
 | G0 Foundation | P0 | Reproducible pinned build, rollback plan, resource/feature audit, common seams |
 | G1 IR vertical slice | P0 | Learn NEC, save/reload, local TX, native UI, authorized Muse list/send using same driver |
-| G2 Motion and companion | P0/P1 | BMI270, level/gesture tools, local hedgehog reactions, native timer, preserved Muse companion. Status 2026-12-23: companion done (task 10); native timer CANCELLED (task 9); BMI270 tools CANCELLED (tasks 8, 11, 12; task 22 found that the device cannot push events to Muse) |
+| G2 Motion and companion | P0/P1 | BMI270, level/gesture tools, local hedgehog reactions, native timer, preserved Muse companion. Status 2026-12-23: companion done (task 10); native timer CANCELLED (task 9); BMI270 tools CANCELLED (tasks 8, 11, 12; task 22 found no supported device-to-Muse event path in the pinned SDK (`6649734`) and the v2 configuration (the Muse server side is UNVERIFIED)) |
 | G3 Actions and profiles | P1 | CANCELLED 2026-12-23 (owner; tasks 13, 14, 15). Original outcome: bounded local rules, profile-aware dispatch, simple scenes; no arbitrary code |
 | G4 Expansion | P2, separately authorized | BLE HID, one Grove sensor, temporary WASM feasibility; not release blockers. Status 2026-12-23: HID, the sensor and the G4 report are OUT OF v2 SCOPE (tasks 16, 17, 19; candidates for a future v3); WASM CANCELLED (task 18) |
 
@@ -52,12 +52,12 @@ Recorded after the G1 checkpoint (no private data). The acceptance criteria belo
 | 14 Scenes | CANCELLED | Scenes are left to Muse. Muse can already call `ir.send` several times in sequence. |
 | 15 Gate G3 | CANCELLED | Its basis (13 and 14) is cancelled. |
 | 18 Temporary WASM app | CANCELLED | No use case. |
-| 8 BMI270 motion service | CANCELLED (owner, 2026-12-23, after task 22) | Task 22 found that the device cannot push events to Muse, and the StickS3 stays stationary under the new goal, so motion sensing has little use. (Before task 22 the decision was pending.) |
+| 8 BMI270 motion service | CANCELLED (owner, 2026-12-23, after task 22) | Task 22 found no supported device-to-Muse event path in the pinned SDK (`6649734`) and the v2 configuration (the Muse server side is UNVERIFIED), and the StickS3 stays stationary under the new goal, so motion sensing has little use. (Before task 22 the decision was pending.) |
 | 11 Motion and timer Muse commands | CANCELLED (owner, 2026-12-23, after task 22) | Same as task 8. |
 | 12 Gate G2 | CANCELLED (owner, 2026-12-23, after task 22) | Same as task 8; it gated 8 and 11. |
-| 16 BLE HID | OUT OF v2 SCOPE (owner, 2026-12-23) | v2 scope is frozen; candidate for a future v3. Findings are in the design ("BLE HID findings (task 16)"). |
-| 17 One Grove sensor | OUT OF v2 SCOPE (owner, 2026-12-23) | v2 scope is frozen; candidate for a future v3. |
-| 19 Gate G4 | OUT OF v2 SCOPE (owner, 2026-12-23) | Depends on 16 and 17. |
+| 16 BLE HID | OUT OF v2 SCOPE (owner, confirmed 2026-12-23; v2 scope frozen; candidate for v3) | Findings are in the design ("BLE HID findings (task 16)"). |
+| 17 One Grove sensor | OUT OF v2 SCOPE (owner, confirmed 2026-12-23; v2 scope frozen; candidate for v3) | Out of the frozen v2 scope. |
+| 19 Gate G4 | OUT OF v2 SCOPE (owner, confirmed 2026-12-23; v2 scope frozen; candidate for v3) | Depends on 16 and 17. |
 | 22 Device-events investigation | DONE (owner, 2026-12-23) | The owner's decisions for 8, 11 and 12 are recorded in this table. |
 
   Requirements 7, 8.1-8.4 and 9, and the G2 and G3 parts of requirements 2, 5 and 6, describe a target that is now cancelled (tasks 8, 9, 11, 12, 13, 14, 15). Requirement 11.1 (BLE HID) and 11.2 (one Grove sensor) are out of v2 scope, and 11.3 (WASM) is cancelled. They stay as written for traceability and are not claims of planned work.
@@ -67,8 +67,8 @@ Recorded after the G1 checkpoint (no private data). The acceptance criteria belo
 - **New task 22 (owner, 2026-12-23): investigation, can the device push events to Muse?** Requirement 12 (a stub). It asks whether a gadget can send an unsolicited event that Muse receives and can act on, for example "picked up" making Muse offer to turn the TV on. Its answer decided tasks 8, 11 and 12. (HISTORY: when the task was added, only the stub was written; the investigation document, `docs/v2/muse-device-events.md`, came later and the task is now done.)
 - **New v2 goal, final scope and task 22 closed (owner decisions, 2026-12-23).**
   - *Goal:* **Muse's home-appliance IR bridge.** The StickS3 stays in one place and lets Muse control the owner's appliances over IR. The local UI is the setup, consent and fallback console: learning, Muse permission (default off), local confirmation, and menu send when offline. The Muse voice companion (task 10) stays. The owner's reasons, paraphrased: it is a personal hobby project; BLE or Wi-Fi control of smart devices is better done by the Muse phone app itself than by the ESP32; and the owner has few smart devices. This replaces "an offline multitool with an optional AI control plane" (the original goal of 2026-12-13, kept in the Introduction as history).
-  - *Cancelled:* tasks 8, 11 and 12 (see the table above). Task 22 found that the device cannot push events to Muse (`docs/v2/muse-device-events.md`), and the StickS3 stays stationary under the new goal.
-  - *v2 scope is frozen here.* The owner said: "later ideas go into a v3." The v2 work that remains is tasks 20, 23, 21 and 24 (IR, owner bench sessions). Tasks 16, 17 and 19 are OUT OF v2 SCOPE and are candidates for a future v3 (this is the orchestrator's reading of the owner's instruction and is to be confirmed with the owner).
+  - *Cancelled:* tasks 8, 11 and 12 (see the table above). Task 22 found no supported device-to-Muse event path in the pinned SDK (`6649734`) and the v2 configuration (the Muse server side is UNVERIFIED) (`docs/v2/muse-device-events.md`), and the StickS3 stays stationary under the new goal.
+  - *v2 scope is frozen here.* The owner said: "later ideas go into a v3." The v2 work that remains is tasks 20, 23, 21 and 24 (IR, owner bench sessions). Tasks 16, 17 and 19 are OUT OF v2 SCOPE and are candidates for a future v3. The owner confirmed on 2026-12-23 that tasks 16, 17 and 19 are out of v2 scope and frozen.
   - *Task 22 is done:* its done-when, the owner's decision for tasks 8, 11 and 12, is met.
   - *v3 candidates (a note, not requirements; no acceptance criteria):*
     - BLE HID: presentation and media keys (task 16, with findings in `design.md`).
@@ -199,7 +199,7 @@ Out of scope unless separately approved: hardware replacement, OTA rollout, repa
 
 **User Story:** As the owner, I want to use Jellii as a level, motion sensor and gesture controller.
 
-> Status 2026-12-23: CANCELLED (owner; tasks 8, 11, 12, after task 22 found that the device cannot push events to Muse). The criteria below stay as written for traceability and are not planned work.
+> Status 2026-12-23: CANCELLED (owner; tasks 8, 11, 12, after task 22 found no supported device-to-Muse event path in the pinned SDK (`6649734`) and the v2 configuration (the Muse server side is UNVERIFIED)). The criteria below stay as written for traceability and are not planned work.
 
 #### Acceptance Criteria
 
@@ -269,7 +269,7 @@ Out of scope unless separately approved: hardware replacement, OTA rollout, repa
 
 This is a stub. It asks a question and does not describe a feature to build.
 
-Finding: see `docs/v2/muse-device-events.md`. Owner decisions recorded 2026-12-23: tasks 8, 11 and 12 are cancelled.
+Finding: see `docs/v2/muse-device-events.md`. No supported device-to-Muse event path was found in the pinned SDK and the v2 configuration (VERIFIED for those; the Muse server side is UNVERIFIED). Owner decisions recorded 2026-12-23: tasks 8, 11 and 12 are cancelled.
 
 #### Acceptance Criteria
 
