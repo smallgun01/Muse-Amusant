@@ -31,7 +31,7 @@ v2 work ("Jellii Unleashed", experimental, in progress). Details and evidence:
    (`CONFIG_AMUSANT_IR_RAIL_ALLOWED` stays `n`) and is released on every path (success, error, timeout, cancel).
    A release that fails keeps the claim (the rail may still be on), latches the rail fault (no new claim until reboot) and
    is retried; the claim is dropped only after the boost is confirmed off (`tests/v2/board_rail_test.c`).
-   (The board lock and the rail code arrive in PR 2: `amusant_ir_esp.c` and seam 0002. Only the `BetaRail` variant (PR 4)
+   (The board lock and the rail code are in `amusant_ir_esp.c` and seam 0002 (PR 2). Only the `BetaRail` variant (PR 4)
    sets the switch, as the second gate-session image; no other variant allows the rail, `Beta` included.
    `v2_tools.py check_config` rejects `CONFIG_AMUSANT_IR_RAIL_ALLOWED=y` in every declared variant whose overlay set does not
    itself turn it on: in a variant whose overlay turns `CONFIG_AMUSANT_IR` on, also through the must-stay-off list it derives

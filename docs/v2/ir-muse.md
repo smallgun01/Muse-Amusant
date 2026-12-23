@@ -1,4 +1,5 @@
 # Jellii Unleashed (Amusant v2): Muse IR commands `ir.list` / `ir.send` (task 6)
+> **Historical record** (state when this part of the PR stack was written, 2026-12-15 to 2026-12-19). Statements below that hardware was not run, that transmit or receive was untested, or that a document arrives in a later PR describe that state. Current status: [`gate-g1.md`](gate-g1.md); transmit presets and their hardware results: [`ir-tx-presets.md`](ir-tx-presets.md).
 > **Status of this document in the PR stack (PR 3).** Design, host-test and build evidence for task 6 (sections 6 and 7 are the combined-tree results of 2026-12-15 and are historical; the build SHA-256 in section 7 is of that combined-tree `IrMuse` build. Section 9 records the independent builds and tests of this PR's own tree, restacked on `main`). On hardware (owner-run, combined-tree `BetaRail` image, `gate-g1.md` section 4.5): `ir.list` with the Muse switch off, with it on and an empty list, and an `ir.send` of an unknown id were VERIFIED in the logs; Muse's spoken or written answers are OWNER-REPORTED. `ir.send` of a real stored record is NOT RUN (**IR receive is BLOCKED (hardware)**, so no record could be learned) and IR transmit is untested on hardware. Muse replies are silent pacing on this board by upstream design unless ElevenLabs is provisioned (PR 4).
 
 Task 6 of `.kiro/specs/jellii-unleashed/tasks.md` (requirements 2.7, 3.1,
@@ -6,7 +7,7 @@ Task 6 of `.kiro/specs/jellii-unleashed/tasks.md` (requirements 2.7, 3.1,
 Author: Kiro implementation session; **not an independent review**. No device
 was touched (no serial port, esptool or flash); nothing was pushed. Related:
 [`ir-service.md`](ir-service.md), [`ir-store-ui.md`](ir-store-ui.md),
-`gate-g1.md` (`gate-g1.md`, added in a later PR) (hardware parts NOT RUN).
+[`gate-g1.md`](gate-g1.md) (hardware: its sections 4.5 and 4.7; the status line above is the state when this document was written).
 
 ## 1. Seams (patch 0006, SHA-256 of the LF form in `config/v2/sources.json`)
 

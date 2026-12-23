@@ -1,9 +1,10 @@
 # Task 10: v1 companion patches on the candidate, and the Beta build
-> **Status of this document in the PR stack (PR 4).** Port notes and host-test evidence for task 10. Sections 1 to 6 were written on the combined tree (its `Beta` and `BetaRail` images and their numbers are HISTORICAL and from a different tree; the gate record with their app SHA-256 values arrives in PR 5). Independent builds of this PR's own tree are recorded in the dated section at the end. Hardware (owner-run Session A, `gate-g1.md` sections 4.1 to 4.4): see the PR 4 description for the verified, owner-reported and not-run items. The lazy-BLE heap A/B, ElevenLabs on hardware and an IR send are NOT RUN; **IR receive is BLOCKED (hardware)**.
+> **Historical record** (state when this part of the PR stack was written, 2026-12-15 to 2026-12-19). Statements below that hardware was not run, that transmit or receive was untested, or that a document arrives in a later PR describe that state. Current status: [`gate-g1.md`](gate-g1.md); transmit presets and their hardware results: [`ir-tx-presets.md`](ir-tx-presets.md).
+> **Status of this document in the PR stack (PR 4).** Port notes and host-test evidence for task 10. Sections 1 to 6 were written on the combined tree (its `Beta` and `BetaRail` images and their numbers are HISTORICAL and from a different tree; the gate record with their app SHA-256 values is [`gate-g1.md`](gate-g1.md) section 3, merged in PR 5). Independent builds of this PR's own tree are recorded in the dated section at the end. Hardware (owner-run Session A, `gate-g1.md` sections 4.1 to 4.4): see the PR 4 description for the verified, owner-reported and not-run items. The lazy-BLE heap A/B, ElevenLabs on hardware and an IR send are NOT RUN; **IR receive is BLOCKED (hardware)**.
 
 Candidate `66497341`, ESP-IDF v6.0.3. Evidence labels (VERIFIED, INFERRED, UNRESOLVED, NOT RUN) are used only for
 hardware and measurement claims. Nothing here is independently reviewed, and no device was touched.
-Task 7 was skipped for this release: its work is merged into the combined gate (`gate-g1.md` (`gate-g1.md`, added in a later PR)).
+Task 7 was skipped for this release: its work is merged into the combined gate ([`gate-g1.md`](gate-g1.md)).
 
 ## 1. Result
 
@@ -125,7 +126,7 @@ store 3,772, Tools 204,264, board rail 108; 0 failures); without the cache `amus
 `compile_check.py`: PASS against the BetaRail build tree (compile only; it covers the PR 2 and PR 3 sources and seam files, not the companion
 patches, which the full builds compiled and linked).
 Not run: any hardware test of this tree, the lazy-BLE heap A/B, ElevenLabs with a key, an IR transmit or receive. **IR receive is BLOCKED by hardware**
-on the owner's unit (isolation probe, gate record in PR 5); transmit has never been exercised on hardware.
+on the owner's unit (isolation probe, [`gate-g1.md`](gate-g1.md) section 4.6); at the time of this tree transmit had not been exercised on hardware (it was later: [`gate-g1.md`](gate-g1.md) section 4.7).
 
 ## 8. BetaRail: purpose, limits and safety contract
 - Purpose: a second session image that allows the IR service to switch EXT_5V on for a learn or a send, so future TX presets can be tried. It is `Beta` plus one line (`config/sdkconfig.muse-amusant-v2-rail`).

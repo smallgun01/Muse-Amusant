@@ -1,4 +1,5 @@
 # Jellii Unleashed (Amusant v2): task 2 build baseline
+> **Historical record** (state of 2026-12-13 to 2026-12-14, checkpoint G0, before the G1 work was merged to `main`). Current status: [`gate-g1.md`](gate-g1.md); rules: [`AGENTS.md`](../../AGENTS.md).
 
 Task 2 of `.kiro/specs/jellii-unleashed/tasks.md`: deterministic v2
 preparation, feature flags and diagnostic baseline. Recorded 2026-12-13
@@ -93,8 +94,8 @@ One canonical strategy: **source overlay plus an ordered seam patch series**.
 | `AMUSANT` | n | `MUSE_BOARD_M5STACK_STICKS3` | Master switch; compiles nothing by itself |
 | `AMUSANT_DIAG` | n | `AMUSANT` | Adds the wired console word `amusant.diag` (section 6) |
 
-Neither selects any other symbol. Later tasks add `AMUSANT_TOOLS` (selects
-`MUSE_APP_VIEW`, ADR-5), IR and motion gates when they have code.
+Neither selects any other symbol. Later tasks added the IR gates and `AMUSANT_TOOLS`. As merged, `AMUSANT_TOOLS` does not
+select `MUSE_APP_VIEW` ([`ir-store-ui.md`](ir-store-ui.md) section on the menu). The motion gates are deferred and do not exist yet.
 
 Configuration guards checked after every build by
 `v2_tools.py check-config` (fails the build on violation):

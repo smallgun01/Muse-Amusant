@@ -1,4 +1,5 @@
 # Jellii Unleashed (Amusant v2): phase B1, backup and Diag flash preparation
+> **Historical record** (state of 2026-12-13 to 2026-12-14, checkpoint G0, before the G1 work was merged to `main`). Current status: [`gate-g1.md`](gate-g1.md); rules: [`AGENTS.md`](../../AGENTS.md).
 
 Task 3 (Checkpoint G0), phase B1. Recorded 2026-12-13 from 22:20 to 22:27
 (sections 1-3) and, second attempt, 22:35 to 22:49 (sections 4-8)

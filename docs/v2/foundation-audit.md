@@ -1,4 +1,5 @@
 # Jellii Unleashed (Amusant v2): G0 foundation audit
+> **Historical record** (state of 2026-12-13 to 2026-12-14, checkpoint G0, before the G1 work was merged to `main`). Current status: [`gate-g1.md`](gate-g1.md); rules: [`AGENTS.md`](../../AGENTS.md).
 
 Task 1 of the Jellii Unleashed spec (`.kiro/specs/jellii-unleashed/`).
 Audit date: 2026-12-13 (workstation clock). Author: Kiro implementation
