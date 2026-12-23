@@ -12,9 +12,19 @@
 | Line numbers | SDK paths are relative to the SDK root, and line numbers come from the pinned commit. The local SDK checkout carries seam patches, so its line numbers differ. Repository paths are relative to the repository root. |
 | Not verified | What the Muse server or agent does with any device message (section 5). Whether the owner's exact image registers each command in section 2.4: the Kconfig gates were read, not measured. Bench behavior of the device. |
 
+## Terms
+
+- **Answer:** a message the device sends to answer a server request, for example `link.result`, or an image fetch for a `display.draw_url` command.
+- **Timer or transport:** sent by the device's own timer or link layer: `link.heartbeat`, WebSocket pings, `link.register` at connect, and the subscribe and tunnel streams.
+- **User-initiated:** a turn or request the device starts only after a user action: a talk turn, a typed serial turn, an option tap, or a picture press.
+- **Fault report:** `link.error_report`.
+- **Unsolicited event:** a device-started message that is none of the above. The SDK defines none for Muse (section 2.2).
+
+In the rest of this document, "unsolicited" means "unsolicited event" only. Where the server starts a message, the category column says "Server push", and the device-started categories above do not apply to it.
+
 ## 1. Answer
 
-- **VERIFIED.** A device cannot send a general event to Muse. Muse calls the device with `link.invoke` on the control link (`esp32/main/noise_control.cpp:2682-2690`), and the device returns `link.result` (`:2757`, `:2764`). Apart from transport pings and the 24-hour `link.heartbeat` (timer messages that carry no event), the only unsolicited device message is `link.error_report`. It reports crashes, it is off by default, and Muse records it (`protocols/ERROR_REPORT.md:20`, `:91`; `esp32/main/Kconfig.projbuild:191-193`).
+- **VERIFIED.** A device cannot send a general event to Muse. Muse calls the device with `link.invoke` on the control link (`esp32/main/noise_control.cpp:2682-2690`), and the device returns `link.result` (`:2757`, `:2764`). Every device-started message to Muse is a timer or transport message, a fault report, or user-initiated. The SDK defines no unsolicited event type for Muse. A fault report is the only device-started message to Muse that is neither timer or transport nor user-initiated. It reports crashes, it is off by default, and Muse records it (`protocols/ERROR_REPORT.md:20`, `:91`; `esp32/main/Kconfig.projbuild:191-193`).
 - **VERIFIED.** On this build, apart from a wired serial console, a device starts a Muse turn only from the owner's speech: talk key, then dictation, then `POST /chat/stream` (`esp32/components/muse/muse_chat.h:32-33`; `esp32/components/muse/muse_chat_session.cpp:22-26`). A press shorter than 250 ms counts as a tap, not speech, so it starts no turn (`esp32/components/muse/muse_voice.c:260-261`). The SDK's fixed-text picture request is user-started, but it needs the BLE device session, so it is absent from this build (`esp32/main/session_image.c:212-239`; `esp32/main/Kconfig.projbuild:941-944`).
 - **VERIFIED.** `capabilities.devices[].events` is not built on this build. The structured `capabilities` object needs `CONFIG_MUSE_WASM_APPS`, which is off in every v2 variant (`esp32/main/noise_control.cpp:2599-2601`; `docs/v2/build-baseline.md:274`). Even with WASM apps on, `events` is a static list of event names for apps, and the device registry listener is set only by the apps dev code (`esp32/components/muse_apps/muse_apps_capabilities.c:111-115`; `esp32/components/muse_apps/muse_apps_dev.c:438`). It is not a channel to Muse.
 - **VERIFIED (server to device).** Muse can push status to the device without a command. The device opens a `POST /chat/subscribe` stream as part of connecting, and it shows Muse's status on the idle face from `agent.status` events (`esp32/components/muse/muse_chat_session.cpp:1124-1127`, `:1272`, `:2437-2452`). Whether Muse sends anything unprompted is UNVERIFIED.
@@ -24,40 +34,40 @@
 
 ### 2.1 Links and directions
 
-"Unsolicited" here means the message does not answer a server request.
+The Category column uses the terms defined under Terms.
 
-| Path | Direction | Trigger | Unsolicited? | Status |
+| Path | Direction | Trigger | Category | Status |
 |---|---|---|---|---|
-| Control WebSocket `/v1/noise` (`noise_control.cpp:108`) | Both | Connect. Then Noise frames, and WebSocket pings after 60 s without traffic (`:125`, `:3915-3924`). | Yes, for pings and for frames the server sends while connected. | VERIFIED |
-| Control POST stream `POST /api/gadget/control` (`:1257`, `:3563`) | Device sends, server answers | Device messages go out one at a time (`:3116`). | Mixed. See the message rows in 2.2. | VERIFIED |
-| `link.register` (`:1975`, `:2404`, `:3597`) | Device to Muse | Each session start. Acked at `:3005`. | Yes, but it is a protocol step after connect, not an event. | VERIFIED |
-| `link.heartbeat` (`esp32/main/noise_control.h:44-47`; `noise_control.cpp:3126-3128`) | Device to Muse | Timer: once per registered session, then every 24 hours. | Yes (timer). | VERIFIED |
-| `link.invoke` (`noise_control.cpp:2682-2690`) | Muse to device | Muse's call. Commands are listed in `commands_v2` (`:2404`). | No. Muse asks. | VERIFIED |
-| `link.result` (`:2427`, `:2757`, `:2764`) | Device to Muse | Answer to a `link.invoke`. | No. It answers. | VERIFIED |
-| `link.error_report` (`protocols/ERROR_REPORT.md:20`, `:84-87`) | Device to Muse | A crash, sent after registration. Off by default (`esp32/main/Kconfig.projbuild:191-193`). | Yes, crashes only. | VERIFIED |
-| Daemon requests on the Noise session (`esp32/main/noise_control.h:199`, `:229`) | Device opens requests to the VM | A talk press, a picture or face need, or an image fetch. | Yes, for the device's own requests. Refused at once while down over Wi-Fi (`:229`). | VERIFIED |
-| Chat subscribe `POST /chat/subscribe` (`muse_chat_session.cpp:1124-1127`, `:1272`) | Device opens; server streams NDJSON | Device opens it on connect. Server sends events while it is open. | Yes, from the server (`agent.status`, assistant messages). Server use: UNVERIFIED. | VERIFIED on the device side |
-| Tunnel `POST /api/gadget/tunnel` (`noise_control.cpp:1258`; `esp32/main/noise_tunnel.h:32`) | Both | Opened after the `link.register` ack (`noise_control.cpp:3702`). Packets follow LAN traffic. | Yes, the server can send packets while it is up. Not an event channel. On by default (`Kconfig.projbuild:219-221`); the owner's logs show it open. | VERIFIED |
-| Token and VM credential refresh over HTTPS (`esp32/main/app.c:2224`, `:5257`) | Device to the account API | A rejected token, or a credential refresh. | Device-started after a failure. Not a server request. | VERIFIED in code; the owner's logs show the path |
-| BLE device session through the phone (`protocols/mgcommands.h:1238`) | Phone relay | An active task, or the phone's `open_request`. | Yes. Not in v2: BLE standalone is off (`esp32/components/muse_gadget_ble/Kconfig:87-90`); the logs show `ble=off`. | VERIFIED in code; not in v2 |
-| BLE touch and HID to the phone app (`protocols/UI.md:91-93`) | Device to the phone app | A touch, after the app enables touch. | Yes. Not sent to Muse. HID is unset in v2 (`docs/v2/build-baseline.md:274`). | VERIFIED |
+| Control WebSocket `/v1/noise` (`noise_control.cpp:108`) | Both | Connect. Then Noise frames, and WebSocket pings after 60 s without traffic (`:125`, `:3915-3924`). | Timer or transport (pings); Server push (frames) | VERIFIED |
+| Control POST stream `POST /api/gadget/control` (`:1257`, `:3563`) | Device sends, server answers | Device messages go out one at a time (`:3116`). | By message: Timer or transport, Answer, or Fault report (see section 2.2) | VERIFIED |
+| `link.register` (`:1975`, `:2404`, `:3597`) | Device to Muse | Each session start. Acked at `:3005`. | Timer or transport | VERIFIED |
+| `link.heartbeat` (`esp32/main/noise_control.h:44-47`; `noise_control.cpp:3126-3128`) | Device to Muse | Timer: once per registered session, then every 24 hours. | Timer or transport | VERIFIED |
+| `link.invoke` (`noise_control.cpp:2682-2690`) | Muse to device | Muse's call. Commands are listed in `commands_v2` (`:2404`). | Server push | VERIFIED |
+| `link.result` (`:2427`, `:2757`, `:2764`) | Device to Muse | Answer to a `link.invoke`. | Answer | VERIFIED |
+| `link.error_report` (`protocols/ERROR_REPORT.md:20`, `:84-87`) | Device to Muse | A crash, sent after registration. Off by default (`esp32/main/Kconfig.projbuild:191-193`). | Fault report | VERIFIED |
+| Daemon requests on the Noise session (`esp32/main/noise_control.h:199`, `:229`) | Device opens requests to the VM | A talk press, a picture or face need, or an image fetch. Refused at once while down over Wi-Fi (`:229`). | User-initiated for a talk or picture press; Answer for a face or image fetch | VERIFIED |
+| Chat subscribe `POST /chat/subscribe` (`muse_chat_session.cpp:1124-1127`, `:1272`) | Device opens; server streams NDJSON | Device opens it on connect. Server sends events (`agent.status`, assistant messages) while it is open. | Timer or transport (opens the stream); Server push (events) | VERIFIED on the device side |
+| Tunnel `POST /api/gadget/tunnel` (`noise_control.cpp:1258`; `esp32/main/noise_tunnel.h:32`) | Both | Opened after the `link.register` ack (`noise_control.cpp:3702`). Packets follow LAN traffic. Not an event channel. On by default (`Kconfig.projbuild:219-221`); the owner's logs show it open. | Timer or transport (opens the stream); Server push (packets) | VERIFIED |
+| Token and VM credential refresh over HTTPS (`esp32/main/app.c:2224`, `:5257`) | Device to the account API | A rejected token, or a credential refresh. Device-started after a failure. | Timer or transport | VERIFIED in code; the owner's logs show the path |
+| BLE device session through the phone (`protocols/mgcommands.h:1238`) | Phone relay | An active task, or the device's own `open_request`. Not in v2: BLE standalone is off (`esp32/components/muse_gadget_ble/Kconfig:87-90`); the logs show `ble=off`. | Timer or transport | VERIFIED in code; not in v2 |
+| BLE touch and HID to the phone app (`protocols/UI.md:91-93`) | Device to the phone app | A touch, after the app enables touch. HID is unset in v2 (`docs/v2/build-baseline.md:274`). | User-initiated | VERIFIED |
 
 ### 2.2 Device-originated messages
 
-| Message | Trigger | Answers a server request? | What the SDK says Muse does | Unsolicited? |
+| Message | Trigger | Answers a server request? | What the SDK says Muse does | Category |
 |---|---|---|---|---|
-| `link.register` | Each session | No | Registers the node and lists `commands_v2` (`protocols/DEVICE.md`, "How a gadget describes itself to Muse") | No, sent at connect |
-| `link.heartbeat` | Once per session, then every 24 hours | No | Not described. Muse use: UNVERIFIED. | Timer |
-| `link.result` | Answer to a `link.invoke` | Yes | Returns the result to the caller (`noise_control.cpp:2757`, `:2764`) | No |
-| `link.error_report` | First registration after a crash (ESP32 default off) | No | Muse records at most one per device per minute (`protocols/ERROR_REPORT.md:91`). Other handling: UNVERIFIED. | Yes, crashes only |
-| Chat turn: `POST /api/voice/dictation`, then `POST /chat/stream` | Talk key held for 250 ms or longer | No | Runs the turn. Replies arrive on subscribe (`esp32/components/muse/muse_chat.h:32-33`). | No, the owner spoke |
-| Typed chat turn | Serial console only (`muse_chat_session.cpp:43-45`) | No | Runs the turn | No, wired user |
-| Fixed-text picture request, `POST /chat/stream` | Developer test press. Absent from v2 (`session_image.c:212-239`). | No | Makes a picture and calls `display.show_image` (`esp32/main/session_image.h:18-26`) | No, user press |
-| Option answer, `POST /chat/stream` with `message_origin` | Tap on an option Muse offered. Touch boards only (`esp32/docs/reply-option-selection.md:19`, `:59-63`; `esp32/components/muse/muse_options_json.c:186-198`) | No | Muse. The doc records a chat answer accepted on 2026-11-13. | No, user tap. Not on StickS3. |
-| `POST /widgets/state` | After an option answer (`muse_chat_session.cpp:2574`) | No | The doc records HTTP 403 on 2026-11-13 (`reply-option-selection.md:71-72`) | No |
-| Face look fetch `GET /fs/raw/...` (`esp32/main/mg_face.c:579`) | A look is owed. Only with the avatar face (`MUSE_AVATAR_FACE`, default n, `Kconfig.projbuild:928-932`). | Yes, a pull | Muse wrote the file, and the device reads it (`esp32/main/mg_face_core.h:23`) | No |
-| Image fetch (`esp32/main/image_fetch.c:674`) | A `display.draw_url` command | Yes | Muse gave the URL in the command | No |
-| WebSocket ping (`noise_control.cpp:3915-3924`) | 60 s without traffic | Transport only | None | No |
+| `link.register` | Each session | No | Registers the node and lists `commands_v2` (`protocols/DEVICE.md`, "How a gadget describes itself to Muse") | Timer or transport |
+| `link.heartbeat` | Once per session, then every 24 hours | No | Not described. Muse use: UNVERIFIED. | Timer or transport |
+| `link.result` | Answer to a `link.invoke` | Yes | Returns the result to the caller (`noise_control.cpp:2757`, `:2764`) | Answer |
+| `link.error_report` | First registration after a crash (ESP32 default off) | No | Muse records at most one per device per minute (`protocols/ERROR_REPORT.md:91`). Other handling: UNVERIFIED. | Fault report |
+| Chat turn: `POST /api/voice/dictation`, then `POST /chat/stream` | Talk key held for 250 ms or longer | No | Runs the turn. Replies arrive on subscribe (`esp32/components/muse/muse_chat.h:32-33`). | User-initiated |
+| Typed chat turn | Serial console only (`muse_chat_session.cpp:43-45`) | No | Runs the turn | User-initiated |
+| Fixed-text picture request, `POST /chat/stream` | Developer test press. Absent from v2 (`session_image.c:212-239`). | No | Makes a picture and calls `display.show_image` (`esp32/main/session_image.h:18-26`) | User-initiated |
+| Option answer, `POST /chat/stream` with `message_origin` | Tap on an option Muse offered. Touch boards only (`esp32/docs/reply-option-selection.md:19`, `:59-63`; `esp32/components/muse/muse_options_json.c:186-198`) | No | Muse. The doc records a chat answer accepted on 2026-11-13. | User-initiated |
+| `POST /widgets/state` | After an option answer (`muse_chat_session.cpp:2574`) | No | The doc records HTTP 403 on 2026-11-13 (`reply-option-selection.md:71-72`) | User-initiated |
+| Face look fetch `GET /fs/raw/...` (`esp32/main/mg_face.c:579`) | A look is owed. Only with the avatar face (`MUSE_AVATAR_FACE`, default n, `Kconfig.projbuild:928-932`). | Yes, a pull | Muse wrote the file, and the device reads it (`esp32/main/mg_face_core.h:23`) | Answer |
+| Image fetch (`esp32/main/image_fetch.c:674`) | A `display.draw_url` command | Yes | Muse gave the URL in the command | Answer |
+| WebSocket ping (`noise_control.cpp:3915-3924`) | 60 s without traffic | Transport only | None | Timer or transport |
 
 ### 2.3 Idle, keepalive and reconnect
 
@@ -71,7 +81,7 @@
 
 ### 2.4 Commands Muse can call today
 
-Muse calls each of these with `link.invoke`. None is a device event. The device sends no unsolicited message for them. The gate and handler lines are VERIFIED. The v2 column depends on the gate.
+Muse calls each of these with `link.invoke`. None is a device event. The device sends no unsolicited event for them. The gate and handler lines are VERIFIED. The v2 column depends on the gate.
 
 | Command | Gate in the pinned SDK or in v2 | What it does | On the v2 build |
 |---|---|---|---|
@@ -118,8 +128,8 @@ Status key: POSSIBLE NOW means the mechanism exists in this build. Whether Muse 
 | 4 | Muse asks the S3 for its state | Muse to S3 | `device.health` and `ir.list` (section 2.4). There is no general state command. `ir.send` reports `sent`, never appliance state. | POSSIBLE NOW (Muse-initiated pull) |
 | 5 | Muse sends several IR actions in order (a scene) | Muse to S3, repeated `link.invoke` | Muse orders the calls. The device accepts one signal at a time, at most one per second (`components/amusant/guide/muse-ir.md:49`). There is no device scene engine (task 14 is cancelled). | POSSIBLE NOW (Muse-initiated) |
 | 6 | A button on the S3 answers a question Muse asked | S3 to Muse, user-started | A button answer needs a picker, and the SDK's picker is touch-only (`reply-option-selection.md:19`, `:42`). The protocol exists, so a button picker would be new local UI code. A spoken answer uses the talk key. | NEEDS NEW FIRMWARE (local picker UI; the SDK picker is touch-only, and non-touch pickers are out of scope). Speaking the answer is POSSIBLE NOW. |
-| 7 | Muse pushes an unprompted message or status to the S3 | Muse to S3, unsolicited | Muse sends `agent.status` or assistant messages on subscribe with no turn. The device handles them (`muse_chat_session.cpp:2437-2452`). Whether Muse sends them: UNVERIFIED. Companion builds only (`MUSE_HATCH`). | NEEDS SERVER SUPPORT (UNVERIFIED) |
-| 8 | The S3 reports something on its own, such as a low battery or a press while Muse is idle | S3 to Muse, unsolicited | A new event type. Crash reports are the only unsolicited message today. | NEEDS NEW FIRMWARE AND PROTOCOL (out of scope under 6.6) |
+| 7 | Muse pushes an unprompted message or status to the S3 | Muse to S3, server push | Muse sends `agent.status` or assistant messages on subscribe with no turn. The device handles them (`muse_chat_session.cpp:2437-2452`). Whether Muse sends them: UNVERIFIED. Companion builds only (`MUSE_HATCH`). | NEEDS SERVER SUPPORT (UNVERIFIED) |
+| 8 | The S3 reports something on its own, such as a low battery or a press while Muse is idle | S3 to Muse, unsolicited | A new event type. A fault report is the only device-started message that is neither timer or transport nor user-initiated. | NEEDS NEW FIRMWARE AND PROTOCOL (out of scope under 6.6) |
 | 9 | The S3 sends an event while the link is down | S3 to Muse | A queue that survives a reconnect. None exists for events (section 2.3). | NOT POSSIBLE, unless new firmware adds a queue |
 
 Row 1 is the owner's pickup example. Rows 2, 4, 5 and 6 are the other examples in the brief, and row 3 is the spoken form of row 2. Rows 4 and 5 use the existing command model as it is.
@@ -151,7 +161,7 @@ These are the investigator's recommendations. The owner decides, and the decisio
 
 ## 5. Unverified items and questions for the Muse side
 
-- **U1.** Does Muse act on a device message that it did not ask for? The SDK defines no such message except `link.error_report`, and it says only that Muse records it (`protocols/ERROR_REPORT.md:91`).
+- **U1.** Does Muse act on an unsolicited event from the device? The SDK defines no unsolicited event type for Muse. The only device-started message to Muse that is neither timer or transport nor user-initiated is `link.error_report`, and the SDK says only that Muse records it (`protocols/ERROR_REPORT.md:91`).
 - **U2.** Does Muse start an agent turn from a device request with fixed text and no speech? The SDK's only example is the picture request, which is absent from v2.
 - **U3.** Does Muse send unprompted messages or `agent.status` on `POST /chat/subscribe`? If so, when, and how often?
 - **U4.** What does Muse do with `link.heartbeat`, which arrives once per session and then every 24 hours?
