@@ -2109,7 +2109,7 @@ class ExtRxGateTests(unittest.TestCase):
         self.assertIn('".rx summary source=builtin status=%s', console)
         self.assertIn("if (res->ext) {", c_function_body(console, "void amusant_ir_bench_rx_summary("))
         ext = c_function_body(console, "static void rx_summary_ext(")
-        self.assertIn("char b[320];", ext)                 # one bounded line
+        self.assertIn("char b[352];", ext)                 # one bounded line
         for bad in ("fingerprint", "->frame", ".address", ".command"):
             self.assertNotIn(bad, ext)
     def test_screen_text_has_the_30_cm_guidance_and_fits(self):

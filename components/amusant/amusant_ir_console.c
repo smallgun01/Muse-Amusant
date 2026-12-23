@@ -115,7 +115,9 @@ static void rx_summary_ext(const struct amusant_ir_learn_result *res)
     amusant_ir_esp_rx_info(&in);
     int g10_open, g10_close;
     amusant_ir_esp_ext_levels(&g10_open, &g10_close);
-    char b[320];
+    amusant_board_state_t bs;
+    amusant_board_state(&bs); /* the board's own EXT_5V counters, read-only, no PMIC access */
+    char b[352];
     size_t cap = sizeof(b) - 1, len = 0;
     b[0] = '\0';
     unsigned captures = (unsigned)s_rx_rejects + (res->status == AMUSANT_OK || res->status == AMUSANT_UNSUPPORTED ? 1u : 0u);
@@ -128,8 +130,9 @@ static void rx_summary_ext(const struct amusant_ir_learn_result *res)
             first = false;
         }
     }
-    put(b, cap, &len, "] g10_open=%d g10_close=%d toggles=%u rmt_syms=%u ext5v_claimed=0", g10_open, g10_close,
-        (unsigned)in.pin_toggles, (unsigned)in.rmt_syms);
+    /* rail_held: EXT_5V claims the board still holds after the learn (0 expected: an external learn takes none) */
+    put(b, cap, &len, "] g10_open=%d g10_close=%d toggles=%u rmt_syms=%u rail_held=%u rail_fault=%d", g10_open, g10_close,
+        (unsigned)in.pin_toggles, (unsigned)in.rmt_syms, (unsigned)bs.rail_claims, bs.rail_fault ? 1 : 0);
     b[len] = '\n';
     b[len + 1] = '\0';
     fputs(b, stdout);
