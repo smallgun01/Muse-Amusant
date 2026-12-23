@@ -302,7 +302,7 @@ Requirements 4.9 to 4.13. Nothing in this section is built. Labels: VERIFIED (re
 | Rail capacity | The vendor page gives a Grove load figure of 4.88 V at 0.38 A maximum. The K150 sheet annotates the boost for 0.6 A. The built-in LED peak is about 0.3 A (INFERRED) | Vendor page "Grove Load Capacity"; `docs/v2/ir-service.md` section 2.1 (a) | The built-in LED plus two modules may approach the 0.38 A figure. The module current is UNVERIFIED. This is why 4.13 measures the rail |
 | Board use of GPIO9 and GPIO10 | None. `board_m5stack_sticks3.c` defines the LCD on GPIO21, 38-41 and 45, I2C on 47 and 48, I2S on 14-18, keys on 11 and 12, and no other pin; the vendor pin map lists the Hat2 bus on G1-G8, G43, G44 and no G9 or G10; Amusant uses GPIO46 (TX) and GPIO42 (RX) | `.cache/v2/sdk/esp32/components/muse/boards/board_m5stack_sticks3.c`; `esp32/devices/sdkconfig.muse-m5stack-sticks3` (no GPIO9 or GPIO10 entry); vendor PinMap | VERIFIED for the pinned SDK and the vendor pin map. A hardware attachment on the Hat or Grove is not part of this check |
 | Strapping | GPIO9 and GPIO10 are not ESP32-S3 strapping pins (those are GPIO0, 3, 45, 46) | ESP32-S3 datasheet knowledge | INFERRED |
-| Task 17 overlap | Task 17 (deferred) would also use GPIO9 and GPIO10 for a sensor | `tasks.md` task 17 | One pin plan is needed if both go ahead |
+| Pin plan and task 17 overlap | With tasks 21 and 23 the Grove port is fully used: GPIO9 is the external emitter output (this section) and GPIO10 is the external receiver input (section 10). Task 17 (deferred) would also need GPIO9 and GPIO10 for a sensor, so it conflicts and needs a new pin plan if it goes ahead | `tasks.md` tasks 17, 21, 23 | Decision for task 17 |
 
 **8.4 Signal path (two options, option A proposed).** The RMT TX channel is created per send in `port_tx_open` (`components/amusant/amusant_ir_esp.c`, `.gpio_num = AMUSANT_IR_TX_GPIO`, one 48-symbol block, `init_level` 0, `eot_level` 0) and deleted in `port_tx_close`. The carrier (38 kHz, 33% duty) is applied inside the RMT channel, so whatever pad carries the RMT output carries the modulated signal.
 
@@ -346,7 +346,7 @@ ESP-IDF v6.0.3 facts (read in the `components/` directory of the local ESP-IDF v
                                             '-------------------------+-- G   module B
  Yellow G9  (default pin) --- yellow -------+-------------------------+-- S1  module A
                                             '-------------------------+-- S1  module B
- White  G10 ----------------- white  (not connected; kept for the build-time pin choice)
+ White  G10 ----------------- white  (not part of this wiring: G10 is the external receiver input of task 23, section 10)
 
  GPIO46 (built-in LED, unchanged) is not on this connector.
  EXT_5V is on only while a send holds the rail. No hub, no external power.
@@ -371,6 +371,53 @@ Starting points seen while preparing this note, not findings and not verified be
 - `esp32/main/noise_control.cpp` has `noise_ctrl_send_command_result` (an answer to a command Muse sent) and `noise_ctrl_req_open` (a request opened by the device). What the second one reaches is not yet read.
 
 The deliverable is `docs/v2/muse-device-events.md` (not yet written), with the answer, the citations, the confidence and the recommendation for tasks 8, 11 and 12. If the answer is "no push", the likely outcome is that 8, 11 and 12 are cancelled; if it is "yes", the document names the event, its limits and the policy it would need (requirements 3.4, 6.3).
+
+### 10. External IR receiver on Hat2 3V3 and Grove G10 (task 23, proposed)
+
+Requirements 4.14 and 4.15. Nothing in this section is built. Labels as in section 8. "OWNER-REPORTED" covers the product listing and photo the owner supplied. The words "schematic" and "K150 V0.6" below mean the vendor schematic named in `docs/v2/ir-service.md` section 2.1.
+
+**10.1 Why.** The built-in receiver path has a marginal output level (a 10 k / 20 k divider after the receiver, `docs/v2/ir-service.md` 2.1 and 13), so standard NEC learn fails on the tested unit and task 20 recovers codes from pulse intervals over about 8 to 10 presses. An external module with a clean 3.3 V demodulated output should decode standard NEC in one or two presses. It is also the instrument for the waveform check of task 21 (section 8.10), because the owner has no logic analyzer or oscilloscope.
+
+**10.2 Hardware.** One CIRCUS Pi IR receiver module (icshop SKU 368112100006): an IRM-3638N3 receiver (38 kHz), 3.3 to 5 V supply, silkscreen S1, V, G (listing and photo, OWNER-REPORTED). The board also shows R1 to R3, C1, C2 and an indicator LED D1 with R1, values unreadable from the photo. The module schematic and the IRM-3638N3 datasheet were not read for this change: the module's output stage, its pull-up and the LED current are UNVERIFIED.
+
+**10.3 Wiring.**
+
+| Module | Connects to | Why |
+|---|---|---|
+| V | StickS3 Hat2 pin 13, `3V3_L2` | 3.3 V supply, so S1 never exceeds 3.3 V |
+| G | GND (Hat2 pin 1 or the Grove black pin; same ground) | common ground |
+| S1 | Grove white, G10 (GPIO10) | demodulated output into an RMT RX input |
+
+The module's S1 is pulled up to the module's own V (OWNER-REPORTED, INFERRED from the usual module design). With a 3.3 V supply the output never exceeds 3.3 V, so it is safe for an ESP32-S3 GPIO. **Never power the module from the Grove 5 V pin while S1 is on a GPIO**: S1 would idle at 5 V. If it must ever be powered from 5 V, the documented alternative is a Schottky diode in the S1 line with its anode on the GPIO side and its cathode on S1, plus a pull-up from the GPIO to 3.3 V, so that the GPIO sees a low through the diode and is held high by the pull-up while S1 is at 5 V (INFERRED, not planned, bench check first).
+
+Pin map (M5Stack StickS3 page, https://docs.m5stack.com/en/core/StickS3, "PinMap", read 2026-12-23, VERIFIED web page): Hat2-Bus pin numbers with a LEFT and a RIGHT column. Left: 1 GND, 3 EXT_5V, 5 Boot, 7 G1, 9 G8, 11 BAT, 13 3V3_L2, 15 5V_IN. Right: 2 G5, 4 G4, 6 G6, 8 G7, 10 G43, 12 G44, 14 G2, 16 G3. Grove: black GND, red 5V, yellow G9, white G10. The neighbours of pin 13 in its column are BAT (pin 11, a battery voltage up to 4.2 V) and 5V_IN (pin 15), so a one-hole slip puts more than 3.3 V on the module and on S1. **Before connecting, measure with a multimeter, with the StickS3 on: 3.3 V between pin 13 and GND.** Record the reading. Connect V and G first, then check that S1 idles at no more than 3.3 V against GND, then connect S1 to G10. The owner confirmed that the 2x8 header is exposed on the top and that the 3V3 hole is marked on the board.
+
+**10.4 Not on this page.** Which physical end of the header is pin 1 is not stated on the page text (UNVERIFIED). Use the silkscreen of the 3V3 hole the owner found and the multimeter check, not the number alone.
+
+**10.5 Schematic findings for `3V3_L2` (K150 V0.6, 2025-11-11).** Source: the PDF at https://m5stack-doc.oss-cn-shenzhen.aliyuncs.com/1207/K150_Stick_S3_PRJ_V0.6_20251111_2025_11_17_16_10_24.pdf, linked from the vendor page as "StickS3 Schematics PDF". The fetch tool used for this change cannot read PDFs, so the findings below come from the text that PyMuPDF extracted from that same PDF during the task 7 preparation (`.cache/v2/schem`, git-ignored, `docs/v2/toolchain.md`), read again for this change. Chinese labels are paraphrased. Only text labels were read; no sheet image was inspected, so a net drawn without a label is not seen.
+
+| Question | Finding | Label |
+|---|---|---|
+| Does `3V3_L2` reach Hat2? | Yes. The Hat2 block carries a note that it includes 5VIN, 5VOUT and 3V3, and the `3V3_L2` net appears on the Hat2 power group and on the 24-pin board-to-board connector | VERIFIED (text labels of the extraction) |
+| When is it powered? | The power-network table has switches L0 to L3B. L0 is always on, L1 turns on automatically at power-up, and L2 is switched by the net `3V3_L2_EN` (from the PMIC side). The power-mode table lists L2 as "All ACTIVE". Notes say the PMIC opens the L2 switch on one wake path and closes the L2, L3A and L3B switches on the standby and shipping paths | VERIFIED for the labels. The state after boot with this firmware is INFERRED: it is on while the device runs in the active mode. The M5Stack StopWatch power page says that after M5PM1 power-up L1, L2 and L3A are enabled (another product, https://m5stack.oss-cn-shenzhen.aliyuncs.com/resource/docs/static/pdf/static/en/arduino/stopwatch/m5pm1_m5ioe1.pdf), which agrees but is not a StickS3 source. The pinned SDK's StickS3 board code has no `L2` enable or `3V3_L2` reference (searched, `esp32/` of the pinned checkout, read-only), so the firmware does not change it. Not measured |
+| Current limit | The sheet carries annotations "DCDC 600mA" (JW5712) and "LDO 500mA" (CM1801). `3V3_L2` also feeds the L3B LDO and the rest of the 3.3 V system, so the Hat2 pin has no budget of its own in the text | UNVERIFIED for the Hat2 pin. INFERRED: the module's draw (a receiver of a few mA plus the indicator LED, whose current is unknown) is small against a 600 mA converter that the whole device shares |
+| Which end of the header is pin 1? | The text extraction has no footprint or pin-1 mark for the Hat2 header | UNVERIFIED |
+
+Consequences. (1) `3V3_L2` is not the EXT_5V rail, so an external-receiver learn needs no EXT_5V claim, no boost and no rail release if the INFERRED "on while active" holds. (2) The module draws current for as long as `3V3_L2` is on, also when no learn runs; the idle increase is NOT RUN and falls under the 10 % review rule of requirement 2.6. The owner can unplug the module when not in use. (3) If `3V3_L2` were off in some state, a learn would see no signal; the first bench step is to measure it with the firmware running.
+
+**10.6 Firmware design notes (spec only).**
+- Gate `CONFIG_AMUSANT_IR_EXT_RX`, default n, enabled only in `config/sdkconfig.muse-amusant-v2-rail` (`BetaRail` only, no new variant; invariants 4 and 11 unchanged). The firmware PR adds the Kconfig entry, symbol rule and tests together.
+- GPIO10 is an RMT RX input. Input with no pull, or with the internal pull-up if the bench shows the module has no pull-up of its own. Never an output: a host test asserts that no output direction or output signal is ever set on it. A build-time assertion makes GPIO9 (emitter, task 21) and GPIO10 (receiver) distinct.
+- ADR-6. An external-receiver learn takes no EXT_5V claim and does no PMIC read-modify-write for the receiver, so ADR-6 is not involved in the capture itself. It is involved in two places only: the speaker-amplifier exclusion (it clears the amp enable bit in the PMIC under the board lock, `docs/v2/ir-service.md` section 3, ownership map), if it is kept; and a send-and-capture run (section 8.10), whose send half claims the rail as any send does.
+- Amplifier. The vendor note "turn the speaker amplifier off while receiving" is written for the built-in receiver, whose input is shared with the board. Whether it applies to a separate module on another pin is UNVERIFIED. The first build keeps the existing exclusion (it is already implemented and learn is a silent local flow). A bench run with the amplifier on may relax it, with evidence.
+- Decode. The standard NEC decoder is used on the demodulated active-low signal. With a clean level one or two presses should suffice (target, not shown). The built-in receiver with interval decoding (task 20) stays the fallback and is not removed.
+- One IR transaction at a time, the lease and deadline rules, and the local-only learn rules of 4.3 and 4.7 are unchanged. Muse cannot start a learn.
+
+**10.7 User guidance: keep the remote and the receiver at least 30 cm apart.** The vendor page says to align the transmitter and the receiver and to keep them at least 30 cm apart, and that a shorter distance can give abnormal reception (https://docs.m5stack.com/en/core/StickS3, "Infrared Reception Notes", VERIFIED web page). The same applies to the external module (INFERRED: it is the usual saturation effect of a receiver in front of a strong emitter). This is a guidance item for learning with either receiver. The UI prompt of the learn screen should say so after the owner's test (see task 20).
+
+**10.8 Test plan.**
+- Host tests, with a fake pin port: the gate off makes no pin call; the external learn makes no rail claim and no EXT_5V lease; GPIO10 is only ever configured as an input; GPIO9 and GPIO10 are distinct; cancel, timeout, noise, a bad frame and a non-NEC signal leave nothing saved and the next learn works; the capture path does not accept a remote request. Config rule in `tests/v2/test_v2_tooling.py` in the style of `test_rail_allowed_is_rejected_in_every_variant`: the gate is rejected in any variant whose overlay does not also enable the rail overlay's IR set.
+- Hardware (owner-run): the multimeter steps of 10.3 and the measured `3V3_L2` with the firmware running (recorded); three independent learns of an owner-provided NEC remote, with presses per learn; save, reboot, load; ten replays; cancel; timeout; a non-NEC remote reported as unsupported; a learn at about 10 cm and at 30 cm or more, to test the distance hypothesis (also for the built-in receiver, see task 20); idle current with and without the module if a meter is available.
 
 ## Data Models
 

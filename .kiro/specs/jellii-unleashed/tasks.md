@@ -1,6 +1,6 @@
 # Implementation Plan
 
-Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.md` before starting. Checkboxes show the state at 2026-12-23: tasks 1-7 and 10 are done (G1 PASS for transmit presets and Muse `ir.send`; RX learn is NOT CLOSED and is carried by follow-up task 20), tasks 9, 13, 14, 15 and 18 are CANCELLED (owner, 2026-12-23), tasks 8, 11, 12, 16, 17 and 19 are deferred and not started (8, 11 and 12 wait for the outcome of investigation task 22), the NEC learn follow-up (task 20) is pending, and tasks 21 (external Grove IR emitters) and 22 (device-initiated events investigation) are new and not started. Cancelled and deferred tasks keep their text and carry a status line (cancelled tasks are marked optional, `- [ ]*`); see "Scope decision (owner, 2026-12-23)" below. Requirement references are acceptance-criterion numbers from `requirements.md`.
+Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.md` before starting. Checkboxes show the state at 2026-12-23: tasks 1-7 and 10 are done (G1 PASS for transmit presets and Muse `ir.send`; RX learn is NOT CLOSED and is carried by follow-up task 20), tasks 9, 13, 14, 15 and 18 are CANCELLED (owner, 2026-12-23), tasks 8, 11, 12, 16, 17 and 19 are deferred and not started (8, 11 and 12 wait for the outcome of investigation task 22), the NEC learn follow-up (task 20) is pending, and tasks 21 (external Grove IR emitters), 22 (device-initiated events investigation) and 23 (external IR receiver) are new and not started. Cancelled and deferred tasks keep their text and carry a status line (cancelled tasks are marked optional, `- [ ]*`); see "Scope decision (owner, 2026-12-23)" below. Requirement references are acceptance-criterion numbers from `requirements.md`.
 
 **Execution policy:** Run tasks individually, in dependency order. Do not choose Run All across a gate. The gate tasks (3, 7, 12 and 19) require owner acceptance and independent review (gate 15 is cancelled, owner 2026-12-23); a missing device, toolchain, measurement or authorization is BLOCKED/NOT RUN, not PASS. An owner may explicitly authorize continuing *offline implementation only* after an unavailable physical test; this is not hardware acceptance or permission to execute a later physical/external action. Stretch tasks 16, 17 and 19 are optional and each needs separate scope approval (task 18 is cancelled, owner 2026-12-23). Within an approved scope, implement and test autonomously; do not ask about routine reversible coding choices.
 
@@ -96,6 +96,7 @@ Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.m
   - Status: PENDING, in progress on a separate branch; not part of the merged G1 work. Separate PR.
   - Dependencies: 4, 5, 7 (IR service, store and UI, combined gate). No deferred task (8, 9, 11-19) is a prerequisite.
   - Context: the on-board receiver path delivers short end-of-mark pulses on the tested unit, so the standard NEC learn fails (`docs/v2/gate-g1.md` section 4.6, `docs/v2/ir-service.md` section 13). Pulse-distance codes can be recovered from the intervals between pulses (`docs/v2/ir-tx-presets.md` section 3). Decode NEC from pulse intervals on the device, combine several presses, keep the existing preview, local save confirmation, bounds and cleanup. No blind sweep, no remote-supplied waveform.
+  - Hypothesis to test (UNVERIFIED, owner 2026-12-23): the vendor page tells users to keep the transmitter (the remote) and the receiver at least 30 cm apart, and says that a shorter distance can give abnormal reception (`design.md` section 10.7). The owner's built-in learn tests were at about 8 to 10 cm and touching, so the distance may explain some of the failures. It cannot explain all of them: the rx1 run in `docs/v2/ir-service.md` section 13 included 30 cm and still failed. Test learning at 30 cm or more and at about 10 cm and record the result for each distance. The learn screen prompt on the task 20 branch (not in this tree) says "~10cm" and may have to change to about 30 cm after the owner's test; nothing on that branch is edited by this spec change.
   - Done when, on hardware and recorded in `docs/v2/gate-g1.md` or a successor record (requirement 4.6, with 4.1-4.4, 4.7 and 4.8):
     - on-device learn success: three independent learn attempts of an owner-provided NEC remote, save/reboot/load and ten observed replays of a learned NEC record;
     - on-device cancel: the learn ends, leases and EXT_5V are released (`rail_claims` 0, `leases` empty) and the amplifier and audio state are restored;
@@ -104,12 +105,29 @@ Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.m
     - feature gates stay default off (requirement 4.8 and `AGENTS.md` invariants 4 and 5).
     Until all five are shown, learn stays NOT CLOSED.
   - _Requirements: 4.1-4.4, 4.6, 4.7, 4.8_
+- [ ] 23. Follow-up: external IR receiver on Hat2 3V3 and Grove G10
+  - Status: NEW, not started (owner scope decision 2026-12-23). It needs the owner's one receiver module and an owner-attended bench session. This change adds the spec only; the firmware is a separate PR.
+  - Dependencies: 4, 5, 7 (IR service, store, UI and the combined gate). Not task 20: the built-in receiver with interval decoding stays the fallback.
+  - Goal: learn NEC remotes with a clean demodulated signal (standard decode in one or two presses, a target and not a result), and give the owner the instrument for the waveform check of task 21.
+  - Hardware: one CIRCUS Pi IR receiver module (icshop SKU 368112100006; IRM-3638N3, 38 kHz, 3.3-5 V; silkscreen S1, V, G; the board also shows R1 to R3, C1, C2 and an indicator LED D1 with R1, values unreadable from the photo). Wiring: V to the StickS3 Hat2 pin 13, `3V3_L2`; G to GND; S1 to the Grove white pin, G10. The module's S1 is pulled up to its own V, so a 3.3 V supply keeps the signal at or below 3.3 V and is safe for the ESP32-S3 GPIO. Never power it from the Grove 5 V pin while S1 is on a GPIO (a Schottky diode with a GPIO pull-up is the documented alternative, `design.md` section 10.3). Pin 13 sits between BAT (pin 11) and 5V_IN (pin 15): measure 3.3 V between pin 13 and GND with the multimeter before connecting. Pin map source: the M5Stack StickS3 page; schematic findings, with UNVERIFIED items (the current limit of `3V3_L2`, which end of the header is pin 1): `design.md` section 10.5.
+  - Scope: a build-time gate `CONFIG_AMUSANT_IR_EXT_RX` (default n, enabled only in `config/sdkconfig.muse-amusant-v2-rail`, so `BetaRail` only; no new variant, and `AGENTS.md` invariants 4 and 11 are unchanged); GPIO10 is an RMT RX input only, never an output; standard NEC decode; no EXT_5V claim for the external receiver (ADR-6 is involved only through the amplifier exclusion, which is kept until a bench run shows it is not needed, and through the send half of the capture run of task 21); local, owner-initiated learn only; no remote learn. Shared pin plan with task 21: G9 is the external emitter, G10 the external receiver, and the build fails if they are equal. Task 17 (Grove sensor) conflicts with this plan.
+  - User guidance (both receivers): keep the remote and the receiver at least 30 cm apart and aligned (vendor guidance, `design.md` section 10.7).
+  - Done when (requirements 4.14 and 4.15; hardware items recorded in `docs/v2/gate-g1.md` or a successor record):
+    - gate and pin: the gate is default n and `BetaRail` only; a build with it off links no code for it and leaves GPIO10 untouched; GPIO10 is only ever an input; the emitter pin and the receiver pin differ by a build-time assertion; `v2_tools.py check_config` rejects the gate outside the rail overlay;
+    - no rail and no remote: a host test shows that an external-receiver learn makes no EXT_5V claim or lease and that no remote request can start it;
+    - wiring check recorded: the multimeter reading of pin 13 against GND, the Hat2 pin-1 end, and the measured `3V3_L2` with the firmware running (this settles the "on while active" inference of design section 10.5);
+    - on hardware, through the external receiver, the five learn conditions of task 20 (three independent learns of an owner-provided NEC remote with the presses per learn recorded, save/reboot/load and ten replays; cancel with cleanup; timeout and failure recovery; non-NEC reported as unsupported; gates default off);
+    - distance: a learn at about 10 cm and at 30 cm or more, result recorded for each;
+    - amplifier: one learn with the amplifier on, result recorded (the exclusion may be relaxed only with this evidence);
+    - power: the idle current with and without the module, or NOT RUN if no meter is available (requirement 2.6).
+  - _Requirements: 4.3, 4.5, 4.7, 4.14, 4.15_
+
 - [ ] 21. Follow-up: external IR emitters on the Grove port
   - Status: NEW, not started (owner scope decision 2026-12-23). It needs the owner's two emitter modules and an owner-attended bench session. This change adds the spec only; the firmware is a separate PR.
   - Dependencies: 4, 5, 7 (IR service, store, UI and the combined gate). Not task 20: learning keeps using the built-in receiver.
   - Problem (OWNER-REPORTED, not measured here): the built-in emitter reaches about 5 m and has to be aimed, so the owner must point the StickS3 at the TV or the air conditioner.
   - Goal: the StickS3 stays in one place, and fixed external emitters sit in front of each appliance's IR window, at first two (the TV and the air conditioner). The owner plans two CIRCUS Pi IR transmitter modules (icshop SKU 368112100007; 3.3-5 V, 3 mm LED, 36 degrees), wired to the Grove port with a Grove-to-Dupont cable and Dupont extensions. Wiring, signal path, pin and power facts, and the unverified items are in `design.md`, section 8.
-  - Scope: a build-time gate `CONFIG_AMUSANT_IR_EXT_TX` (default n, depends on `AMUSANT_IR_RAIL_ALLOWED`, enabled only in `config/sdkconfig.muse-amusant-v2-rail`, so `BetaRail` only; no new variant, and `AGENTS.md` invariants 4 and 11 are unchanged); one build-time Grove GPIO (GPIO9 or GPIO10) used as an output only; every send goes out on the built-in LED and the external pin together; no per-record routing, no runtime pin selection, no generic pin write, no RX on the Grove pins. Learning stays on the built-in receiver (task 20). A 3.3 V-safe external receiver is future work. The M5Stack Unit IR (U002) is rejected for RX (design section 8.8).
+  - Scope: a build-time gate `CONFIG_AMUSANT_IR_EXT_TX` (default n, depends on `AMUSANT_IR_RAIL_ALLOWED`, enabled only in `config/sdkconfig.muse-amusant-v2-rail`, so `BetaRail` only; no new variant, and `AGENTS.md` invariants 4 and 11 are unchanged); one build-time Grove GPIO (GPIO9 or GPIO10) used as an output only; every send goes out on the built-in LED and the external pin together; no per-record routing, no runtime pin selection, no generic pin write, no RX on the Grove pins. Learning stays on the built-in receiver (task 20). The 3.3 V-safe external receiver is task 23. The M5Stack Unit IR (U002) is rejected for RX (design section 8.8).
   - Done when (requirements 4.9-4.13; hardware items recorded in `docs/v2/gate-g1.md` or a successor record):
     - gate and pin: `CONFIG_AMUSANT_IR_EXT_TX` is default n and depends on the rail switch; a build with it off links no code for it and leaves GPIO9 and GPIO10 untouched; `v2_tools.py check_config` rejects the gate without the rail in every variant; the pin is a build-time choice of GPIO9 or GPIO10 (requirement 4.9);
     - send behavior: a send of a preset, a NEC record, a long frame and an authorized Muse `ir.send` drives the built-in LED and the external pin together, with the same waveform and no per-record routing, shown by host tests of every send path (requirement 4.10);
@@ -219,7 +237,7 @@ These tasks are deliberately optional, not core-beta dependencies. Select only o
   - _Requirements: 2.2–2.7, 3.1–3.5, 10.3–10.5, 11.1, 11.4_
 
 - [ ] 17. Optional: one Grove sensor feasibility
-  - Status: DEFERRED, optional (owner, 2026-12-23): the owner is still deciding. Not started. Note: task 21 would use the Grove port as an IR output, so the two need one pin plan if both go ahead.
+  - Status: DEFERRED, optional (owner, 2026-12-23): the owner is still deciding. Not started. Note: tasks 21 and 23 use both Grove signal pins (G9 as the external emitter output, G10 as the external receiver input; `design.md` sections 8.3 and 10), so this task conflicts with them and would need a new pin plan.
   - Dependencies: 7, actual owner-selected sensor and explicit opt-in (task 15 cancelled 2026-12-23).
   - Verify electrical compatibility, address, GPIO9/10 or chosen safe interface, 5V direction and concurrent IR/rail behavior; implement only the selected sensor with bounded data age, existing `sensors.read` for environmental readings. No blind scanning, generic pin writes or new hardware purchase by agent.
   - Host/local build first; actual sensor read and power/heap test only with owner consent; document unavailable hardware and fail-closed behavior.
@@ -258,7 +276,7 @@ A task checkbox only means its defined work and evidence are complete; do not ma
 
 ## Task Dependency Graph
 
-Derived strictly from each task's "Dependencies:" line. **Every task executes serially, one at a time, in dependency order; there is no parallel execution** (all tasks share one SDK worktree, firmware resources and physical hardware). Each wave contains exactly one task. Waves are listed in the order of this file (the validator needs each task's wave to come after the tasks above it and before the tasks below it), and every dependency of a task is in an earlier wave. The file order is therefore: G0 (1-3), G1 (4-7), the follow-up group (20, 21, 22), then G2 (8-12), G3 (13-15) and G4 (16-19). The follow-up group sits above G2 because task 22 is the decision gate for tasks 8, 11 and 12: **task 8 depends on 22, and 11 and 12 follow through 8**. Tasks 20 and 21 need 4, 5 and 7, task 22 needs 6 and 7, and none of them waits for, or blocks, the deferred tasks 16, 17 and 19. Gate checkpoints 3, 7, 12 and 19 require owner acceptance and independent review before any later wave starts (gate 15 is cancelled). Tasks 16 and 17 are optional and each requires separate owner authorization; an unapproved optional task is skipped (recorded DEFERRED), not executed.
+Derived strictly from each task's "Dependencies:" line. **Every task executes serially, one at a time, in dependency order; there is no parallel execution** (all tasks share one SDK worktree, firmware resources and physical hardware). Each wave contains exactly one task. Waves are listed in the order of this file (the validator needs each task's wave to come after the tasks above it and before the tasks below it), and every dependency of a task is in an earlier wave. The file order is therefore: G0 (1-3), G1 (4-7), the follow-up group (20, 23, 21, 22), then G2 (8-12), G3 (13-15) and G4 (16-19). The follow-up group sits above G2 because task 22 is the decision gate for tasks 8, 11 and 12: **task 8 depends on 22, and 11 and 12 follow through 8**. Tasks 20, 23 and 21 need 4, 5 and 7, task 22 needs 6 and 7, and none of them waits for, or blocks, the deferred tasks 16, 17 and 19. Gate checkpoints 3, 7, 12 and 19 require owner acceptance and independent review before any later wave starts (gate 15 is cancelled). Tasks 16 and 17 are optional and each requires separate owner authorization; an unapproved optional task is skipped (recorded DEFERRED), not executed.
 
 **Cancelled tasks (owner, 2026-12-23): 9, 13, 14, 15, 18.** They stay in this file with a status line, are marked optional (`- [ ]*`) so that batch queueing skips them, and appear in the table (kind CANCELLED) and in the JSON, each in its file-order wave; they are never executed. No remaining (non-cancelled) task depends on one of them: the dependency lines of 11, 12, 16, 17 and 19 were edited to drop them. A cancelled task may still list a cancelled dependency (9 lists 8, 18 lists 15), because it is not executed.
 
@@ -272,20 +290,21 @@ Derived strictly from each task's "Dependencies:" line. **Every task executes se
 | 5 | 6 | 4, 5 | core |
 | 6 | 7 | 4, 5, 6 | owner-acceptance gate G1 |
 | 7 | 20 | 4, 5, 7 | follow-up, separate PR (pending); deferred tasks are not prerequisites |
-| 8 | 21 | 4, 5, 7 (not 20) | follow-up, separate PR (new, owner 2026-12-23); needs the owner's two emitter modules; BetaRail only |
-| 9 | 22 | 6, 7 | investigation, read-only, no firmware (new, owner 2026-12-23); its outcome decides 8, 11 and 12 |
-| 10 | 8 | 7, 22 | DEFERRED, decision pending task 22 |
-| 11 | 9 | 8, 5 | CANCELLED (owner, 2026-12-23) |
-| 12 | 10 | 7 | core, done |
-| 13 | 11 | 8, 10, 6 | DEFERRED, decision pending task 22 |
-| 14 | 12 | 8, 10, 11 | owner-acceptance gate G2, DEFERRED, decision pending task 22 |
-| 15 | 13 | 12 | CANCELLED (owner, 2026-12-23) |
-| 16 | 14 | 13, 6 | CANCELLED (owner, 2026-12-23) |
-| 17 | 15 | 13, 14 | CANCELLED (owner, 2026-12-23); was gate G3 |
-| 18 | 16 | 7 + explicit HID opt-in | optional, DEFERRED, separately authorized |
-| 19 | 17 | 7 + owner-selected sensor + opt-in | optional, DEFERRED, separately authorized |
-| 20 | 18 | 15 + WASM opt-in | CANCELLED (owner, 2026-12-23) |
-| 21 | 19 | owner-approved subset of 16-17 | optional, DEFERRED; owner-acceptance gate G4 |
+| 8 | 23 | 4, 5, 7 (not 20) | follow-up, separate PR (new, owner 2026-12-23); needs the owner's one receiver module; BetaRail only; the fallback is 20 |
+| 9 | 21 | 4, 5, 7 (not 20) | follow-up, separate PR (new, owner 2026-12-23); needs the owner's two emitter modules; BetaRail only |
+| 10 | 22 | 6, 7 | investigation, read-only, no firmware (new, owner 2026-12-23); its outcome decides 8, 11 and 12 |
+| 11 | 8 | 7, 22 | DEFERRED, decision pending task 22 |
+| 12 | 9 | 8, 5 | CANCELLED (owner, 2026-12-23) |
+| 13 | 10 | 7 | core, done |
+| 14 | 11 | 8, 10, 6 | DEFERRED, decision pending task 22 |
+| 15 | 12 | 8, 10, 11 | owner-acceptance gate G2, DEFERRED, decision pending task 22 |
+| 16 | 13 | 12 | CANCELLED (owner, 2026-12-23) |
+| 17 | 14 | 13, 6 | CANCELLED (owner, 2026-12-23) |
+| 18 | 15 | 13, 14 | CANCELLED (owner, 2026-12-23); was gate G3 |
+| 19 | 16 | 7 + explicit HID opt-in | optional, DEFERRED, separately authorized |
+| 20 | 17 | 7 + owner-selected sensor + opt-in | optional, DEFERRED, separately authorized |
+| 21 | 18 | 15 + WASM opt-in | CANCELLED (owner, 2026-12-23) |
+| 22 | 19 | owner-approved subset of 16-17 | optional, DEFERRED; owner-acceptance gate G4 |
 
 ```json
 {
@@ -298,20 +317,21 @@ Derived strictly from each task's "Dependencies:" line. **Every task executes se
     { "id": 5, "tasks": ["6"] },
     { "id": 6, "tasks": ["7"] },
     { "id": 7, "tasks": ["20"] },
-    { "id": 8, "tasks": ["21"] },
-    { "id": 9, "tasks": ["22"] },
-    { "id": 10, "tasks": ["8"] },
-    { "id": 11, "tasks": ["9"] },
-    { "id": 12, "tasks": ["10"] },
-    { "id": 13, "tasks": ["11"] },
-    { "id": 14, "tasks": ["12"] },
-    { "id": 15, "tasks": ["13"] },
-    { "id": 16, "tasks": ["14"] },
-    { "id": 17, "tasks": ["15"] },
-    { "id": 18, "tasks": ["16"] },
-    { "id": 19, "tasks": ["17"] },
-    { "id": 20, "tasks": ["18"] },
-    { "id": 21, "tasks": ["19"] }
+    { "id": 8, "tasks": ["23"] },
+    { "id": 9, "tasks": ["21"] },
+    { "id": 10, "tasks": ["22"] },
+    { "id": 11, "tasks": ["8"] },
+    { "id": 12, "tasks": ["9"] },
+    { "id": 13, "tasks": ["10"] },
+    { "id": 14, "tasks": ["11"] },
+    { "id": 15, "tasks": ["12"] },
+    { "id": 16, "tasks": ["13"] },
+    { "id": 17, "tasks": ["14"] },
+    { "id": 18, "tasks": ["15"] },
+    { "id": 19, "tasks": ["16"] },
+    { "id": 20, "tasks": ["17"] },
+    { "id": 21, "tasks": ["18"] },
+    { "id": 22, "tasks": ["19"] }
   ]
 }
 ```
