@@ -185,7 +185,7 @@ Paths are SDK paths at commit `6649734181e019e242607db6569e344e70c6f59a` unless 
 | E13 | Reconnect backoff and auth-failure wait | `noise_control.cpp:121-123`, `:2859-2885`, `:2893`, `:4020` |
 | E14 | Auth refresh and reconnect | `esp32/main/app.c:2224`, `:5257`; `noise_control.cpp:5237` |
 | E15 | Control stream and tunnel paths | `noise_control.cpp:1257-1258`, `:3563`; `esp32/main/noise_tunnel.h:32`; `noise_control.cpp:3702` |
-| E16 | Tunnel on by default; `net.forward` on by default; tunnel RAM note | `esp32/main/Kconfig.projbuild:219-221`, `:224-225`, `:245-248` |
+| E16 | Tunnel on by default; `net.forward` on by default and its one-hour help text; tunnel RAM note | `esp32/main/Kconfig.projbuild:219-221`, `:224-225`, `:245-251` |
 | E17 | `device.health` and `device.guide` registrations and handlers | `noise_control.cpp:2029`, `:2035`, `:2485`, `:2559`, `:2717`, `:2719` |
 | E18 | `device.discover` gate and 90 s timeout | `noise_control.cpp:2042-2048` |
 | E19 | `sensors.read` gates | `noise_control.cpp:2309-2333` |
@@ -204,7 +204,7 @@ Paths are SDK paths at commit `6649734181e019e242607db6569e344e70c6f59a` unless 
 | E32 | Chat body names the node | `esp32/components/muse/muse_chat_priv.h:77` |
 | E33 | Option answer message and widgets state | `esp32/components/muse/muse_options_json.c:186-198`; `muse_chat_session.cpp:2574`; `esp32/docs/reply-option-selection.md:19`, `:42`, `:59-63`, `:71-72` |
 | E34 | Picture request: fixed text, hold, and its gate | `esp32/main/session_image.c:212-239`, `:259`; `esp32/main/session_image.h:18-26`; `esp32/main/session_image_core.c:73` |
-| E35 | Face look and image fetches are device pulls | `esp32/main/mg_face.c:579`; `esp32/main/mg_face_core.h:23`; `esp32/main/image_fetch.c:674` |
+| E35 | Face look and image fetches are device pulls. The face look is inside the `MUSE_AVATAR_FACE` guard. | `esp32/main/mg_face.c:24` (guard, closes at `:1308`), `:579`; `esp32/main/mg_face_core.h:23`; `esp32/main/image_fetch.c:674` |
 | E36 | Face and voice gates | `esp32/main/Kconfig.projbuild:814-818`, `:928-932` |
 | E37 | Chat path default on with PSRAM | `esp32/components/muse/Kconfig:777-781` (`MUSE_HATCH`); `config/sdkconfig.muse-amusant-v2-companion:12` (repository) |
 | E38 | Standalone BLE gate and default | `esp32/components/muse_gadget_ble/Kconfig:87-90` |
