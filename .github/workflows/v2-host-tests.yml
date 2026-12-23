@@ -54,6 +54,8 @@ jobs:
           python --version
           gcc --version | head -n 1
           git --version
+          # pwsh is preinstalled on ubuntu-24.04; tests/v2 runs the PowerShell parse test when it is present
+          (pwsh --version || echo "pwsh not found: the PowerShell parse test will be skipped")
       - name: Python suite (tests/v2)
         run: python -m unittest discover -s tests/v2 -p "test_*.py" -v
       - name: Host C tests
