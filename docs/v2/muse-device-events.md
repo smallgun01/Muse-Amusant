@@ -1,6 +1,6 @@
 # Device-initiated events to Muse (task 22)
 
-> **READ-ONLY INVESTIGATION (task 22), PRELIMINARY until the owner records the decisions for tasks 8, 11 and 12.** This page records findings. It does not decide anything for the owner (requirement 12.2).
+> **READ-ONLY INVESTIGATION (task 22). Owner decisions recorded 2026-12-23: tasks 8, 11 and 12 cancelled.** This page records findings, with the labels as written. The decisions are in `requirements.md` and `tasks.md`, not here (requirement 12.2).
 
 | Item | Value |
 |---|---|
@@ -226,7 +226,7 @@ Paths are SDK paths at commit `6649734181e019e242607db6569e344e70c6f59a` unless 
 | E44 | `ir.send` rules and disabled state | `components/amusant/guide/muse-ir.md:47-50`, `:70`; `components/amusant/amusant_muse.c:25`, `:514-515` (repository) |
 | E45 | Measured `link.register` size on the owner's build | `docs/v2/gate-g1.md:81` (repository) |
 | E46 | G1 result: preset transmit and Muse `ir.send` PASS on hardware (appliance reaction owner-reported); learning NOT CLOSED | `.kiro/specs/jellii-unleashed/requirements.md`, "G1 result against this spec" (repository) |
-| E47 | Owner decisions: task 8 waits for task 22, and the device-push rule; task 9 reason; task 12 gates 8 and 11 | `requirements.md`, "Scope decisions after the G1 release" table; `tasks.md`, tasks 8, 11 and 12 status lines (`:173`, `:207-208`) (repository) |
+| E47 | Owner decisions: task 8 waits for task 22, and the device-push rule; task 9 reason; task 12 gates 8 and 11 | `requirements.md`, "Scope decisions after the G1 release" table; `tasks.md`, tasks 8, 11 and 12 status lines as they were during the investigation, before the decisions of 2026-12-23 (repository) |
 | E48 | Display gates: `display.*` and `HOMEHUB_DISPLAY_COMMANDS` | `noise_control.cpp:2164-2177`; `esp32/main/Kconfig.projbuild:917-921` |
 | E49 | Serial line that reports the registration size | `docs/v2/serial-baseline-diag.md:620` (repository) |
 | E50 | Owner logs: 35 session logs read for generic counts (193 and 477 heartbeat lines, five registrations, reconnect waits, teardown silence, refresh count, tunnel open, no error-report line) | Owner session logs under `.cache/v2/evidence/session/` (git-ignored, local only). Counts only, no identifiers. |
