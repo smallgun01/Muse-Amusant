@@ -200,9 +200,13 @@ Store model: schema version, stable short ID (not a household identifier), displ
 
 ### 3. BMI270 motion service
 
+> Status 2026-12-23: DEFERRED pending task 22 (tasks 8, 11, 12). Kept as a proposal, not a plan.
+
 Use the upstream `bmi270_device` adapter and `imu_events` if possible. The candidate documents Espressif `bmi270_sensor` 0.4.1 with `i2c_bus` 1.5.2 and `cmake_utilities` 0.5.3 in its optional dependency gate; inspect exact manifest and compatibility. Extend the board selector for StickS3; do not copy StopWatch axis/sign mapping without verifying the vendor axes and six-face tests. Preserve the board's existing I2C master bus. Lazy init on first consumer, 25–50 Hz UI sampling target, existing adapter's internal rate may differ; derive effective rates and measure. Use screen-relative units (g, degrees/s), timestamp and data age. Prefer upstream orientation output; roll/pitch from calibrated gravity at rest, no absolute heading or drift-free yaw claim. Gesture recognition uses bounded windows/cooldown, enable per profile; face-down stable for ~500 ms is a proposed starting threshold, not calibrated performance. Validate shake/double-tap/face direction with physical tests and report false positives. Use reference-counted consumers and suspend sensors when none remain. Registry currently supports one listener; for local consumers use a narrow dispatcher, preserve WASM listener semantics if later enabled, not competing registrations. Step counting optional; no automatic IMU wake until PMIC interrupt and wake/power path verified.
 
 ### 4. Native UI, Pet and local timer
+
+> Status 2026-12-23: the IR screens are built (tasks 5, 6). The Motion, Timer and Pet parts are CANCELLED (task 9) or DEFERRED (task 8); they are kept as history, not a plan.
 
 Home is still the Muse hedgehog face. Side press opens existing menu; add Tools entry and use existing selection semantics. Native screens: IR (list/learn/preview/confirm/send), Motion (roll/pitch, sensor status), Timer (start/pause/resume/cancel), Developer (resource snapshot); optional Pet controls. On 135×240 no-touch UI, provide concise labels and explicit focus. `muse_app_view_open/close`, root/lock, input and exit callbacks, `muse_app_view_talk_to_muse()` are candidate seams; verify actual Kconfig/linking and reserved pairing interaction. Upstream app view supports holding primary ~2s to exit unless PTT ownership is reassigned; avoid modifying global key behavior. Each tool owns a small state machine and hands off button edges exactly once. UI callbacks enqueue work and return; worker posts results back to LVGL under proper lock. All exit paths cancel active operations, detach callbacks and destroy only owned UI objects. Test real buttons; simulator if suitable tests layout but not hardware.
 
@@ -211,6 +215,8 @@ Pet is a local overlay/state producer, not an alternative Muse lifecycle. Priori
 Timer: monotonic deadline, 1–7200 s, explicit pause stores remaining duration, resume computes new deadline. Expiry transition is one-shot; on light sleep, recompute remaining with validated monotonic source. On reboot/deep sleep reset timer to idle, display no false completion (document if upstream timer source differs). Use existing display/audio facilities; visual alert if audio resource busy. Initial profiles may use face-down to pause only when timer is running and rule explicitly enabled. No timer alarms actuate physical equipment automatically in core.
 
 ### 5. Official Muse command adapter
+
+> Status 2026-12-23: only `ir.list` and `ir.send` are built. `timer.start` and `timer.status` depended on cancelled task 9, `scene.run` on cancelled tasks 13 and 14, and `motion.read` is DEFERRED with task 11. Those rows are history.
 
 Follow upstream `esp32/AGENTS.md` section Adding a command: advertise same name in `build_register_json()`; handle in `on_ws_command()`, validate presence/type/size/range (registration schemas are not automatic validation), use `command_error` or `{ "ok": true, "payload": ... }`. Slow operations use owned task inputs, `_async` result marker and `noise_ctrl_send_command_result()` exactly once for the correct generation, with request/session lifetime rules. Consult actual function signatures and return conventions. Link identity remains official `device_family: gadget`, board model ID unchanged. Register enabled commands only, measure serialized length including all existing commands. Guide <=4096 UTF-8 bytes; do not embed owner info, secrets, remote names/codes or override Muse rules. Return bounded metadata; no raw pulses or direct PMIC/GPIO tools. Candidate external app status may change; real server discovery/invocation must be separately tested.
 
@@ -413,9 +419,11 @@ mocked disconnected Muse/Wi-Fi does not affect approved local tool state or time
 
 consumed press/release cannot leak into PTT or confirmation; preemption tears down only tool-owned UI; security prompt priority unchanged. Validates 3.3, 5.1–5.3, 5.6.
 ### Property 7: Finite rule execution
+> History: the rule engine (tasks 13, 14) is cancelled, 2026-12-23.
 
 event queue overflow never expands memory; rule-generated events do not recurse, cooldown/disabled profile suppress action, scene stops at first error. Validates 9.1–9.6.
 ### Property 8: Monotonic timer
+> History: the local timer (task 9) is cancelled, 2026-12-23.
 
 time advances with valid monotonic source, pause/resume preserves remaining duration, expiry emitted once, reset does not replay. Validates 8.3–8.4.
 ### Property 9: Configuration isolation
@@ -466,7 +474,7 @@ Consequence: a HID mode would compete with the lazy-BLE memory decision (finding
 
 - BLE HID (deferred 2026-12-23; see "BLE HID findings (task 16)"): candidate upstream offers `CONFIG_MUSE_GADGET_BLE_HID`/`MUSE_HID=1`; verify exact profile, controller support, pairing and coexistence memory; allow only approved presentation/media controls and explicit local mode. Do not implement arbitrary keystroke injection.
 - Grove: select one real sensor after owner provides hardware; verify power/pins/address and rail sharing, use upstream environmental sensor command if applicable. No generic blind scanning.
-- WASM: candidate apps API 1.3 / WAMR 2.4.5 (verify pin); existing `MUSE_WASM_APPS` excludes `HOMEHUB_BLE_COMMANDS` because registration can exceed 8 KB. App budget is dynamically capped at 2 MiB PSRAM, reserves 1 MiB, refuses below its minimum per upstream; docs report fonts/decoders add ~320 KB Flash but total StickS3 incremental size is unknown. Existing 8 MiB table lacks apps/files storage. Test feature-on compilation and temporary benign app (e.g. hello/timer) only if admission and resources permit; no persistent install promise, no repartitioning. Do not disable BLE features silently to fit. If native tools already solve the use case, keep WASM deferred.
+- WASM (CANCELLED 2026-12-23, task 18; history): candidate apps API 1.3 / WAMR 2.4.5 (verify pin); existing `MUSE_WASM_APPS` excludes `HOMEHUB_BLE_COMMANDS` because registration can exceed 8 KB. App budget is dynamically capped at 2 MiB PSRAM, reserves 1 MiB, refuses below its minimum per upstream; docs report fonts/decoders add ~320 KB Flash but total StickS3 incremental size is unknown. Existing 8 MiB table lacks apps/files storage. Test feature-on compilation and temporary benign app (e.g. hello/timer) only if admission and resources permit; no persistent install promise, no repartitioning. Do not disable BLE features silently to fit. If native tools already solve the use case, keep WASM deferred.
 
 ## References (verified starting points)
 

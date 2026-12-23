@@ -6,7 +6,7 @@
 **Target:** M5Stack StickS3 (K150), ESP32-S3, Muse-Amusant\
 **Spec revision:** 1.2 | 2026-12-23 | Requirements-first Feature Spec (1.0 of 2026-12-13, amended: see "Owner decisions and release scope")
 
-Turn Jellii from a Muse voice endpoint into a useful offline multitool with an optional AI control plane. Preserve the working Muse companion experience. Reuse upstream Muse Gadget SDK mechanisms, provide one implementation of each hardware operation, and make local UI and authorized Muse requests share it. Prioritize a demonstrable IR vertical slice, then motion tools, the hedgehog, and bounded offline automation. Do not rebuild a phone app or compete on native live voice.
+Turn Jellii from a Muse voice endpoint into a useful offline multitool with an optional AI control plane. Preserve the working Muse companion experience. Reuse upstream Muse Gadget SDK mechanisms, provide one implementation of each hardware operation, and make local UI and authorized Muse requests share it. Prioritize a demonstrable IR vertical slice, then motion tools, the hedgehog, and bounded offline automation. (Scope change, owner 2026-12-23: the offline automation is cancelled and the motion tools are deferred; see "Owner decisions and release scope".) Do not rebuild a phone app or compete on native live voice.
 
 This is a staged spec, not permission to execute every stage. Start with Foundation (tasks 1–3) and the IR slice (tasks 4–7), observing the checkpoints in `tasks.md`. Later mandatory requirements describe the intended v2 target; they are not claims of completed work or authorization to bypass checkpoints. Stretch features are explicitly opt-in.
 
@@ -28,16 +28,16 @@ This is a staged spec, not permission to execute every stage. Start with Foundat
 |---|---|---|
 | G0 Foundation | P0 | Reproducible pinned build, rollback plan, resource/feature audit, common seams |
 | G1 IR vertical slice | P0 | Learn NEC, save/reload, local TX, native UI, authorized Muse list/send using same driver |
-| G2 Motion and companion | P0/P1 | BMI270, level/gesture tools, local hedgehog reactions, native timer, preserved Muse companion |
-| G3 Actions and profiles | P1 | Bounded local rules, profile-aware dispatch, simple scenes; no arbitrary code |
-| G4 Expansion | P2, separately authorized | BLE HID, one Grove sensor, temporary WASM feasibility; not release blockers |
+| G2 Motion and companion | P0/P1 | BMI270, level/gesture tools, local hedgehog reactions, native timer, preserved Muse companion. Status 2026-12-23: companion done (task 10); native timer CANCELLED (task 9); BMI270 tools DEFERRED pending task 22 (tasks 8, 11, 12) |
+| G3 Actions and profiles | P1 | CANCELLED 2026-12-23 (owner; tasks 13, 14, 15). Original outcome: bounded local rules, profile-aware dispatch, simple scenes; no arbitrary code |
+| G4 Expansion | P2, separately authorized | BLE HID, one Grove sensor, temporary WASM feasibility; not release blockers. Status 2026-12-23: HID and the sensor DEFERRED (tasks 16, 17, 19); WASM CANCELLED (task 18) |
 
 ## Owner decisions and release scope
 
 Recorded after the G1 checkpoint (no private data). The acceptance criteria below stay as written, except where one is marked as amended.
 
 - **Release scope (owner, 2026-12-15).** This release is G1 (tasks 4-7) plus companion parity (task 10) and one combined acceptance gate. Task 7 became that combined gate (IR and v1 companion parity in one owner-attended hardware session); its record is `docs/v2/gate-g1.md`. The separate G2 gate (task 12) is not used for this release.
-- **Deferred, not started:** tasks 8, 9 and 11 (motion service, Motion Lab and timer, motion and timer Muse commands), tasks 13-15 (profiles, rules, scenes; G3) and the optional tasks 16-19 (G4). Requirements 7, 8.1-8.4 and 9, and the G2/G3 parts of requirements 2, 5 and 6, describe the intended v2 target and are not claims of completed work. Requirement 8.5 and 8.6 (companion patches, agent status) are covered by task 10.
+- **Deferred, not started (HISTORY, superseded on 2026-12-23 by the decisions below: 9, 13, 14, 15 and 18 are cancelled):** tasks 8, 9 and 11 (motion service, Motion Lab and timer, motion and timer Muse commands), tasks 13-15 (profiles, rules, scenes; G3) and the optional tasks 16-19 (G4). Requirements 7, 8.1-8.4 and 9, and the G2/G3 parts of requirements 2, 5 and 6, describe the intended v2 target and are not claims of completed work. Requirement 8.5 and 8.6 (companion patches, agent status) are covered by task 10.
 - **Amendment A, owner-approved 2026-12-21: built-in long-frame transmit presets.** Criterion 4.8 (added below) allows built-in, fixed, offline-generated long-frame presets (for example a Hitachi AC344 air-conditioner frame). They can be sent only from the device menu or by an authorized Muse `ir.send` of a stored record (Muse permission default off). They are never remote-supplied waveforms, and nothing sweeps. This narrows the "air-conditioner state frames are stretch investigations" sentence of 4.2 for built-in presets only. Wording is kept consistent with `docs/v2/ir-tx-presets.md` section 5 and `AGENTS.md` invariant 5.
 - **G1 result against this spec** (`docs/v2/gate-g1.md`): transmit of built-in presets and Muse `ir.send` PASS on hardware (tested on image `BetaRail-tx2` (commit `7238894`); evidence grade: the appliance reaction is OWNER-REPORTED and the log counters (`sent` 10 to 17, `send_failed` 0, rail released, no reset) are VERIFIED, as defined in `docs/v2/gate-g1.md` section 0. The merged PR #7 head (`BetaRail-tx3`, `279d264`) has offline verification only (host tests and build) and no hardware run; see `docs/v2/ir-tx-presets.md` section 10); criterion 4.6 is **not met for learning**: the on-board receiver path is degraded (short end-of-mark pulses, so standard NEC learn fails on the tested unit), so three learn attempts and a learned-signal replay were not demonstrated. RX learn stays NOT CLOSED.
 - **Follow-up (pending, separate PR on another branch):** on-device NEC learning by decoding pulse intervals. Until it is merged and run on the device, learn stays NOT CLOSED.
@@ -133,7 +133,7 @@ Out of scope unless separately approved: hardware replacement, OTA rollout, repa
 1. WHEN on the normal face, THE SYSTEM SHALL preserve front-button PTT and existing side-button menu behavior. The menu SHALL offer a single Tools entry when enabled, using the existing Muse menu/view mechanism.
 2. WHEN a native tool is open, THE SYSTEM SHALL provide visible two-button controls, consistent Back/Exit, bounded scrolling and no touch-only requirement. The exact exit gesture SHALL be verified against upstream `muse_app_view` button ownership; it SHALL not accidentally trigger PTT or confirm pairing.
 3. WHEN returning to the face, THE SYSTEM SHALL restore original input routing and avoid replaying consumed button edges. Pairing/consent prompts SHALL retain priority and require the same physical interaction as upstream.
-4. WHEN Wi-Fi, BLE or Muse is disconnected, THE SYSTEM SHALL keep local IR, level, timer and other locally enabled tools usable without network requests.
+4. WHEN Wi-Fi, BLE or Muse is disconnected, THE SYSTEM SHALL keep local IR, level, timer and other locally enabled tools usable without network requests. (Level and timer tools are cancelled or deferred as of 2026-12-23; the rule applies to the tools that exist.)
 5. WHEN using a tool on the 135×240 non-touch display, THE SYSTEM SHALL fit controls and feedback without clipping, and SHALL display clear busy/timeout/offline/resource errors. G2 SHALL restore or provide equivalent Traditional Chinese and English caption support without blank glyph regression.
 6. WHEN an active tool is preempted, THE SYSTEM SHALL clean up its resources and return to the appropriate upstream view, with no dangling LVGL objects or callback references.
 
@@ -148,12 +148,14 @@ Out of scope unless separately approved: hardware replacement, OTA rollout, repa
 3. IF remote control is disabled, a request is malformed, a device is busy, a record is missing, a request is expired/replayed, or a session changes before dispatch, THEN THE SYSTEM SHALL deny or safely cancel the operation and SHALL not produce a physical side effect; duplicate delivery within the supported deduplication window SHALL not send twice. Already-started physical effects cannot be undone and SHALL be reported accurately.
 4. WHEN returning a command result, THE SYSTEM SHALL use the upstream Link result envelope and a clear success/failure description; an async handler SHALL send one result for its valid session generation, and SHALL not leak secrets, raw IR timings or private identifiers in logs.
 5. WHEN completing the G1 end-to-end test, THE SYSTEM SHALL demonstrate an owner-issued request from the paired Muse App to list and send a saved IR command; no protocol impersonation, alternate identity, direct VM API or additional MCP/Relay service is needed. If Muse cannot discover or invoke the command, the local slice may be demonstrated but the Muse gate remains BLOCKED.
-6. WHEN G2 adds motion or timer integration, THE SYSTEM SHALL expose bounded read/status operations and validated timer control only after the owner opts in; it SHALL not stream continuous sensor data to Muse or invent device-to-agent push APIs.
-7. WHEN G3 adds rules, THE SYSTEM SHALL allow Muse to request only a bounded proposal or explicitly enabled named action/scene; autonomous changes to permissions, profile activation, physical controls or persistent rules SHALL require local confirmation and SHALL not be authorized merely by guide text.
+6. *(Deferred pending task 22; the timer part is cancelled with task 9.)* WHEN G2 adds motion or timer integration, THE SYSTEM SHALL expose bounded read/status operations and validated timer control only after the owner opts in; it SHALL not stream continuous sensor data to Muse or invent device-to-agent push APIs.
+7. *(CANCELLED 2026-12-23, tasks 13 and 14.)* WHEN G3 adds rules, THE SYSTEM SHALL allow Muse to request only a bounded proposal or explicitly enabled named action/scene; autonomous changes to permissions, profile activation, physical controls or persistent rules SHALL require local confirmation and SHALL not be authorized merely by guide text.
 
 ### Requirement 7: Motion tools and gestures (G2)
 
 **User Story:** As the owner, I want to use Jellii as a level, motion sensor and gesture controller.
+
+> Status 2026-12-23: DEFERRED pending task 22 (tasks 8, 11, 12). The criteria below stay as written and are not planned work.
 
 #### Acceptance Criteria
 
@@ -168,6 +170,8 @@ Out of scope unless separately approved: hardware replacement, OTA rollout, repa
 
 **User Story:** As the owner, I want Jellii to remain my recognizable companion while adding offline interaction and a useful timer.
 
+> Status 2026-12-23: criteria 8.5 and 8.6 (companion patches, agent status) are done in task 10. Criteria 8.1 to 8.4 (pet reactions, local timer) belong to cancelled task 9 (and deferred task 8 for the gestures) and are not planned work; they stay as written.
+
 #### Acceptance Criteria
 
 1. WHEN disconnected or idle, THE SYSTEM SHALL allow local hedgehog reactions to enabled gestures without calling an LLM, while preserving the existing avatar's recognizable identity.
@@ -180,6 +184,8 @@ Out of scope unless separately approved: hardware replacement, OTA rollout, repa
 ### Requirement 9: Bounded local Actions, Rules and Profiles (G3)
 
 **User Story:** As the owner, I want to combine hardware triggers with useful actions while preventing accidental or unauthorized execution.
+
+> Status 2026-12-23: CANCELLED (owner; tasks 13, 14, 15). Rules and scenes are left to Muse. The criteria below stay as written for traceability and are not planned work.
 
 #### Acceptance Criteria
 
@@ -208,9 +214,9 @@ Out of scope unless separately approved: hardware replacement, OTA rollout, repa
 
 #### Acceptance Criteria
 
-1. WHEN explicitly authorized to explore BLE HID, THE SYSTEM SHALL reuse upstream opt-in HID support where feasible, test with the owner's paired computer, permit only approved presentation/media keys in an explicit controller profile, and avoid arbitrary keyboard text, scripts, credential input or bypass of OS pairing. It SHALL report connection coexistence and heap deltas.
-2. WHEN an owner-selected Grove sensor is available and authorized, THE SYSTEM SHALL verify electrical requirements, address and pins, isolate power ownership, and report readings through upstream `sensors.read` where applicable; it SHALL not implement generic blind bus probing or unbounded GPIO control.
-3. WHEN WASM feasibility is authorized, THE SYSTEM SHALL evaluate `MUSE_WASM_APPS` separately using pinned upstream, existing 8 MiB partitions and actual heap; it SHALL test one temporary benign app if supported, respecting upstream app admission/permissions and BLE-command incompatibility. It SHALL not promise persistent installs or change partition layout.
+1. *(DEFERRED, task 16.)* WHEN explicitly authorized to explore BLE HID, THE SYSTEM SHALL reuse upstream opt-in HID support where feasible, test with the owner's paired computer, permit only approved presentation/media keys in an explicit controller profile, and avoid arbitrary keyboard text, scripts, credential input or bypass of OS pairing. It SHALL report connection coexistence and heap deltas.
+2. *(DEFERRED, task 17; see the Grove pin plan in `design.md`, section 8.)* WHEN an owner-selected Grove sensor is available and authorized, THE SYSTEM SHALL verify electrical requirements, address and pins, isolate power ownership, and report readings through upstream `sensors.read` where applicable; it SHALL not implement generic blind bus probing or unbounded GPIO control.
+3. *(CANCELLED 2026-12-23, task 18.)* WHEN WASM feasibility is authorized, THE SYSTEM SHALL evaluate `MUSE_WASM_APPS` separately using pinned upstream, existing 8 MiB partitions and actual heap; it SHALL test one temporary benign app if supported, respecting upstream app admission/permissions and BLE-command incompatibility. It SHALL not promise persistent installs or change partition layout.
 4. IF a stretch capability violates a resource/compatibility gate, THEN THE SYSTEM SHALL keep it disabled and report why; the core release SHALL not depend on it.
 
 ### Requirement 12: Device-initiated events to Muse (investigation, task 22)
@@ -227,4 +233,4 @@ This is a stub. It asks a question and does not describe a feature to build.
 
 ## Success definition
 
-The first meaningful result is a reversible, measured G1 vertical slice: a real learned NEC command can be saved and replayed locally offline, then called from the owner's Muse App through the same service. The v2 beta adds measured motion tools, the recognizable companion, local timer and bounded profile rules. No hardware-dependent acceptance can be marked passed using only a build or a mock. A failed or blocked feature is a valid experiment outcome, not permission to bypass a gate.
+The first meaningful result is a reversible, measured G1 vertical slice: a real learned NEC command can be saved and replayed locally offline, then called from the owner's Muse App through the same service. The v2 beta adds measured motion tools (deferred pending task 22, 2026-12-23), the recognizable companion (done, task 10), local timer (cancelled 2026-12-23, owner) and bounded profile rules (cancelled 2026-12-23, owner). That last sentence is the original text, kept as history. No hardware-dependent acceptance can be marked passed using only a build or a mock. A failed or blocked feature is a valid experiment outcome, not permission to bypass a gate.

@@ -2,7 +2,7 @@
 
 Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.md` before starting. Checkboxes show the state at 2026-12-23: tasks 1-7 and 10 are done (G1 PASS for transmit presets and Muse `ir.send`; RX learn is NOT CLOSED and is carried by follow-up task 20), tasks 9, 13, 14, 15 and 18 are CANCELLED (owner, 2026-12-23), tasks 8, 11, 12, 16, 17 and 19 are deferred and not started (8, 11 and 12 wait for the outcome of investigation task 22), the NEC learn follow-up (task 20) is pending, and tasks 21 (external Grove IR emitters) and 22 (device-initiated events investigation) are new and not started. Cancelled and deferred tasks keep their text and carry a status line (cancelled tasks are marked optional, `- [ ]*`); see "Scope decision (owner, 2026-12-23)" below. Requirement references are acceptance-criterion numbers from `requirements.md`.
 
-**Execution policy:** Run tasks individually, in dependency order. Do not choose Run All across a gate. The gate tasks (3, 7, 12, 15, 19) require owner acceptance and independent review; a missing device, toolchain, measurement or authorization is BLOCKED/NOT RUN, not PASS. An owner may explicitly authorize continuing *offline implementation only* after an unavailable physical test; this is not hardware acceptance or permission to execute a later physical/external action. Stretch tasks 16–19 are optional and each needs separate scope approval. Within an approved scope, implement and test autonomously; do not ask about routine reversible coding choices.
+**Execution policy:** Run tasks individually, in dependency order. Do not choose Run All across a gate. The gate tasks (3, 7, 12 and 19) require owner acceptance and independent review (gate 15 is cancelled, owner 2026-12-23); a missing device, toolchain, measurement or authorization is BLOCKED/NOT RUN, not PASS. An owner may explicitly authorize continuing *offline implementation only* after an unavailable physical test; this is not hardware acceptance or permission to execute a later physical/external action. Stretch tasks 16, 17 and 19 are optional and each needs separate scope approval (task 18 is cancelled, owner 2026-12-23). Within an approved scope, implement and test autonomously; do not ask about routine reversible coding choices.
 
 **No external actions:** Local source edits, local branch/worktree preparation, read-only upstream inspection, and local builds/tests within the approved phase are permitted. Never push, open PRs, trigger/re-run Actions, merge, publish, request new access, change partition geometry, erase or flash hardware without the owner's explicit approval of that operation. Never spend credits merely to exhaust a balance; report actual usage if Kiro exposes it and stop before any limit/extra paid usage. Do not claim any unobserved usage or estimate as fact. Never copy SDK tokens, private backups or serial secrets into reports or chats.
 
@@ -16,7 +16,7 @@ Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.m
 - *Secret scan:* one script, `python scripts/v2/scan_secrets.py`, run once on the staged files before each commit (private values come from the git-ignored `.cache/v2/private-identifiers.txt`).
 
 **Scope decision (owner, 2026-12-15).** This release = G1 (IR: tasks 4–6) + task 10 (rebase the necessary v1 companion patches: hedgehog avatar, Noto TC font, PTT/reply path, lifecycle; evaluate #661 status support) + ONE combined acceptance gate. That gate replaces the separate G1 gate (task 7) and G2 gate (task 12) for this release: one owner-attended hardware session covering IR and v1 parity (evidence in `docs/v2/gate-g1.md`).
-- *DEFERRED until after this release is used (kept, not deleted):* tasks 8, 9, 11 (motion service, Motion Lab/timer, motion/timer Muse commands); tasks 13–15 (profiles, rules, scenes; G3); optional tasks 16–19.
+- *DEFERRED until after this release is used (kept, not deleted). HISTORY: superseded on 2026-12-23 (see the next decision): tasks 9, 13, 14, 15 and 18 are now CANCELLED, tasks 8, 11 and 12 wait for task 22, and tasks 16, 17 and 19 stay deferred.* Original list: tasks 8, 9, 11 (motion service, Motion Lab/timer, motion/timer Muse commands); tasks 13–15 (profiles, rules, scenes; G3); optional tasks 16–19.
 - *Dependency change for this release:* task 10 depends on 6 (not 7).
 - *Reduced scope, as delivered (2026-12-23):* the release covers G1 IR plus companion parity. Task 7 became the combined gate, recorded in `docs/v2/gate-g1.md`: IR transmit of built-in presets and Muse `ir.send` PASS on hardware (tested on image `BetaRail-tx2` (commit `7238894`); evidence grade: the appliance reaction is OWNER-REPORTED and the log counters (`sent` 10 to 17, `send_failed` 0, rail released, no reset) are VERIFIED, as defined in `docs/v2/gate-g1.md` section 0. The merged PR #7 head (`BetaRail-tx3`, `279d264`) has offline verification only (host tests and build) and no hardware run), v1 companion parity PASS with partial items, and RX learn DEGRADED (hardware) and NOT CLOSED. Interval-decode NEC learning is a follow-up (task 20). The owner approved built-in, fixed, offline-generated long-frame transmit presets (requirements 4.8; `docs/v2/ir-tx-presets.md`).
 - *Repository state:* the G1 work is on `main`, merged through owner-opened pull requests. The agent never pushes or opens a PR.
@@ -93,6 +93,8 @@ Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.m
 
 ## G2 — Motion, Jellii Life, timer and companion
 
+> Status 2026-12-23: task 10 is done. Task 9 (Motion Lab, timer, pet) is CANCELLED. Tasks 8, 11 and 12 are DEFERRED and wait for task 22. The text below is kept as history.
+
 - [ ] 8. Port BMI270 adapter and implement motion service
   - Status: DEFERRED, decision pending (owner, 2026-12-23): waits for the outcome of task 22 (can the device push events to Muse?). If it cannot, this task will likely be cancelled. Not started; do not start without a new owner decision.
   - Dependencies: 7 (owner authorization for G2).
@@ -113,7 +115,7 @@ Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.m
 
 - [x] 10. Rebase necessary v1 companion patches and validate upstream status support
   - Status: DONE. Port notes and decision matrix: `docs/v2/companion-beta.md`; hardware parity in `docs/v2/gate-g1.md` sections 4.1-4.4.
-  - Dependencies: 7; coordinate with 8 and 9 on same source tree (execute serially unless isolated worktrees are used and owner accepts integration plan).
+  - Dependencies: 7. (When written, this task also said to coordinate with 8 and 9 on the same source tree; that no longer applies: 9 is cancelled and 8 is deferred.)
   - Evaluate all five v1 patches individually. Preserve Noto TC and licenses, recognizable hedgehog, PTT and working reply path; keep optional ElevenLabs with existing secure provisioning or document verified equivalent/seek owner acceptance of removal. Rework lifecycle patch only as needed. Evaluate lazy-BLE with same-revision A/B and actual heap; do not remove solely because #447 merged.
   - Inspect #661 main-chat agent status and candidate board support; map only documented states, distinguish stale/disconnected/unknown, record subscription limit. No unsupported live voice workaround, cross-agent tracking claim or identity spoofing.
   - Test existing host regressions, glyphs/pagination, lifecycle distinctions, feature flags; compare signed app and memory measurements. Build an integrated beta candidate locally, report what is intentionally omitted and why. If #661 cannot operate on StickS3, treat as deferred rather than fake data.
@@ -138,6 +140,8 @@ Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.m
   - _Requirements: 2.1–2.7, 3.1–3.5, 5.1–5.6, 6.6, 7.1–7.6, 8.1–8.6, 10.1–10.5_
 
 ## G3 — Composable local actions, rules and profiles
+
+> Status 2026-12-23: the whole group is CANCELLED (owner): tasks 13, 14 and 15. The tasks are marked optional (`- [ ]*`) and are never executed. The text below is kept as history.
 
 - [ ]* 13. Implement bounded profile/rule store and event-action execution
   - Status: CANCELLED (owner, 2026-12-23): rules are left to Muse. Not started; the task text below is kept for the record.
@@ -166,6 +170,8 @@ Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.m
 
 ## G4 — Optional expansion (DO NOT start without separate owner approval)
 
+> Status 2026-12-23: task 18 (WASM) is CANCELLED. Tasks 16, 17 and 19 are DEFERRED.
+
 These tasks are deliberately optional, not core-beta dependencies. Select only one at a time after G3 resource review; keep separate feature flags and use the same gate discipline. If the owner declines, leave unchecked and record DEFERRED in the gate report.
 
 - [ ] 16. Optional: BLE HID presentation/media controller feasibility
@@ -184,7 +190,7 @@ These tasks are deliberately optional, not core-beta dependencies. Select only o
 
 - [ ]* 18. Optional: temporary WASM app feasibility
   - Status: CANCELLED (owner, 2026-12-23): no use case. Not started; the task text below is kept for the record.
-  - Dependencies: 15 and explicit opt-in for WASM.
+  - Dependencies: 15 (itself cancelled) and explicit opt-in for WASM. Cancelled together with 15.
   - Build separate feature configuration with upstream WAMR/app support and current 8 MiB partition table, check actual Kconfig incompatibilities, signed app/heap, app admission and registration length. Do not silently disable a working BLE feature. If feasible and separately authorized, test one benign temporary hello/timer app with supported API and permissions; verify cleanup and restart behavior. No persistent install/files claim, no repartitioning, no generated arbitrary physical-control app.
   - Record resource/UX tradeoff and GO/NO-GO; default core unaffected.
   - _Requirements: 1.3–1.4, 2.2–2.7, 3.1–3.5, 10.3–10.5, 11.3–11.4_
