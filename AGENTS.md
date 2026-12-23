@@ -16,7 +16,9 @@ v2 work ("Jellii Unleashed", experimental, in progress). Details and evidence:
      the workflow file.
    - `.github/workflows/docs-check.yml`: the whitespace check excludes `*.patch` (a blank context line of a unified diff
      is one space by format; the v1 patches have them).
-   - `README.md`, `README.zh-TW.md`: a three-line note that v2 exists and does not change the v1 build.
+   - `README.md`, `README.zh-TW.md`: a three-line note that v2 exists and does not change the v1 build. `README.md` also
+     carries a `v2: Jellii Unleashed (experimental)` section (owner-approved, docs alignment PR 6) that links to `docs/v2/`;
+     `README.zh-TW.md` keeps the note only.
    - `.gitignore`: one added line, `__pycache__/` (Python bytecode from the v2 tests and scripts). The `.cache/` entry
      for the local SDK checkout, builds and evidence already exists on `main`.
    - `.github/workflows/v2-host-tests.yml` is new and v2-owned (it is not a change to a v1 workflow).
