@@ -19,6 +19,10 @@
 
 ## As built and merged (G1, 2026-12-23)
 
+**Canonical source.** The documents under `docs/v2/` are canonical for implementation detail. This design summarizes them and links to them. Where this design and one of those documents differ, the document wins.
+
+**Hardware evidence for the transmit result:** Tested on image `BetaRail-tx2` (commit `7238894`); evidence grade: the appliance reaction is OWNER-REPORTED and the log counters (`sent` 10 to 17, `send_failed` 0, rail released, no reset) are VERIFIED, as defined in `docs/v2/gate-g1.md` section 0. The merged PR #7 head (`BetaRail-tx3`, `279d264`) has offline verification only (host tests and build) and no hardware run.
+
 This section records what the merged code does where the proposals below differ or add detail. It links to the docs on `main` instead of repeating them; where the text below disagrees with this section or with those docs, they win. Scope: G1 IR plus companion parity (tasks 4-7 and 10). Tasks 8, 9 and 11-19 are deferred and not built, so the motion, timer, rule and scene parts of this design are still proposals. Task 7 became the combined gate, recorded in [`gate-g1.md`](../../../docs/v2/gate-g1.md).
 
 | Topic | As built | Where |

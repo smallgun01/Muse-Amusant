@@ -291,9 +291,11 @@ The other variants (`Upstream`, `FeatureOff`, `IrOn`, `IrTools`, `IrMuse`) are b
 
 **What works (G1, hardware).** Details and labels are in [`docs/v2/gate-g1.md`](docs/v2/gate-g1.md).
 
-- **IR transmit presets: PASS.** Built-in presets sent from the device menu actuated a TV (NEC) and an air conditioner (Hitachi AC344 long frame). The air-conditioner waveform itself was not measured.
-- **Muse send: PASS.** Three authorized Muse `ir.send` calls actuated the target. A send reports that a signal was sent, never the appliance state.
-- **Companion parity:** PASS in the owner's session, with partial and not-run items listed in the gate record.
+- **IR transmit presets: PASS** (image `BetaRail-tx2`). Built-in presets sent from the device menu actuated a TV (NEC) and an air conditioner (Hitachi AC344 long frame). The air-conditioner waveform itself was not measured.
+- **Muse send: PASS** (image `BetaRail-tx2`). Three authorized Muse `ir.send` calls actuated the target. A send reports that a signal was sent, never the appliance state.
+- **Companion parity:** PASS in the owner's session on the `Beta` image (display OWNER-REPORTED, PTT path VERIFIED in logs), with partial and not-run items listed in the gate record.
+
+**Test image and evidence grade for the two PASS lines above.** The transmit presets and the Muse send were tested on image `BetaRail-tx2` (commit `7238894`). The grade is two-part: the appliance reaction is OWNER-REPORTED (the owner watched the TV and the air conditioner) and the log counters are VERIFIED (`sent` 10 to 17, `send_failed` 0, EXT_5V rail released, no reset). The label definitions are in [`docs/v2/gate-g1.md`](docs/v2/gate-g1.md) section 0. The merged head of PR #7, `BetaRail-tx3` (commit `279d264`), has offline verification only (host tests and build); there is no hardware run of it. Details: [`docs/v2/ir-tx-presets.md`](docs/v2/ir-tx-presets.md) section 10 and [`docs/v2/gate-g1.md`](docs/v2/gate-g1.md).
 - **IR receive and learn: DEGRADED, follow-up.** On the tested unit the receiver path delivers only short end-of-mark pulses, so the standard NEC learn fails. A wired raw dump plus offline interval decoding recovered a TV code. On-device interval-decode learning is a separate follow-up and is not merged; learn is not closed.
 - **Deferred, not started:** motion service, timer, profiles, rules and scenes.
 
