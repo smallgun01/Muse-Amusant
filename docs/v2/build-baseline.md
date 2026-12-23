@@ -95,7 +95,7 @@ One canonical strategy: **source overlay plus an ordered seam patch series**.
 | `AMUSANT_DIAG` | n | `AMUSANT` | Adds the wired console word `amusant.diag` (section 6) |
 
 Neither selects any other symbol. Later tasks added the IR gates and `AMUSANT_TOOLS`. As merged, `AMUSANT_TOOLS` does not
-select `MUSE_APP_VIEW` ([`ir-store-ui.md`](ir-store-ui.md) section on the menu). The motion gates are deferred and do not exist yet.
+select `MUSE_APP_VIEW` ([`ir-store-ui.md`](ir-store-ui.md) section on the menu). The motion gates are cancelled (owner, 2026-12-23) and do not exist.
 
 Configuration guards checked after every build by
 `v2_tools.py check-config` (fails the build on violation):

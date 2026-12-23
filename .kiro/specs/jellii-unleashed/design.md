@@ -1,5 +1,7 @@
 # Design Document
 
+> **v2 goal and scope (owner, 2026-12-23):** the goal is Muse's home-appliance IR bridge, and the v2 scope is frozen at tasks 20, 23, 21 and 24 (IR). Tasks 8, 9, 11-15 and 18 are cancelled; tasks 16, 17 and 19 are out of v2 scope. The motion, timer, pet, rule, scene, profile, HID and sensor parts of this design are history, not plans. See `requirements.md`, "Owner decisions and release scope".
+
 ## Overview
 
 **Jellii Unleashed / Amusant v2** adds native hardware tools to the existing Muse Gadget SDK on StickS3. The firmware remains a single image. Local tools do not call an LLM or depend on the network; Muse is an optional authorized caller. Preserve the v1 baseline and build the feature in small, measured slices. This is a proposed technical design; Kiro must verify every cited seam against the actual checkout before implementation. Changes to the scope, board, partition table, authorization policy, toolchain or upstream pin require a recorded decision and owner approval.
@@ -23,7 +25,7 @@
 
 **Hardware evidence for the transmit result:** Tested on image `BetaRail-tx2` (commit `7238894`); evidence grade: the appliance reaction is OWNER-REPORTED and the log counters (`sent` 10 to 17, `send_failed` 0, rail released, no reset) are VERIFIED, as defined in `docs/v2/gate-g1.md` section 0. The merged PR #7 head (`BetaRail-tx3`, `279d264`) has offline verification only (host tests and build) and no hardware run.
 
-This section records what the merged code does where the proposals below differ or add detail. It links to the docs on `main` instead of repeating them; where the text below disagrees with this section or with those docs, they win. Scope: G1 IR plus companion parity (tasks 4-7 and 10). Tasks 9, 13, 14, 15 and 18 are cancelled and tasks 8, 11, 12, 16, 17 and 19 are deferred (owner, 2026-12-23; see "Scope changes after G1" below), so the motion, timer, rule and scene parts of this design are proposals and history, not plans. Task 7 became the combined gate, recorded in [`gate-g1.md`](../../../docs/v2/gate-g1.md).
+This section records what the merged code does where the proposals below differ or add detail. It links to the docs on `main` instead of repeating them; where the text below disagrees with this section or with those docs, they win. Scope: G1 IR plus companion parity (tasks 4-7 and 10). Tasks 8, 9, 11, 12, 13, 14, 15 and 18 are cancelled and tasks 16, 17 and 19 are out of v2 scope (owner, 2026-12-23; see "Scope changes after G1" below), so the motion, timer, rule and scene parts of this design are proposals and history, not plans. Task 7 became the combined gate, recorded in [`gate-g1.md`](../../../docs/v2/gate-g1.md).
 
 | Topic | As built | Where |
 |---|---|---|
@@ -75,7 +77,7 @@ v1 lazy-BLE patch improved one unit's largest contiguous internal block from ~7 
 | Shared I2C | SDA GPIO47, SCL GPIO48; BMI270 0x68, M5PM1 0x6E, ES8311 0x18 | Use existing native bus; coordinate transactions, don't delete/recreate it |
 | EXT_5V | PMIC register `0x06`, bit 3 in candidate; IR and external expansion share rail | Default output off; reference-count/lease, never enable against external 5V source; verify direction and load before use |
 | Speaker amplifier | M5PM1 GPIO3; board source PMIC speaker state; vendor IR RX requires amp off | Coordinate through audio owner; restore desired state, not an obsolete snapshot |
-| Grove | GPIO9/10, GND and 5V | Optional sensor (task 17, deferred) or, for task 21, one pin as an emitter output (section 8); electrical/pin/bus checks before attach |
+| Grove | GPIO9/10, GND and 5V | Optional sensor (task 17, out of v2 scope) or, for task 21, one pin as an emitter output (section 8); electrical/pin/bus checks before attach |
 | HAT2 | Multiple exposed pins including Boot/power pins | No blind GPIO access or assumed universal compatibility |
 | Battery | Small integrated battery (vendor nominal 250 mAh) | Record actual operating conditions; no battery life promises |
 
@@ -200,13 +202,13 @@ Store model: schema version, stable short ID (not a household identifier), displ
 
 ### 3. BMI270 motion service
 
-> Status 2026-12-23: DEFERRED pending task 22 (tasks 8, 11, 12). Kept as a proposal, not a plan.
+> Status 2026-12-23: CANCELLED (owner; tasks 8, 11, 12, after task 22 found no supported device-to-Muse event path in the pinned SDK (`6649734`) and the v2 configuration (the Muse server side is UNVERIFIED)). Kept as history, not a plan.
 
 Use the upstream `bmi270_device` adapter and `imu_events` if possible. The candidate documents Espressif `bmi270_sensor` 0.4.1 with `i2c_bus` 1.5.2 and `cmake_utilities` 0.5.3 in its optional dependency gate; inspect exact manifest and compatibility. Extend the board selector for StickS3; do not copy StopWatch axis/sign mapping without verifying the vendor axes and six-face tests. Preserve the board's existing I2C master bus. Lazy init on first consumer, 25–50 Hz UI sampling target, existing adapter's internal rate may differ; derive effective rates and measure. Use screen-relative units (g, degrees/s), timestamp and data age. Prefer upstream orientation output; roll/pitch from calibrated gravity at rest, no absolute heading or drift-free yaw claim. Gesture recognition uses bounded windows/cooldown, enable per profile; face-down stable for ~500 ms is a proposed starting threshold, not calibrated performance. Validate shake/double-tap/face direction with physical tests and report false positives. Use reference-counted consumers and suspend sensors when none remain. Registry currently supports one listener; for local consumers use a narrow dispatcher, preserve WASM listener semantics if later enabled, not competing registrations. Step counting optional; no automatic IMU wake until PMIC interrupt and wake/power path verified.
 
 ### 4. Native UI, Pet and local timer
 
-> Status 2026-12-23: the IR screens are built (tasks 5, 6). The Motion, Timer and Pet parts are CANCELLED (task 9) or DEFERRED (task 8); they are kept as history, not a plan.
+> Status 2026-12-23: the IR screens are built (tasks 5, 6). The Motion, Timer and Pet parts are CANCELLED (tasks 8 and 9); they are kept as history, not a plan.
 
 Home is still the Muse hedgehog face. Side press opens existing menu; add Tools entry and use existing selection semantics. Native screens: IR (list/learn/preview/confirm/send), Motion (roll/pitch, sensor status), Timer (start/pause/resume/cancel), Developer (resource snapshot); optional Pet controls. On 135×240 no-touch UI, provide concise labels and explicit focus. `muse_app_view_open/close`, root/lock, input and exit callbacks, `muse_app_view_talk_to_muse()` are candidate seams; verify actual Kconfig/linking and reserved pairing interaction. Upstream app view supports holding primary ~2s to exit unless PTT ownership is reassigned; avoid modifying global key behavior. Each tool owns a small state machine and hands off button edges exactly once. UI callbacks enqueue work and return; worker posts results back to LVGL under proper lock. All exit paths cancel active operations, detach callbacks and destroy only owned UI objects. Test real buttons; simulator if suitable tests layout but not hardware.
 
@@ -216,7 +218,7 @@ Timer: monotonic deadline, 1–7200 s, explicit pause stores remaining duration,
 
 ### 5. Official Muse command adapter
 
-> Status 2026-12-23: only `ir.list` and `ir.send` are built. `timer.start` and `timer.status` depended on cancelled task 9, `scene.run` on cancelled tasks 13 and 14, and `motion.read` is DEFERRED with task 11. Those rows are history.
+> Status 2026-12-23: only `ir.list` and `ir.send` are built. `timer.start` and `timer.status` depended on cancelled task 9, `scene.run` on cancelled tasks 13 and 14, and `motion.read` is CANCELLED with task 11. Those rows are history.
 
 Follow upstream `esp32/AGENTS.md` section Adding a command: advertise same name in `build_register_json()`; handle in `on_ws_command()`, validate presence/type/size/range (registration schemas are not automatic validation), use `command_error` or `{ "ok": true, "payload": ... }`. Slow operations use owned task inputs, `_async` result marker and `noise_ctrl_send_command_result()` exactly once for the correct generation, with request/session lifetime rules. Consult actual function signatures and return conventions. Link identity remains official `device_family: gadget`, board model ID unchanged. Register enabled commands only, measure serialized length including all existing commands. Guide <=4096 UTF-8 bytes; do not embed owner info, secrets, remote names/codes or override Muse rules. Return bounded metadata; no raw pulses or direct PMIC/GPIO tools. Candidate external app status may change; real server discovery/invocation must be separately tested.
 
@@ -302,7 +304,7 @@ Requirements 4.9 to 4.13. Nothing in this section is built. Labels: VERIFIED (re
 | Rail capacity | The vendor page gives a Grove load figure of 4.88 V at 0.38 A maximum. The K150 sheet annotates the boost for 0.6 A. The built-in LED peak is about 0.3 A (INFERRED) | Vendor page "Grove Load Capacity"; `docs/v2/ir-service.md` section 2.1 (a) | The built-in LED plus two modules may approach the 0.38 A figure. The module current is UNVERIFIED. This is why 4.13 measures the rail |
 | Board use of GPIO9 and GPIO10 | None. `board_m5stack_sticks3.c` defines the LCD on GPIO21, 38-41 and 45, I2C on 47 and 48, I2S on 14-18, keys on 11 and 12, and no other pin; the vendor pin map lists the Hat2 bus on G1-G8, G43, G44 and no G9 or G10; Amusant uses GPIO46 (TX) and GPIO42 (RX) | `.cache/v2/sdk/esp32/components/muse/boards/board_m5stack_sticks3.c`; `esp32/devices/sdkconfig.muse-m5stack-sticks3` (no GPIO9 or GPIO10 entry); vendor PinMap | VERIFIED for the pinned SDK and the vendor pin map. A hardware attachment on the Hat or Grove is not part of this check |
 | Strapping | GPIO9 and GPIO10 are not ESP32-S3 strapping pins (those are GPIO0, 3, 45, 46) | ESP32-S3 datasheet knowledge | INFERRED |
-| Pin plan and task 17 overlap | With tasks 21 and 23 the Grove port is fully used: GPIO9 is the external emitter output (this section) and GPIO10 is the external receiver input (section 10). Task 17 (deferred) would also need GPIO9 and GPIO10 for a sensor, so it conflicts and needs a new pin plan if it goes ahead | `tasks.md` tasks 17, 21, 23 | Decision for task 17 |
+| Pin plan and task 17 overlap | With tasks 21 and 23 the Grove port is fully used: GPIO9 is the external emitter output (this section) and GPIO10 is the external receiver input (section 10). Task 17 (out of v2 scope) would also need GPIO9 and GPIO10 for a sensor, so it conflicts and needs a new pin plan if it goes ahead | `tasks.md` tasks 17, 21, 23 | Decision for task 17 |
 
 **8.4 Signal path (two options, option A proposed).** The RMT TX channel is created per send in `port_tx_open` (`components/amusant/amusant_ir_esp.c`, `.gpio_num = AMUSANT_IR_TX_GPIO`, one 48-symbol block, `init_level` 0, `eot_level` 0) and deleted in `port_tx_close`. The carrier (38 kHz, 33% duty) is applied inside the RMT channel, so whatever pad carries the RMT output carries the modulated signal.
 
@@ -403,7 +405,9 @@ Config-rule tests (`tests/v2/test_v2_tooling.py`, firmware PR, one per combinati
 Also: `CONFIG_AMUSANT_IR_LEARN_LONG` (section 11.7) is rejected without `CONFIG_AMUSANT_IR_EXT_RX` or `CONFIG_AMUSANT_IR_STORE`, and outside the rail overlay.
 Host pin tests, once per combination, with a fake pin port that records the pin number of every call and fails the test on a call to a pin the gate does not own: the per-phase states of the table above, including every error path listed.
 
-### 9. Device-initiated events to Muse (task 22, investigation stub)
+### 9. Device-initiated events to Muse (task 22, investigation, done)
+
+Finding: see [`docs/v2/muse-device-events.md`](../../../docs/v2/muse-device-events.md). Owner decisions recorded 2026-12-23: tasks 8, 11 and 12 are cancelled.
 
 Requirement 12. This is a note, not a design. The current design assumes no device-to-Muse push: "No device-to-Muse event push is assumed: local event engine works offline, on-demand reads are the first integration" (section 5), and requirement 6.6 forbids inventing one. Task 22 checks whether the SDK already has a supported mechanism.
 
@@ -411,9 +415,9 @@ Starting points seen while preparing this note, not findings and not verified be
 - `protocols/DEVICE.md` lists `events` among the fields of `capabilities.devices[]` in the `device.guide` result, and says that describing them does not read sensors or operate hardware. It does not say, in the text read, who receives such an event or how.
 - That `capabilities` object is generated by apps-enabled ESP32 builds (`protocols/DEVICE.md`), and this project's build does not enable apps (`MUSE_WASM_APPS` is off in every variant, `docs/v2/build-baseline.md`). So the field may not be produced at all on this image.
 - The BLE path has unsolicited device-to-client messages (for example a speaker volume change reported without being asked, `esp32/AGENTS.md`). That is a client protocol, not a path to the Muse agent.
-- `esp32/main/noise_control.cpp` has `noise_ctrl_send_command_result` (an answer to a command Muse sent) and `noise_ctrl_req_open` (a request opened by the device). What the second one reaches is not yet read.
+- `esp32/main/noise_control.cpp` has `noise_ctrl_send_command_result` (an answer to a command Muse sent) and `noise_ctrl_req_open` (a request opened by the device). What the second one reaches is covered in the deliverable, section 2.1.
 
-The deliverable is `docs/v2/muse-device-events.md` (not yet written), with the answer, the citations, the confidence and the recommendation for tasks 8, 11 and 12. If the answer is "no push", the likely outcome is that 8, 11 and 12 are cancelled; if it is "yes", the document names the event, its limits and the policy it would need (requirements 3.4, 6.3).
+The deliverable is [`docs/v2/muse-device-events.md`](../../../docs/v2/muse-device-events.md), with the answer, the citations, the confidence and the recommendation for tasks 8, 11 and 12. The answer was "no push" for sensor and motion events, and the owner cancelled 8, 11 and 12 on 2026-12-23 (the document would have named the event, its limits and the policy it needed if the answer had been "yes", requirements 3.4, 6.3).
 
 ### 10. External IR receiver on Hat2 3V3 and Grove G10 (task 23, proposed)
 
@@ -568,7 +572,7 @@ Gate status per acceptance criterion = PASS / FAIL / BLOCKED / NOT RUN. Keep red
 
 ## Scope changes after G1 (owner, 2026-12-23)
 
-Cancelled: tasks 9, 13, 14, 15 and 18. Deferred, decision pending task 22: tasks 8, 11 and 12. Deferred: tasks 16, 17 and 19. Reasons are in `requirements.md`, "Owner decisions and release scope". The sections above that describe motion, timer, pet, rules, scenes, profiles and WASM are kept as history. Where this section differs from them, this section wins.
+Cancelled: tasks 8, 9, 11, 12, 13, 14, 15 and 18 (8, 11 and 12 after task 22). Out of v2 scope (v2 scope frozen; candidates for a future v3): tasks 16, 17 and 19. Reasons are in `requirements.md`, "Owner decisions and release scope". The sections above that describe motion, timer, pet, rules, scenes, profiles and WASM are kept as history. Where this section differs from them, this section wins.
 
 ### Muse composes scenes (task 14 cancelled): device guide hint
 
@@ -576,7 +580,7 @@ A scene is a sequence of device actions. Muse already composes one by calling `i
 
 Possible firmware follow-up (not done here; nothing in this change touches `components/amusant/guide/`): one sentence in the IR part of the device guide, for example that Muse may call `ir.send` repeatedly to run a sequence, one record per call, and should wait for each result before the next. The guide has a 4096-byte UTF-8 limit (requirement 6.1), so a follow-up must measure the guide size first.
 
-### BLE HID findings (task 16, deferred)
+### BLE HID findings (task 16, out of v2 scope)
 
 Read-only findings from the pinned SDK (`6649734181e019e242607db6569e344e70c6f59a`). Nothing here was run on hardware.
 
@@ -590,11 +594,11 @@ Read-only findings from the pinned SDK (`6649734181e019e242607db6569e344e70c6f59
 | 6 | Xbox Series consoles do not accept Bluetooth keyboards, so IR is the better route there | External web source, owner research | NOT VERIFIED on hardware; not read by this change |
 | 7 | Whether a Chromecast or Google TV device wakes from a third-party BLE device is not assured; HDMI-CEC wake through the TV is the common path | External web source, owner research | NOT VERIFIED on hardware; not read by this change |
 
-Consequence: a HID mode would compete with the lazy-BLE memory decision (finding 4), could not reuse an upstream keyboard or media feature (finding 2), and would hold the BLE link that the companion app uses (finding 1). The task stays deferred.
+Consequence: a HID mode would compete with the lazy-BLE memory decision (finding 4), could not reuse an upstream keyboard or media feature (finding 2), and would hold the BLE link that the companion app uses (finding 1). The task is out of v2 scope.
 
 ## Expansion notes (G4 only)
 
-- BLE HID (deferred 2026-12-23; see "BLE HID findings (task 16)"): candidate upstream offers `CONFIG_MUSE_GADGET_BLE_HID`/`MUSE_HID=1`; verify exact profile, controller support, pairing and coexistence memory; allow only approved presentation/media controls and explicit local mode. Do not implement arbitrary keystroke injection.
+- BLE HID (out of v2 scope 2026-12-23, a v3 candidate; see "BLE HID findings (task 16)"): candidate upstream offers `CONFIG_MUSE_GADGET_BLE_HID`/`MUSE_HID=1`; verify exact profile, controller support, pairing and coexistence memory; allow only approved presentation/media controls and explicit local mode. Do not implement arbitrary keystroke injection.
 - Grove: select one real sensor after owner provides hardware; verify power/pins/address and rail sharing, use upstream environmental sensor command if applicable. No generic blind scanning.
 - WASM (CANCELLED 2026-12-23, task 18; history): candidate apps API 1.3 / WAMR 2.4.5 (verify pin); existing `MUSE_WASM_APPS` excludes `HOMEHUB_BLE_COMMANDS` because registration can exceed 8 KB. App budget is dynamically capped at 2 MiB PSRAM, reserves 1 MiB, refuses below its minimum per upstream; docs report fonts/decoders add ~320 KB Flash but total StickS3 incremental size is unknown. Existing 8 MiB table lacks apps/files storage. Test feature-on compilation and temporary benign app (e.g. hello/timer) only if admission and resources permit; no persistent install promise, no repartitioning. Do not disable BLE features silently to fit. If native tools already solve the use case, keep WASM deferred.
 

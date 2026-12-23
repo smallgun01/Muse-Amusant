@@ -4,9 +4,11 @@
 
 **Feature:** Jellii Unleashed — Amusant v2, an AI-augmented pocket multitool\
 **Target:** M5Stack StickS3 (K150), ESP32-S3, Muse-Amusant\
-**Spec revision:** 1.2 | 2026-12-23 | Requirements-first Feature Spec (1.0 of 2026-12-13, amended: see "Owner decisions and release scope")
+**Spec revision:** 1.3 | 2026-12-23 | Requirements-first Feature Spec (1.0 of 2026-12-13, amended: see "Owner decisions and release scope")
 
-Turn Jellii from a Muse voice endpoint into a useful offline multitool with an optional AI control plane. Preserve the working Muse companion experience. Reuse upstream Muse Gadget SDK mechanisms, provide one implementation of each hardware operation, and make local UI and authorized Muse requests share it. Prioritize a demonstrable IR vertical slice, then motion tools, the hedgehog, and bounded offline automation. (Scope change, owner 2026-12-23: the offline automation is cancelled and the motion tools are deferred; see "Owner decisions and release scope".) Do not rebuild a phone app or compete on native live voice.
+**Current goal (owner decision, 2026-12-23): Muse's home-appliance IR bridge.** The StickS3 stays in one place and lets Muse control the owner's appliances over IR. The local UI is the setup, consent and fallback console: learning, Muse permission (default off), local confirmation, and menu send when offline. The Muse voice companion (task 10) stays. The owner's reasons, paraphrased: it is a personal hobby project; BLE or Wi-Fi control of smart devices is better done by the Muse phone app itself than by the ESP32; and the owner has few smart devices. The v2 scope is frozen at this goal (see "Owner decisions and release scope"); later ideas go into a v3.
+
+*(original goal, 2026-12-13, kept as history)* Turn Jellii from a Muse voice endpoint into a useful offline multitool with an optional AI control plane. Preserve the working Muse companion experience. Reuse upstream Muse Gadget SDK mechanisms, provide one implementation of each hardware operation, and make local UI and authorized Muse requests share it. Prioritize a demonstrable IR vertical slice, then motion tools, the hedgehog, and bounded offline automation. (Scope change, owner 2026-12-23: the offline automation and the motion tools are cancelled; see "Owner decisions and release scope".) Do not rebuild a phone app or compete on native live voice.
 
 This is a staged spec, not permission to execute every stage. Start with Foundation (tasks 1–3) and the IR slice (tasks 4–7), observing the checkpoints in `tasks.md`. Later mandatory requirements describe the intended v2 target; they are not claims of completed work or authorization to bypass checkpoints. Stretch features are explicitly opt-in.
 
@@ -28,9 +30,9 @@ This is a staged spec, not permission to execute every stage. Start with Foundat
 |---|---|---|
 | G0 Foundation | P0 | Reproducible pinned build, rollback plan, resource/feature audit, common seams |
 | G1 IR vertical slice | P0 | Learn NEC, save/reload, local TX, native UI, authorized Muse list/send using same driver |
-| G2 Motion and companion | P0/P1 | BMI270, level/gesture tools, local hedgehog reactions, native timer, preserved Muse companion. Status 2026-12-23: companion done (task 10); native timer CANCELLED (task 9); BMI270 tools DEFERRED pending task 22 (tasks 8, 11, 12) |
+| G2 Motion and companion | P0/P1 | BMI270, level/gesture tools, local hedgehog reactions, native timer, preserved Muse companion. Status 2026-12-23: companion done (task 10); native timer CANCELLED (task 9); BMI270 tools CANCELLED (tasks 8, 11, 12; task 22 found no supported device-to-Muse event path in the pinned SDK (`6649734`) and the v2 configuration (the Muse server side is UNVERIFIED)) |
 | G3 Actions and profiles | P1 | CANCELLED 2026-12-23 (owner; tasks 13, 14, 15). Original outcome: bounded local rules, profile-aware dispatch, simple scenes; no arbitrary code |
-| G4 Expansion | P2, separately authorized | BLE HID, one Grove sensor, temporary WASM feasibility; not release blockers. Status 2026-12-23: HID and the sensor DEFERRED (tasks 16, 17, 19); WASM CANCELLED (task 18) |
+| G4 Expansion | P2, separately authorized | BLE HID, one Grove sensor, temporary WASM feasibility; not release blockers. Status 2026-12-23: HID, the sensor and the G4 report are OUT OF v2 SCOPE (tasks 16, 17, 19; candidates for a future v3); WASM CANCELLED (task 18) |
 
 ## Owner decisions and release scope
 
@@ -41,7 +43,7 @@ Recorded after the G1 checkpoint (no private data). The acceptance criteria belo
 - **Amendment A, owner-approved 2026-12-21: built-in long-frame transmit presets.** Criterion 4.8 (added below) allows built-in, fixed, offline-generated long-frame presets (for example a Hitachi AC344 air-conditioner frame). They can be sent only from the device menu or by an authorized Muse `ir.send` of a stored record (Muse permission default off). They are never remote-supplied waveforms, and nothing sweeps. This narrows the "air-conditioner state frames are stretch investigations" sentence of 4.2 for built-in presets only. Wording is kept consistent with `docs/v2/ir-tx-presets.md` section 5 and `AGENTS.md` invariant 5.
 - **G1 result against this spec** (`docs/v2/gate-g1.md`): transmit of built-in presets and Muse `ir.send` PASS on hardware (tested on image `BetaRail-tx2` (commit `7238894`); evidence grade: the appliance reaction is OWNER-REPORTED and the log counters (`sent` 10 to 17, `send_failed` 0, rail released, no reset) are VERIFIED, as defined in `docs/v2/gate-g1.md` section 0. The merged PR #7 head (`BetaRail-tx3`, `279d264`) has offline verification only (host tests and build) and no hardware run; see `docs/v2/ir-tx-presets.md` section 10); criterion 4.6 is **not met for learning**: the on-board receiver path is degraded (short end-of-mark pulses, so standard NEC learn fails on the tested unit), so three learn attempts and a learned-signal replay were not demonstrated. RX learn stays NOT CLOSED.
 - **Follow-up (pending, separate PR on another branch):** on-device NEC learning by decoding pulse intervals. Until it is merged and run on the device, learn stays NOT CLOSED.
-- **Scope decisions after the G1 release (owner, 2026-12-23).** They supersede the "Deferred, not started" bullet above where the two differ. Nothing was deleted from `tasks.md`; a cancelled or deferred task keeps its text and a status line. The reasons are the owner's, paraphrased.
+- **Scope decisions after the G1 release (owner, 2026-12-23).** They supersede the "Deferred, not started" bullet above where the two differ. Nothing was deleted from `tasks.md`; a cancelled or out-of-scope task keeps its text and a status line. The reasons are the owner's, paraphrased.
 
 | Task | Decision | Reason |
 |---|---|---|
@@ -50,18 +52,29 @@ Recorded after the G1 checkpoint (no private data). The acceptance criteria belo
 | 14 Scenes | CANCELLED | Scenes are left to Muse. Muse can already call `ir.send` several times in sequence. |
 | 15 Gate G3 | CANCELLED | Its basis (13 and 14) is cancelled. |
 | 18 Temporary WASM app | CANCELLED | No use case. |
-| 8 BMI270 motion service | DEFERRED, decision pending | Waits for new task 22. If the device cannot push events to Muse, 8, 11 and 12 will likely be cancelled. |
-| 11 Motion and timer Muse commands | DEFERRED, decision pending | Same as task 8. |
-| 12 Gate G2 | DEFERRED, decision pending | Same as task 8; it gates 8 and 11. |
-| 16 BLE HID | DEFERRED | Findings are in the design ("BLE HID findings (task 16)"). |
-| 17 One Grove sensor | DEFERRED | The owner is still deciding. |
-| 19 Gate G4 | DEFERRED | Depends on 16 and 17. |
+| 8 BMI270 motion service | CANCELLED (owner, 2026-12-23, after task 22) | Task 22 found no supported device-to-Muse event path in the pinned SDK (`6649734`) and the v2 configuration (the Muse server side is UNVERIFIED), and the StickS3 stays stationary under the new goal, so motion sensing has little use. (Before task 22 the decision was pending.) |
+| 11 Motion and timer Muse commands | CANCELLED (owner, 2026-12-23, after task 22) | Same as task 8. |
+| 12 Gate G2 | CANCELLED (owner, 2026-12-23, after task 22) | Same as task 8; it gated 8 and 11. |
+| 16 BLE HID | OUT OF v2 SCOPE (owner, confirmed 2026-12-23; v2 scope frozen; candidate for v3) | Findings are in the design ("BLE HID findings (task 16)"). |
+| 17 One Grove sensor | OUT OF v2 SCOPE (owner, confirmed 2026-12-23; v2 scope frozen; candidate for v3) | Out of the frozen v2 scope. |
+| 19 Gate G4 | OUT OF v2 SCOPE (owner, confirmed 2026-12-23; v2 scope frozen; candidate for v3) | Depends on 16 and 17. |
+| 22 Device-events investigation | DONE (owner, 2026-12-23) | The owner's decisions for 8, 11 and 12 are recorded in this table. |
 
-  Requirements 7, 8.1-8.4 and 9, and the G2 and G3 parts of requirements 2, 5 and 6, describe a target that is now cancelled (tasks 9, 13, 14, 15) or deferred pending task 22 (tasks 8, 11, 12). Requirement 11.1 (BLE HID) and 11.2 (one Grove sensor) are deferred, and 11.3 (WASM) is cancelled. They stay as written for traceability and are not claims of planned work.
+  Requirements 7, 8.1-8.4 and 9, and the G2 and G3 parts of requirements 2, 5 and 6, describe a target that is now cancelled (tasks 8, 9, 11, 12, 13, 14, 15). Requirement 11.1 (BLE HID) and 11.2 (one Grove sensor) are out of v2 scope, and 11.3 (WASM) is cancelled. They stay as written for traceability and are not claims of planned work.
 - **New task 21 (owner, 2026-12-23): external IR emitters on the Grove port.** Requirements 4.9 to 4.13. The owner reports that the built-in emitter reaches about 5 m and has to be aimed (OWNER-REPORTED). Two externally mounted emitter modules would let the StickS3 stay in one place. This is an owner purchase of two modules; "No external hardware purchase is required for G0-G3" below describes the original G0-G3 scope and does not apply to this task. Receive on the Grove port is out of scope (4.12).
 - **Amendment B, owner-approved 2026-12-23 (task 24): learned long frames.** Criteria 4.16 to 4.19. The owner approves learning A/C-style long frames from the owner's own remote through the external receiver (task 23), storing them on the device, and sending them from the menu or by an authorized Muse `ir.send` of the stored record. It narrows the sentence of 4.2 about air-conditioner state frames and the "no remote-supplied waveforms or bytes" rule of 4.8 only for frames that the device captured itself, locally, during an owner-initiated learn. It adds no remote path: 4.7 and the remote rules of 4.8 are unchanged. `AGENTS.md` invariant 5 and `docs/v2/ir-tx-presets.md` section 5.1 carry the same wording. Spec only: nothing is built.
 - **New task 23 (owner, 2026-12-23): external IR receiver.** Requirements 4.14 and 4.15. One CIRCUS Pi IR receiver module on Hat2 `3V3_L2` and Grove G10. It gives a clean 3.3 V demodulated signal for standard NEC learning and is the instrument that checks the waveform of the emitters of task 21 (4.13). This is an owner purchase of one module. It does not change AGENTS invariants 4 and 11.
-- **New task 22 (owner, 2026-12-23): investigation, can the device push events to Muse?** Requirement 12 (a stub). It asks whether a gadget can send an unsolicited event that Muse receives and can act on, for example "picked up" making Muse offer to turn the TV on. Its answer decides tasks 8, 11 and 12. This change only adds the task and the stub; the investigation and its document, `docs/v2/muse-device-events.md`, are not part of it.
+- **New task 22 (owner, 2026-12-23): investigation, can the device push events to Muse?** Requirement 12 (a stub). It asks whether a gadget can send an unsolicited event that Muse receives and can act on, for example "picked up" making Muse offer to turn the TV on. Its answer decided tasks 8, 11 and 12. (HISTORY: when the task was added, only the stub was written; the investigation document, `docs/v2/muse-device-events.md`, came later and the task is now done.)
+- **New v2 goal, final scope and task 22 closed (owner decisions, 2026-12-23).**
+  - *Goal:* **Muse's home-appliance IR bridge.** The StickS3 stays in one place and lets Muse control the owner's appliances over IR. The local UI is the setup, consent and fallback console: learning, Muse permission (default off), local confirmation, and menu send when offline. The Muse voice companion (task 10) stays. The owner's reasons, paraphrased: it is a personal hobby project; BLE or Wi-Fi control of smart devices is better done by the Muse phone app itself than by the ESP32; and the owner has few smart devices. This replaces "an offline multitool with an optional AI control plane" (the original goal of 2026-12-13, kept in the Introduction as history).
+  - *Cancelled:* tasks 8, 11 and 12 (see the table above). Task 22 found no supported device-to-Muse event path in the pinned SDK (`6649734`) and the v2 configuration (the Muse server side is UNVERIFIED) (`docs/v2/muse-device-events.md`), and the StickS3 stays stationary under the new goal.
+  - *v2 scope is frozen here.* The owner said: "later ideas go into a v3." The v2 work that remains is tasks 20, 23, 21 and 24 (IR, owner bench sessions). Tasks 16, 17 and 19 are OUT OF v2 SCOPE and are candidates for a future v3. The owner confirmed on 2026-12-23 that tasks 16, 17 and 19 are out of v2 scope and frozen.
+  - *Task 22 is done:* its done-when, the owner's decision for tasks 8, 11 and 12, is met.
+  - *v3 candidates (a note, not requirements; no acceptance criteria):*
+    - BLE HID: presentation and media keys (task 16, with findings in `design.md`).
+    - A Grove sensor (task 17). It conflicts with the Grove pin plan of tasks 21 and 23 and would need a new pin plan.
+    - LAN control through the existing `device.discover` and `net.forward` commands.
+    - A gesture shortcut (for example a tap or a shake that runs one saved action).
 
 Out of scope unless separately approved: hardware replacement, OTA rollout, repartitioning, permanent WASM installation, arbitrary remote shell/keyboard execution, continuous audio capture, public publishing, commercial claims, unapproved external integrations, server-side protocol bypasses, and replacement of the existing Muse voice path. No NFC/RFID/sub-GHz capabilities are implied. No external hardware purchase is required for G0–G3. IR is for the owner's authorized consumer appliances, not access-control systems. Do not scan or control third-party devices.
 
@@ -164,7 +177,7 @@ Out of scope unless separately approved: hardware replacement, OTA rollout, repa
 1. WHEN on the normal face, THE SYSTEM SHALL preserve front-button PTT and existing side-button menu behavior. The menu SHALL offer a single Tools entry when enabled, using the existing Muse menu/view mechanism.
 2. WHEN a native tool is open, THE SYSTEM SHALL provide visible two-button controls, consistent Back/Exit, bounded scrolling and no touch-only requirement. The exact exit gesture SHALL be verified against upstream `muse_app_view` button ownership; it SHALL not accidentally trigger PTT or confirm pairing.
 3. WHEN returning to the face, THE SYSTEM SHALL restore original input routing and avoid replaying consumed button edges. Pairing/consent prompts SHALL retain priority and require the same physical interaction as upstream.
-4. WHEN Wi-Fi, BLE or Muse is disconnected, THE SYSTEM SHALL keep local IR, level, timer and other locally enabled tools usable without network requests. (Level and timer tools are cancelled or deferred as of 2026-12-23; the rule applies to the tools that exist.)
+4. WHEN Wi-Fi, BLE or Muse is disconnected, THE SYSTEM SHALL keep local IR, level, timer and other locally enabled tools usable without network requests. (Level and timer tools are cancelled as of 2026-12-23; the rule applies to the tools that exist.)
 5. WHEN using a tool on the 135×240 non-touch display, THE SYSTEM SHALL fit controls and feedback without clipping, and SHALL display clear busy/timeout/offline/resource errors. G2 SHALL restore or provide equivalent Traditional Chinese and English caption support without blank glyph regression.
 6. WHEN an active tool is preempted, THE SYSTEM SHALL clean up its resources and return to the appropriate upstream view, with no dangling LVGL objects or callback references.
 
@@ -179,14 +192,14 @@ Out of scope unless separately approved: hardware replacement, OTA rollout, repa
 3. IF remote control is disabled, a request is malformed, a device is busy, a record is missing, a request is expired/replayed, or a session changes before dispatch, THEN THE SYSTEM SHALL deny or safely cancel the operation and SHALL not produce a physical side effect; duplicate delivery within the supported deduplication window SHALL not send twice. Already-started physical effects cannot be undone and SHALL be reported accurately.
 4. WHEN returning a command result, THE SYSTEM SHALL use the upstream Link result envelope and a clear success/failure description; an async handler SHALL send one result for its valid session generation, and SHALL not leak secrets, raw IR timings or private identifiers in logs.
 5. WHEN completing the G1 end-to-end test, THE SYSTEM SHALL demonstrate an owner-issued request from the paired Muse App to list and send a saved IR command; no protocol impersonation, alternate identity, direct VM API or additional MCP/Relay service is needed. If Muse cannot discover or invoke the command, the local slice may be demonstrated but the Muse gate remains BLOCKED.
-6. *(Deferred pending task 22; the timer part is cancelled with task 9.)* WHEN G2 adds motion or timer integration, THE SYSTEM SHALL expose bounded read/status operations and validated timer control only after the owner opts in; it SHALL not stream continuous sensor data to Muse or invent device-to-agent push APIs.
+6. *(CANCELLED 2026-12-23, tasks 8, 11 and 12, with the timer part of task 9.)* WHEN G2 adds motion or timer integration, THE SYSTEM SHALL expose bounded read/status operations and validated timer control only after the owner opts in; it SHALL not stream continuous sensor data to Muse or invent device-to-agent push APIs.
 7. *(CANCELLED 2026-12-23, tasks 13 and 14.)* WHEN G3 adds rules, THE SYSTEM SHALL allow Muse to request only a bounded proposal or explicitly enabled named action/scene; autonomous changes to permissions, profile activation, physical controls or persistent rules SHALL require local confirmation and SHALL not be authorized merely by guide text.
 
 ### Requirement 7: Motion tools and gestures (G2)
 
 **User Story:** As the owner, I want to use Jellii as a level, motion sensor and gesture controller.
 
-> Status 2026-12-23: DEFERRED pending task 22 (tasks 8, 11, 12). The criteria below stay as written and are not planned work.
+> Status 2026-12-23: CANCELLED (owner; tasks 8, 11, 12, after task 22 found no supported device-to-Muse event path in the pinned SDK (`6649734`) and the v2 configuration (the Muse server side is UNVERIFIED)). The criteria below stay as written for traceability and are not planned work.
 
 #### Acceptance Criteria
 
@@ -201,7 +214,7 @@ Out of scope unless separately approved: hardware replacement, OTA rollout, repa
 
 **User Story:** As the owner, I want Jellii to remain my recognizable companion while adding offline interaction and a useful timer.
 
-> Status 2026-12-23: criteria 8.5 and 8.6 (companion patches, agent status) are done in task 10. Criteria 8.1 to 8.4 (pet reactions, local timer) belong to cancelled task 9 (and deferred task 8 for the gestures) and are not planned work; they stay as written.
+> Status 2026-12-23: criteria 8.5 and 8.6 (companion patches, agent status) are done in task 10. Criteria 8.1 to 8.4 (pet reactions, local timer) belong to cancelled task 9 (and cancelled task 8 for the gestures) and are not planned work; they stay as written.
 
 #### Acceptance Criteria
 
@@ -245,23 +258,27 @@ Out of scope unless separately approved: hardware replacement, OTA rollout, repa
 
 #### Acceptance Criteria
 
-1. *(DEFERRED, task 16.)* WHEN explicitly authorized to explore BLE HID, THE SYSTEM SHALL reuse upstream opt-in HID support where feasible, test with the owner's paired computer, permit only approved presentation/media keys in an explicit controller profile, and avoid arbitrary keyboard text, scripts, credential input or bypass of OS pairing. It SHALL report connection coexistence and heap deltas.
-2. *(DEFERRED, task 17; see the Grove pin plan in `design.md`, section 8.)* WHEN an owner-selected Grove sensor is available and authorized, THE SYSTEM SHALL verify electrical requirements, address and pins, isolate power ownership, and report readings through upstream `sensors.read` where applicable; it SHALL not implement generic blind bus probing or unbounded GPIO control.
+1. *(OUT OF v2 SCOPE, task 16; candidate for a future v3.)* WHEN explicitly authorized to explore BLE HID, THE SYSTEM SHALL reuse upstream opt-in HID support where feasible, test with the owner's paired computer, permit only approved presentation/media keys in an explicit controller profile, and avoid arbitrary keyboard text, scripts, credential input or bypass of OS pairing. It SHALL report connection coexistence and heap deltas.
+2. *(OUT OF v2 SCOPE, task 17; candidate for a future v3; see the Grove pin plan in `design.md`, section 8.)* WHEN an owner-selected Grove sensor is available and authorized, THE SYSTEM SHALL verify electrical requirements, address and pins, isolate power ownership, and report readings through upstream `sensors.read` where applicable; it SHALL not implement generic blind bus probing or unbounded GPIO control.
 3. *(CANCELLED 2026-12-23, task 18.)* WHEN WASM feasibility is authorized, THE SYSTEM SHALL evaluate `MUSE_WASM_APPS` separately using pinned upstream, existing 8 MiB partitions and actual heap; it SHALL test one temporary benign app if supported, respecting upstream app admission/permissions and BLE-command incompatibility. It SHALL not promise persistent installs or change partition layout.
 4. IF a stretch capability violates a resource/compatibility gate, THEN THE SYSTEM SHALL keep it disabled and report why; the core release SHALL not depend on it.
 
 ### Requirement 12: Device-initiated events to Muse (investigation, task 22)
 
-**User Story:** As the owner, I want to know whether the device can tell Muse that something happened, so that I can decide whether the motion and timer tasks (8, 11, 12) are worth keeping.
+**User Story:** As the owner, I want to know whether the device can tell Muse that something happened, so that I can decide whether the motion and timer tasks (8, 11, 12) are worth keeping. (Decided 2026-12-23: they are cancelled.)
 
 This is a stub. It asks a question and does not describe a feature to build.
+
+Finding: see `docs/v2/muse-device-events.md`. No supported device-to-Muse event path was found in the pinned SDK and the v2 configuration (VERIFIED for those; the Muse server side is UNVERIFIED). Owner decisions recorded 2026-12-23: tasks 8, 11 and 12 are cancelled.
 
 #### Acceptance Criteria
 
 1. THE SYSTEM SHALL answer, from the pinned SDK and protocol documents only, whether a gadget can send an unsolicited event that Muse receives and can act on, or whether the gadget is only called through `commands_v2`. The answer SHALL cite files and lines and label each claim VERIFIED, INFERRED or UNVERIFIED.
-2. THE SYSTEM SHALL give a recommendation for tasks 8, 11 and 12 (cancel, keep deferred, or rescope) and record the owner's decision.
+2. THE SYSTEM SHALL give a recommendation for tasks 8, 11 and 12 (cancel, keep deferred, or rescope) and record the owner's decision (recorded 2026-12-23: cancel).
 3. THE SYSTEM SHALL do the investigation without firmware changes, hardware access or a new toolchain, and SHALL NOT invent a device-to-agent push API (6.6).
 
 ## Success definition
 
-The first meaningful result is a reversible, measured G1 vertical slice: a real learned NEC command can be saved and replayed locally offline, then called from the owner's Muse App through the same service. The v2 beta adds measured motion tools (deferred pending task 22, 2026-12-23), the recognizable companion (done, task 10), local timer (cancelled 2026-12-23, owner) and bounded profile rules (cancelled 2026-12-23, owner). That last sentence is the original text, kept as history. No hardware-dependent acceptance can be marked passed using only a build or a mock. A failed or blocked feature is a valid experiment outcome, not permission to bypass a gate.
+The first meaningful result is a reversible, measured G1 vertical slice: a real learned NEC command can be saved and replayed locally offline, then called from the owner's Muse App through the same service. *(Original text, 2026-12-13, kept as history:)* The v2 beta adds measured motion tools (cancelled 2026-12-23, owner), the recognizable companion (done, task 10), local timer (cancelled 2026-12-23, owner) and bounded profile rules (cancelled 2026-12-23, owner).
+
+**Current meaning (owner, 2026-12-23; goal: Muse's home-appliance IR bridge).** v2 is successful when the StickS3, left in one place, controls the owner's appliances over IR for Muse, with the local UI as the setup, consent and fallback console. In order: the G1 slice (a saved IR command replayed locally offline and called from the owner's Muse App through the same service); learning that works (task 20, then the external receiver of task 23); external emitters so the device need not be aimed (task 21); and learned long frames for the air conditioner (task 24). The companion (task 10) is done. Motion, timer, rules, scenes, BLE HID and the Grove sensor are not part of v2 success. No hardware-dependent acceptance can be marked passed using only a build or a mock. A failed or blocked feature is a valid experiment outcome, not permission to bypass a gate.
