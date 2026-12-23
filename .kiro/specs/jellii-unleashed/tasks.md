@@ -142,7 +142,7 @@ Feature: **Jellii Unleashed** (Amusant v2). Read `requirements.md` and `design.m
   - _Requirements: 4.7, 4.8, 4.9-4.13 (the receiver for 4.13(b): 4.14, 4.15)_
 
 - [ ] 22. Investigation: can the device push events to Muse?
-  - Status: NEW, not started (owner scope decision 2026-12-23). Read-only investigation, no firmware. Its answer decides tasks 8, 11 and 12.
+  - Status: DOCUMENT WRITTEN (preliminary); completes when the owner records decisions for 8, 11 and 12.
   - Dependencies: 6, 7 (the Muse command adapter and the combined gate record). No deferred task is a prerequisite.
   - Question: in the pinned SDK and protocol, can a gadget send an unsolicited event that Muse (the agent or the server) receives and can act on, for example "picked up" making Muse offer to turn the TV on? Or is the gadget only called through `commands_v2`, with Muse always the caller?
   - Pointers (starting points, not findings): `protocols/DEVICE.md` describes a `capabilities.devices[].events` field in `device.guide` (its text says that describing events does not read sensors or operate hardware); the talk key starts a conversation; `esp32/main/noise_control.cpp` (the Link and Noise control code, `build_register_json`, `noise_ctrl_send_command_result`, `noise_ctrl_req_open`); the other files under `protocols/`; `esp32/AGENTS.md` (Adding a command).

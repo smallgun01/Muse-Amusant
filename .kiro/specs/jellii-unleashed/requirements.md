@@ -256,6 +256,8 @@ Out of scope unless separately approved: hardware replacement, OTA rollout, repa
 
 This is a stub. It asks a question and does not describe a feature to build.
 
+Finding: see `docs/v2/muse-device-events.md` (preliminary); owner decision pending for tasks 8, 11 and 12.
+
 #### Acceptance Criteria
 
 1. THE SYSTEM SHALL answer, from the pinned SDK and protocol documents only, whether a gadget can send an unsolicited event that Muse receives and can act on, or whether the gadget is only called through `commands_v2`. The answer SHALL cite files and lines and label each claim VERIFIED, INFERRED or UNVERIFIED.

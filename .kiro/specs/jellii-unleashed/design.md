@@ -405,6 +405,8 @@ Host pin tests, once per combination, with a fake pin port that records the pin 
 
 ### 9. Device-initiated events to Muse (task 22, investigation stub)
 
+Finding: see [`docs/v2/muse-device-events.md`](../../../docs/v2/muse-device-events.md) (preliminary); owner decision pending for tasks 8, 11 and 12.
+
 Requirement 12. This is a note, not a design. The current design assumes no device-to-Muse push: "No device-to-Muse event push is assumed: local event engine works offline, on-demand reads are the first integration" (section 5), and requirement 6.6 forbids inventing one. Task 22 checks whether the SDK already has a supported mechanism.
 
 Starting points seen while preparing this note, not findings and not verified beyond what is quoted:
