@@ -144,9 +144,8 @@ The owner runs every flash command, after a fresh verified backup and with the d
 Record each step as PASS, FAIL, NOT RUN or NOT MET in `docs/v2/gate-g1.md` or its successor. The feature stays NOT RUN until then.
 
 ## Not done here (open items)
-- No raw dump on GPIO10. Task 23's done criteria do not ask for one; the task 24 go/no-go (`design.md` 11.7) needs a dump with room for 346
-  pairs, and whether task 23 provides it was UNVERIFIED. `>amusant.ir dump` still reads the built-in receiver only.
-- The send-and-capture bench step of design 8.10 (G10 armed before a send on G9) belongs with task 21 and is not implemented.
+- Capture-only raw dump on GPIO10: added on `feat/v2-ir-ext-tx` as `>amusant.ir dump ext <5..60>` (`AMUSANT_IR_EXT_DUMP`, gated on `CONFIG_AMUSANT_IR_RAW_DUMP && CONFIG_AMUSANT_IR_EXT_RX`, `BetaRail` only, wired-only, `AMUSANT_SRC_BENCH` only, no `EXT_5V` claim, keeps speaker-amp exclusion, 512-symbol buffer for AC344's 346 pairs) to unblock the Task 24 go/no-go comparison (`design.md` 11.7). No store, no send.
+- The send-and-capture bench step of design 8.10 (G10 armed before a send on G9) is in task 21 (`docs/v2/ir-ext-tx.md`).
 - The learn screen of the built-in receiver is unchanged. The 30 cm guidance is on the external learn screen and the bench prompt; adding it to the
   built-in learn screen would change the gate-off image and waits for the task 20 distance test.
 - Internal pull-up on G10: not used; decided by step 4 above.

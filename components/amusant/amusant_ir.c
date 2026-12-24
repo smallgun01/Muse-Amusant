@@ -310,6 +310,45 @@ amusant_status_t amusant_ir_dump_begin(amusant_ir_t *ir, uint32_t duration_ms)
     return AMUSANT_PENDING;
 }
 
+#if AMUSANT_IR_EXT_DUMP
+/* Capture-only raw dump on the external receiver (G10, task 24 go/no-go, design 11.7). No EXT_5V claim or RAIL_5V lease;
+ * keeps speaker-amp exclusion (requirement 4.15); reuses dump_poll/dump_end and AMUSANT_IR_DUMP_RX_WORDS (512 symbols). */
+amusant_status_t amusant_ir_ext_dump_begin(amusant_ir_t *ir, uint32_t duration_ms)
+{
+    if (duration_ms < AMUSANT_IR_DUMP_MIN_MS || duration_ms > AMUSANT_IR_DUMP_MAX_MS) {
+        return AMUSANT_INVALID;
+    }
+    if (!ir->dump_port.rx_open_ext_dump || !ir->dump_port.dump_stash || !ir->dump_port.dump_emit) {
+        return AMUSANT_UNSUPPORTED;
+    }
+    amusant_status_t st = admit(ir, EXT_LEARN_LEASES);
+    if (st != AMUSANT_OK) {
+        return st;
+    }
+    ir->ext = true;
+    ir->dump_captures = ir->dump_dropped = 0;
+    st = ir->port.audio_excl_begin(ir->port.ctx, &ir->audio_epoch);
+    if (st != AMUSANT_OK) {
+        return fail(ir, st);
+    }
+    ir->have |= AMUSANT_IR_HAVE_AUDIO;
+    st = ir->dump_port.rx_open_ext_dump(ir->port.ctx);
+    if (st != AMUSANT_OK) {
+        return fail(ir, st);
+    }
+    ir->have |= AMUSANT_IR_HAVE_RX;
+    st = ir->port.rx_arm(ir->port.ctx);
+    if (st != AMUSANT_OK) {
+        return fail(ir, st);
+    }
+    ir->dump_start_ms = ir->port.now_ms(ir->port.ctx);
+    ir->deadline_ms = ir->dump_start_ms + duration_ms;
+    ir->dump = true;
+    ir->state = AMUSANT_IR_RX_LEARN;
+    return AMUSANT_PENDING;
+}
+#endif
+
 /* Ends a dump: everything is released first, then the result (the reply prints the end line after the release). */
 static amusant_status_t dump_end(amusant_ir_t *ir, amusant_ir_learn_result_t *out, amusant_status_t st,
                                  amusant_ir_dump_reason_t reason)

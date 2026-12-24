@@ -638,6 +638,26 @@ static amusant_status_t port_rx_open_dump(void *ctx)
     }
     return st;
 }
+#if AMUSANT_IR_EXT_DUMP
+/* Capture-only raw dump on the external receiver (G10): same PSRAM stash/line buffers and 512-symbol RX buffer, but opens
+ * GPIO10 through port_rx_open_ext (no rail claim, no settle, no internal pull). */
+static amusant_status_t port_rx_open_ext_dump(void *ctx)
+{
+    s_dump_words = heap_caps_calloc(AMUSANT_IR_DUMP_RX_WORDS, sizeof(uint32_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    s_dump_line = heap_caps_calloc(AMUSANT_IR_DUMP_LINE_MAX, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    s_dump_n = 0;
+    if (!s_dump_words || !s_dump_line) {
+        port_rx_close(ctx);
+        return AMUSANT_RESOURCE_LOW;
+    }
+    s_rx_cap = AMUSANT_IR_DUMP_RX_WORDS; /* port_rx_close puts the learn size back */
+    amusant_status_t st = port_rx_open_ext(ctx);
+    if (st != AMUSANT_OK) {
+        port_rx_close(ctx);
+    }
+    return st;
+}
+#endif
 
 static bool port_dump_stash(void *ctx, const uint32_t *words, size_t n, uint32_t t_ms)
 {
@@ -1050,6 +1070,9 @@ static const amusant_ir_port_t k_port = {
 /* Wired bench word only: the broker admits AMUSANT_SRC_BENCH alone for the dump action. */
 static const amusant_ir_dump_port_t k_dump_port = {
     .rx_open_dump = port_rx_open_dump,
+#if AMUSANT_IR_EXT_DUMP
+    .rx_open_ext_dump = port_rx_open_ext_dump,
+#endif
     .dump_stash = port_dump_stash,
     .dump_emit = port_dump_emit,
 };

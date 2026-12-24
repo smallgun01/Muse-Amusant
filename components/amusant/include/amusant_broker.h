@@ -55,6 +55,9 @@ typedef enum {
 #if CONFIG_AMUSANT_IR_EXT_RX
     AMUSANT_ACT_IR_LEARN_EXT, /* learn from the external receiver (CONFIG_AMUSANT_IR_EXT_RX): local UI and wired bench only, like LEARN */
 #endif
+#if AMUSANT_IR_EXT_DUMP
+    AMUSANT_ACT_IR_DUMP_EXT, /* capture-only raw dump on the external receiver (G10): wired bench source only, no rail */
+#endif
 #if AMUSANT_IR_SENDCAP
     AMUSANT_ACT_IR_SENDCAP, /* send and capture on the external receiver (both Grove gates): wired bench source only, never Muse */
 #endif

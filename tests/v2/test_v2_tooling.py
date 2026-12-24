@@ -1219,6 +1219,7 @@ class BleAllowListTests(unittest.TestCase):
         self.assertTrue(words)
         # Whole bench lines too: a prefix entry must not admit "amusant.ir learn" either.
         words |= {f"amusant.ir {sub}" for sub in ("status", "learn", "learn ext", "cancel", "send", "dump", "dump 5", "dump 30", "dump 60",
+                                                 "dump ext", "dump ext 5", "dump ext 30", "dump ext 60",
                                                  "sendcap", "sendcap ir1", "sendcap ir1 nosample", "sendcap bench")}
         for sig, literals in self.allow_list_literals().items():
             for word in words:
@@ -1862,7 +1863,7 @@ class RawDumpGateTests(unittest.TestCase):
         self.assertLess(body.index("amusant_diag_wired_source("), body.index("submit_dump("))   # the wired check comes first
         self.assertIn("req.source = AMUSANT_SRC_BENCH;", c_function_body(console, "static void submit_dump("))
         broker = self.src("amusant_broker.c")
-        self.assertIn("r->kind == AMUSANT_ACT_IR_DUMP && r->source != AMUSANT_SRC_BENCH", broker)
+        self.assertIn("IS_DUMP_KIND(r->kind) && r->source != AMUSANT_SRC_BENCH", broker)
         for name in ("amusant_muse.c", "amusant_muse_esp.c", "amusant_muse_json.c", "amusant_tools.c", "amusant_tools_menu.c",
                      "amusant_store.c", "amusant_store_esp.c", "amusant_ir_presets.c"):
             path = self.comp / name

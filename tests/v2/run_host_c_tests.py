@@ -41,6 +41,8 @@ DUMP_TESTS = {"amusant_ir_dump_test"}
 # The external receiver tests build them with the gate on (CONFIG_AMUSANT_IR_EXT_RX); the others build with it off.
 EXT_RX_DEFINE = "-DCONFIG_AMUSANT_IR_EXT_RX=1"
 EXT_RX_TESTS = {"amusant_ir_ext_rx_test", "amusant_tools_ext_rx_test"}
+# The capture-only G10 dump test builds with both RAW_DUMP and EXT_RX on (AMUSANT_IR_EXT_DUMP).
+EXT_DUMP_TESTS = {"amusant_ir_ext_dump_test"}
 # The external emitter tests build them with the TX and RX gates and presets on (CONFIG_AMUSANT_IR_EXT_TX, EXT_RX, PRESETS).
 EXT_TX_DEFINE = "-DCONFIG_AMUSANT_IR_EXT_TX=1"
 EXT_TX_TESTS = {"amusant_ir_ext_tx_test"}
@@ -98,6 +100,7 @@ def run_host() -> int:
                 extra = [f"-I{CJSON_DIR}", str(MUSE_JSON), str(cj), "-lm"]
             defs = ([PRESET_DEFINE] if test.stem in PRESET_TESTS else []) + ([DUMP_DEFINE] if test.stem in DUMP_TESTS else []) \
                    + ([EXT_RX_DEFINE] if test.stem in EXT_RX_TESTS else []) \
+                   + ([DUMP_DEFINE, EXT_RX_DEFINE] if test.stem in EXT_DUMP_TESTS else []) \
                    + ([EXT_RX_DEFINE, EXT_TX_DEFINE, PRESET_DEFINE] if test.stem in EXT_TX_TESTS else [])
             cmd = [cc, *FLAGS, *defs, f"-I{INCLUDE}", f"-I{STUBS}", f"-I{tmp}", str(test), *map(str, SOURCES), *extra, "-o", str(exe)]
             print("+", " ".join(cmd))

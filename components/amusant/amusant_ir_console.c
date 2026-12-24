@@ -273,7 +273,11 @@ static void on_reply(void *ctx, const amusant_reply_t *r)
     }
 #endif
 #if CONFIG_AMUSANT_IR_RAW_DUMP
-    if (r->kind == AMUSANT_ACT_IR_DUMP) {
+    if (r->kind == AMUSANT_ACT_IR_DUMP
+#if AMUSANT_IR_EXT_DUMP
+        || r->kind == AMUSANT_ACT_IR_DUMP_EXT
+#endif
+    ) {
         dump_reply(r);
         fflush(stdout);
         return;
@@ -393,8 +397,8 @@ static void submit(amusant_action_t kind)
 }
 
 #if CONFIG_AMUSANT_IR_RAW_DUMP
-/* ">amusant.ir dump <seconds>": 5..60, digits only. The service itself re-checks the range. */
-static void submit_dump(const char *arg)
+/* ">amusant.ir dump [ext] <seconds>": 5..60, digits only. The service itself re-checks the range. */
+static void submit_dump(const char *arg, bool ext)
 {
     unsigned secs = 0;
     size_t digits = 0;
@@ -402,23 +406,30 @@ static void submit_dump(const char *arg)
         secs = secs * 10u + (unsigned)(arg[digits] - '0');
     }
     if (digits == 0 || arg[digits] != '\0' || secs * 1000u < AMUSANT_IR_DUMP_MIN_MS || secs * 1000u > AMUSANT_IR_DUMP_MAX_MS) {
-        printf("@" AMUSANT_IR_WORD " error usage: dump <5..60>\n");
+        printf("@" AMUSANT_IR_WORD " error usage: %s <5..60>\n", ext ? "dump ext" : "dump");
         return;
     }
     amusant_request_t req;
     memset(&req, 0, sizeof(req));
     req.id = s_next_id++;
     req.source = AMUSANT_SRC_BENCH;
+#if AMUSANT_IR_EXT_DUMP
+    req.kind = ext ? AMUSANT_ACT_IR_DUMP_EXT : AMUSANT_ACT_IR_DUMP;
+#else
+    (void)ext;
     req.kind = AMUSANT_ACT_IR_DUMP;
+#endif
     req.expires_ms = amusant_ir_esp_now_ms() + BENCH_EXPIRY_MS;
     req.done = on_reply;
     req.arg.learn.timeout_ms = secs * 1000u;
     amusant_status_t st = amusant_ir_esp_submit(&req);
     if (st == AMUSANT_PENDING) {
         s_learn_id = req.id; /* ">amusant.ir cancel" ends the dump */
-        printf("@" AMUSANT_IR_WORD " dump pending seconds=%u (point the remote, press keys; >" AMUSANT_IR_WORD " cancel)\n", secs);
+        printf("@" AMUSANT_IR_WORD " %s pending seconds=%u (%s; >" AMUSANT_IR_WORD " cancel)\n",
+               ext ? "dump ext" : "dump", secs,
+               ext ? "remote 30 cm or more from ext receiver, press keys" : "point the remote, press keys");
     } else {
-        printf("@" AMUSANT_IR_WORD " dump %s\n", amusant_status_name(st));
+        printf("@" AMUSANT_IR_WORD " %s %s\n", ext ? "dump ext" : "dump", amusant_status_name(st));
     }
 }
 #endif
@@ -492,14 +503,20 @@ bool amusant_ir_bench_console(const char *line, bool not_wireless)
     } else if (!strncmp(arg, "sendcap", 7) && (arg[7] == '\0' || arg[7] == ' ')) {
         submit_sendcap(arg[7] ? arg + 8 : arg + 7); /* both Grove gates; same wired-only check as every argument */
 #endif
+#if AMUSANT_IR_EXT_DUMP
+    } else if (!strncmp(arg, "dump ext", 8) && (arg[8] == '\0' || arg[8] == ' ')) {
+        submit_dump(arg[8] ? arg + 9 : arg + 8, true); /* capture-only G10 dump (task 24 go/no-go), wired only */
+#endif
 #if CONFIG_AMUSANT_IR_RAW_DUMP
     } else if (!strncmp(arg, "dump", 4) && (arg[4] == '\0' || arg[4] == ' ')) {
-        submit_dump(arg[4] ? arg + 5 : arg + 4);
+        submit_dump(arg[4] ? arg + 5 : arg + 4, false);
 #endif
     } else if (!strcmp(arg, "cancel")) {
         printf("@" AMUSANT_IR_WORD " cancel %s\n", amusant_status_name(amusant_ir_esp_cancel(s_learn_id)));
     } else {
-#if AMUSANT_IR_SENDCAP
+#if AMUSANT_IR_SENDCAP && AMUSANT_IR_EXT_DUMP
+        printf("@" AMUSANT_IR_WORD " error usage: status|learn|learn ext|cancel|send|sendcap <id> [nosample]|dump <5..60>|dump ext <5..60>\n");
+#elif AMUSANT_IR_SENDCAP
         printf("@" AMUSANT_IR_WORD " error usage: status|learn|learn ext|cancel|send|sendcap <id> [nosample]\n");
 #elif CONFIG_AMUSANT_IR_EXT_RX
         printf("@" AMUSANT_IR_WORD " error usage: status|learn|learn ext|cancel|send\n");

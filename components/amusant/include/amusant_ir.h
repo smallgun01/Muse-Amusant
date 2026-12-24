@@ -32,6 +32,11 @@
 #else
 #define AMUSANT_IR_SENDCAP 0
 #endif
+#if CONFIG_AMUSANT_IR_RAW_DUMP && CONFIG_AMUSANT_IR_EXT_RX
+#define AMUSANT_IR_EXT_DUMP 1 /* capture-only raw dump on G10 (task 24 go/no-go, design 11.7): no rail, no store, no send */
+#else
+#define AMUSANT_IR_EXT_DUMP 0
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -109,6 +114,10 @@ typedef struct {
  * capture). */
 typedef struct {
     amusant_status_t (*rx_open_dump)(void *ctx);
+#if AMUSANT_IR_EXT_DUMP
+    /* Opens the external receiver on G10 with AMUSANT_IR_DUMP_RX_WORDS symbols and stash buffers; no rail, no settle. */
+    amusant_status_t (*rx_open_ext_dump)(void *ctx);
+#endif
     bool (*dump_stash)(void *ctx, const uint32_t *words, size_t n, uint32_t t_ms);
     void (*dump_emit)(void *ctx, uint32_t seq);
 } amusant_ir_dump_port_t;
@@ -214,6 +223,10 @@ amusant_status_t amusant_ir_ext_learn_begin(amusant_ir_t *ir, uint32_t timeout_m
  * dump_reason time or max, or CANCELLED, PREEMPTED, IO_ERROR). Nothing is decoded.
  */
 amusant_status_t amusant_ir_dump_begin(amusant_ir_t *ir, uint32_t duration_ms);
+#if AMUSANT_IR_EXT_DUMP
+/* Capture-only raw dump on the external receiver (G10): no EXT_5V claim, keeps speaker-amp exclusion, 512-symbol buffer. */
+amusant_status_t amusant_ir_ext_dump_begin(amusant_ir_t *ir, uint32_t duration_ms);
+#endif
 void amusant_ir_set_dump_port(amusant_ir_t *ir, const amusant_ir_dump_port_t *port);
 #endif
 
