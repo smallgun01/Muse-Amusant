@@ -623,8 +623,16 @@ amusant_status_t amusant_store_resolve(void *ctx, const char *record_id, amusant
         r = AMUSANT_UNAVAILABLE;
     } else if ((at = find(&st->img, id)) < 0 || st->img.rec[at].unusable) {
         r = AMUSANT_NOT_FOUND;
+#if AMUSANT_IR_SENDCAP
+    } else if (source != AMUSANT_SRC_LOCAL_UI && source != AMUSANT_SRC_BENCH &&
+               !(source == AMUSANT_SRC_MUSE && st->img.rec[at].remote_allowed)) {
+        /* the wired bench may name a stored record for the send-and-capture step (it reads the record, nothing else; the
+         * bench word's plain send names only its own RAM frame and never reaches a stored one) */
+        r = AMUSANT_DENIED;
+#else
     } else if (source != AMUSANT_SRC_LOCAL_UI && !(source == AMUSANT_SRC_MUSE && st->img.rec[at].remote_allowed)) {
         r = AMUSANT_DENIED;
+#endif
     } else if (!amusant_frame_holdable(&st->img.rec[at].frame)) {
         r = AMUSANT_INVALID;
     } else {
