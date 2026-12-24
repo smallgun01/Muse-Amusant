@@ -1,0 +1,74 @@
+# External IR emitters on Grove G9 (task 21)
+
+Status: firmware in `feat/v2-ir-ext-tx` (`BetaRail`, local image `BetaRail-extio1`), **bench NOT RUN**: the emitter and receiver modules have not arrived. Nothing here is a measured result. Spec: requirements 4.9 to 4.13, `design.md` sections 8.4, 8.5, 8.9 to 8.11, task 21.
+
+## What it is
+Passive external IR emitter modules (CIRCUS Pi IR transmitter, icshop SKU 368112100007, 3.3–5 V, 3 mm LED, 36° beam; owner-reported) let the StickS3 stay in one place while each emitter sits in front of its appliance's IR window (TV and A/C). Every send (NEC record, built-in preset / long frame, authorized Muse `ir.send`) drives the built-in LED (GPIO46) and Grove yellow (G9) from **one** RMT TX transmission via GPIO matrix fan-out (option A).
+
+## The gate
+- `CONFIG_AMUSANT_IR_EXT_TX`: default `n`, `depends on AMUSANT_IR_RAIL_ALLOWED`, enabled only in `config/sdkconfig.muse-amusant-v2-rail`, so `BetaRail` only. No new variant (`AGENTS.md` invariants 4 and 11 unchanged).
+- `scripts/v2/v2_tools.py check-config` rejects it in every other variant and anywhere without `CONFIG_AMUSANT_IR_RAIL_ALLOWED=y`.
+- Link report (schema 10) counts `amusant_ir_ext_tx` symbols (`amusant_ir_ext_tx_*`, `amusant_tx_sampler_*`, `amusant_tx_report_*`, `amusant_tx_gap_*`, `amusant_sendcap_*`, `amusant_ir_sendcap`, `amusant_ir_esp_tx_*`, `amusant_ir_bench_tx_*`, `amusant_board_vout5_*`) and requires zero when off.
+- Off: no code is linked, no `sendcap` string is in the image, and GPIO9 is never touched.
+
+## Wiring
+| StickS3 Grove (HY2.0-4P) | Wire color (INFERRED) | Connects to |
+|---|---|---|
+| 5V (`EXT_5V`) | Red | `V` on each emitter module |
+| GND | Black | `G` on each emitter module |
+| G9 (GPIO9, fixed) | Yellow | `S1` on each emitter module |
+| G10 (GPIO10, fixed) | White | **Not connected to emitters** (insulate). Reserved for external receiver (task 23, `docs/v2/ir-ext-rx.md`) |
+
+- Check Grove cable continuity before applying power.
+- Do not power external emitters from another supply; `EXT_5V` powers them only while a send (or built-in-receiver learn) holds the rail claim (ADR-6).
+- An active Grove hub (e.g., PbHUB) cannot carry a 38 kHz RMT signal; use passive wiring (breadboard/WAGO/passive hub/Dupont splitters).
+
+## Pin ownership and states (design 8.11)
+`AMUSANT_GROVE_G9_GPIO` (9) and `AMUSANT_GROVE_G10_GPIO` (10) are fixed constants in `amusant_grove_pins.h`, checked distinct by `_Static_assert`. This gate owns **G9 only**, output only, and never names G10.
+
+| TX gate (G9) | RX gate (G10) | Boot | Send (rail claimed) | Built-in learn (rail claimed) | External learn (no rail) | Idle / error paths |
+|---|---|---|---|---|---|---|
+| off | off | G9 untouched, G10 untouched | G9 untouched, G10 untouched | G9 untouched, G10 untouched | N/A | G9 untouched, G10 untouched |
+| on | off | G9 output-low, G10 untouched | G9 RMT TX, G10 untouched | G9 output-low, G10 untouched | N/A | G9 output-low, G10 untouched |
+| off | on | G9 untouched, G10 unconfigured | G9 untouched, G10 unconfigured | G9 untouched, G10 unconfigured | G9 untouched, G10 RMT RX input | G9 untouched, G10 unconfigured |
+| on | on | G9 output-low, G10 unconfigured | G9 RMT TX, G10 unconfigured (except `sendcap`: G10 armed before send) | G9 output-low, G10 unconfigured | G9 output-low, G10 RMT RX input | G9 output-low, G10 unconfigured |
+
+- **Boot (`ESP_SYSTEM_INIT_FN`, `SECONDARY`, `BIT(0)`, 300):** G9 driven output-low (latch low, `SIG_GPIO_OUT_IDX`, then `GPIO_MODE_OUTPUT` with pulls off). A boot failure marks the gate failed and does not abort boot; every subsequent send fails closed (`io_error`) before transmitting.
+- **Claim:** G9 driven output-low again whenever `EXT_5V` claim succeeds (including built-in learn, which powers the modules).
+- **TX open (option A):** after `rmt_new_tx_channel` on GPIO46, reads back `cfg.sig_out` via `gpio_get_io_config(46, &cfg)`. Must be in `81..84` (`RMT_SIG_OUT0_IDX..RMT_SIG_OUT3_IDX`); otherwise fails closed before transmitting. Then calls `esp_rom_gpio_connect_out_signal(9, sig, false, false)`.
+- **TX close / error / cancel / timeout / preemption:** disconnects G9 back to `SIG_GPIO_OUT_IDX` and drives it output-low **before** disabling/deleting the RMT channel and releasing the rail. A failed rail release keeps the claim (ADR-6) with G9 low.
+
+## Send-time `vout5_mv` sampler (requirement 4.13(d))
+- Reads PMIC register pair `0x26` (`5VOUT`, read-only, under the board lock, lock wait ≤5 ms via `amusant_board_vout5_sample`).
+- Runs from immediately after `EXT_5V` claim succeeds, during settle and TX wait (10 ms slices), and stops **just before** `amusant_board_rail_release()`.
+- Reports one bounded wired-only line after every measured send (from any source; never in Muse replies or BLE/Link):
+  `@amusant.ir.tx sample samples=<N> vout5_min_mv=<M> gap_max_us=<G> where=<on_first|between|last_off> failed_reads=<F> result=PASS|FAIL:<reasons>`
+- Pass rule: `samples > 0`, `gap_max_us <= 20000` (20 ms, covering rail-on→first, consecutive samples, last→rail-off), and `vout5_min_mv >= 4600` (4.6 V). A gap >20 ms or a count of 0 is a **failed measurement**, never a silent pass.
+
+## Send-and-capture bench command (requirement 4.13(b))
+Compiled only when both `CONFIG_AMUSANT_IR_EXT_TX` and `CONFIG_AMUSANT_IR_EXT_RX` are on (`BetaRail`). Wired console only, `AMUSANT_SRC_BENCH` only (no menu, no Muse, no rules):
+
+```text
+>amusant.ir sendcap <id> [nosample]
+```
+
+- `<id>` is a stored record (`ir<N>`) or `bench`. Optional `nosample` turns off the `vout5` sampler for that transaction only (so the run can check whether I2C reads disturb the captured envelope).
+- One IR transaction in two phases: arm external RX on G10 first (400-symbol buffer, `AUDIO_EXCL` kept, no rail for RX), run normal send (rail claim, dual output on GPIO46 + G9, TX close, rail release), then wait up to 300 ms for capture completion and compare:
+  - NEC: decoded address and command equal; prints 16-bit tags only (never address/command).
+  - AC344: all 43 bytes equal, LSB first.
+  - Timings: every mark and space within `max(20%, 150 us)` of nominal (NEC 9000/4500, 560, 560/1690; AC344 3300/1700, 400, 500/1250).
+- Prints `PASS` or `FAIL` with the first mismatch (`no_capture`, `bad_level`, `length`, `decode`, `address`, `command`, `byte`, `timing`, `unsupported`) and the first 8 raw pairs.
+
+## Bench procedure for requirement 4.13 (owner, NOT RUN)
+Record each part (a)–(d) as `PASS`, `FAIL`, `NOT RUN`, or `NOT MET` in `docs/v2/gate-g1.md` or its successor. All four must pass to close task 21. Owner runs flash commands after a fresh verified backup (`AGENTS.md` invariant 7). Image: `BetaRail-extio1`.
+
+1. **4.13(a) Actuation:** Cover the built-in LED. With each external emitter alone fixed in front of its appliance (StickS3 not aimed at it), actuate the TV (NEC) and A/C (AC344) from both the device menu and an authorized Muse `ir.send`.
+2. **4.13(b) Waveform equivalence:** Place the external receiver (task 23) ≥30 cm in front of one uncovered emitter at a time (built-in LED, emitter A, emitter B; others covered). Run `>amusant.ir sendcap <id>` at least 3 times each for NEC and AC344. Repeat once with `nosample`. Record all verdicts and timing ranges. (Carrier frequency/duty and same-send synchrony across paths remain **UNVERIFIED**.)
+3. **4.13(c) Missing (b):** If (b) cannot run, record requirement 4.13 as **NOT MET** (do not pass on (a) and (d) alone).
+4. **4.13(d) Rail load:** Run ≥10 sends including ≥3 AC344 long frames from menu and Muse. Verify every `@amusant.ir.tx sample` line has `samples > 0`, `gap_max_us <= 20000`, `vout5_min_mv >= 4600`, and no `reset:brownout` in `>amusant.diag`. Record module count and measured drop/current. Fallback if sampling cannot run: multimeter min-hold on Grove 5 V pin against GND (record meter model and response time; same 4.6 V limit).
+
+## Open items (NOT RUN)
+- Hardware actuation, waveform equivalence, and rail load under real modules are **NOT RUN**.
+- Same-send synchrony between GPIO46 and G9 is **UNVERIFIED** (single demodulating receiver sees one path per send).
+- Carrier frequency and duty cycle are unmeasured.
+- PMIC 5VOUT ADC conversion period and module LED current are **UNVERIFIED**.

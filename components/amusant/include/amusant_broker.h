@@ -55,6 +55,9 @@ typedef enum {
 #if CONFIG_AMUSANT_IR_EXT_RX
     AMUSANT_ACT_IR_LEARN_EXT, /* learn from the external receiver (CONFIG_AMUSANT_IR_EXT_RX): local UI and wired bench only, like LEARN */
 #endif
+#if AMUSANT_IR_SENDCAP
+    AMUSANT_ACT_IR_SENDCAP, /* send and capture on the external receiver (both Grove gates): wired bench source only, never Muse */
+#endif
     AMUSANT_ACT_COUNT_
 } amusant_action_t;
 
@@ -73,6 +76,10 @@ typedef struct {
     amusant_ir_dump_reason_t dump_reason;
     /* AMUSANT_ACT_IR_SEND: always false. AMUSANT_SENT is the driver result. */
     bool appliance_state_known;
+#if AMUSANT_IR_SENDCAP
+    /* AMUSANT_ACT_IR_SENDCAP with AMUSANT_SENT: the comparison of the capture with the frame sent (amusant_ir_sendcap.h) */
+    amusant_sendcap_result_t sendcap;
+#endif
 } amusant_reply_t;
 
 typedef void (*amusant_reply_fn)(void *ctx, const amusant_reply_t *reply);
@@ -90,6 +97,9 @@ typedef struct {
         struct {
             char record_id[AMUSANT_RECORD_ID_MAX + 1];
             uint8_t repeats;
+#if AMUSANT_IR_SENDCAP
+            bool no_sample; /* AMUSANT_ACT_IR_SENDCAP: turn the vout5 sampler off for this transaction (design 8.10) */
+#endif
         } send;
     } arg;
     amusant_reply_fn done; /* required; called once, on the worker, without broker locks */

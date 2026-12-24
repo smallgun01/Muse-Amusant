@@ -26,6 +26,12 @@
 #include "amusant_lease.h"
 #include "amusant_nec.h"
 #include "amusant_types.h"
+#if CONFIG_AMUSANT_IR_EXT_TX && CONFIG_AMUSANT_IR_EXT_RX
+#define AMUSANT_IR_SENDCAP 1 /* the send-and-capture bench step exists only with both Grove gates on (design 8.10, 8.11) */
+#include "amusant_ir_sendcap.h"
+#else
+#define AMUSANT_IR_SENDCAP 0
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -82,6 +88,16 @@ typedef struct {
      * capture settings as rx_open, without any rail or settle. rx_arm, rx_take and rx_close are the ones of the built-in
      * receiver: rx_close closes whichever receiver is open. A failed open releases the pin itself (no rx_close follows). */
     amusant_status_t (*rx_open_ext)(void *ctx);
+#endif
+#if AMUSANT_IR_SENDCAP
+    /* Send-and-capture bench step (both Grove gates on; NULL = unsupported before any admission). rx_open_cap is rx_open_ext with a
+     * receive buffer of AMUSANT_IR_SENDCAP_RX_WORDS symbols (a failed open releases the pin itself); rx_arm and rx_close are the
+     * shared ones. rx_collect waits at most timeout_ms for the armed capture to end: AMUSANT_OK with the words (valid until
+     * rx_close), AMUSANT_TIMEOUT when nothing was captured. tx_sampling (optional) turns the send-time sampler on or off for
+     * the transaction; the service turns it back on before it returns. */
+    amusant_status_t (*rx_open_cap)(void *ctx);
+    amusant_status_t (*rx_collect)(void *ctx, uint32_t timeout_ms, const uint32_t **words, size_t *n);
+    void (*tx_sampling)(void *ctx, bool on);
 #endif
 } amusant_ir_port_t;
 
@@ -210,6 +226,19 @@ amusant_status_t amusant_ir_learn_poll(amusant_ir_t *ir, amusant_ir_learn_result
 /* Requests cancellation of the active learn (any task; takes effect at the
  * next poll). No effect when idle. */
 void amusant_ir_cancel(amusant_ir_t *ir);
+
+#if AMUSANT_IR_SENDCAP
+/*
+ * Send-and-capture (design 8.10, requirement 4.13(b)): one IR transaction in two phases. The external receiver is armed first
+ * (leases IR_RX + AUDIO_EXCL, the amplifier exclusion kept, no rail for the receiver), then the frame is sent as amusant_ir_send
+ * does (the same send path on the built-in LED and the external emitters, repeats 0), the transmission is closed and the rail
+ * released, and only then is the capture collected and compared with the frame sent, so the wait for the capture never delays the
+ * release. The result is filled whenever AMUSANT_SENT is returned (pass or not); a failed send returns its status with
+ * out->mismatch = NO_CAPTURE. sampling = false turns the vout5 sampler off for this transaction. A port without the hooks
+ * answers UNSUPPORTED before any admission.
+ */
+amusant_status_t amusant_ir_sendcap(amusant_ir_t *ir, const amusant_nec_frame_t *frame, bool sampling, amusant_sendcap_result_t *out);
+#endif
 
 /*
  * Transmits one validated frame plus `repeats` (<= AMUSANT_NEC_MAX_REPEATS)

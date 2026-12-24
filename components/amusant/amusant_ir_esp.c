@@ -31,6 +31,12 @@
 #if CONFIG_AMUSANT_IR_EXT_RX
 #include "amusant_ir_ext_rx.h"
 #endif
+#if CONFIG_AMUSANT_IR_EXT_TX
+#include "amusant_ir_ext_tx.h"
+#include "amusant_ir_ext_tx_esp.h"
+#include "esp_bit_defs.h"
+#include "esp_private/startup_internal.h"
+#endif
 #include "driver/gpio.h"
 #include "driver/rmt_encoder.h"
 #include "driver/rmt_rx.h"
@@ -109,13 +115,76 @@ static char *s_dump_line;
 static size_t s_dump_n;
 static uint32_t s_dump_t_ms;
 #endif
-/* esp_timer time at which the current transaction's EXT_5V claim succeeded; 0: no claim. The settles count from it. */
-static int64_t s_rail_on_us;
 /* Internal pull-up on the IR receiver output pin (GPIO42). The VSOP38338 output reaches the pad through a 10 k / 20 k
  * divider (ir-service.md 2.1), so the idle level is marginal without a pull-up; the vendor stack enables one for this
  * pad. The RMT driver does not touch pulls: the pull is applied after the channel exists (the driver has just set the
  * pad function) and restored in port_rx_close. Never applied to the TX pin (GPIO46: strapping pin, external pull-down). */
 static bool s_rx_pull_applied, s_rx_prev_pu, s_rx_prev_pd;
+/* esp_timer time at which the current transaction's EXT_5V claim succeeded; 0: no claim. The settles count from it. */
+static int64_t s_rail_on_us;
+#if CONFIG_AMUSANT_IR_EXT_TX
+/* ---- external emitters on GPIO9 (CONFIG_AMUSANT_IR_EXT_TX; amusant_ir_ext_tx.h, design 8.4, 8.5 and 8.11) ----
+ * The pin operations are amusant_ir_ext_tx_esp.c's (this file makes no GPIO output call); the rest of the port is here, next
+ * to the RMT channel it waits on. Sampling reads the PMIC through the board seam only (read only, under the board lock). */
+static amusant_ir_ext_tx_t s_xtx = {.sampling = true};
+static amusant_tx_report_t s_xtx_last; /* the last measured send, for the wired status line */
+static amusant_status_t map_rmt(esp_err_t e);
+static amusant_status_t xtx_read_vout5(void *ctx, uint32_t lock_wait_ms, int32_t *mv)
+{
+    (void)ctx;
+    esp_err_t e = amusant_board_vout5_sample(lock_wait_ms, mv);
+    return e == ESP_OK ? AMUSANT_OK : e == ESP_ERR_TIMEOUT ? AMUSANT_TIMEOUT : AMUSANT_IO_ERROR;
+}
+static int64_t xtx_now_us(void *ctx)
+{
+    (void)ctx;
+    return esp_timer_get_time();
+}
+static amusant_status_t xtx_wait_slice(void *ctx, uint32_t ms)
+{
+    (void)ctx;
+    return s_tx_ch ? map_rmt(rmt_tx_wait_all_done(s_tx_ch, (int)ms)) : AMUSANT_IO_ERROR;
+}
+static void xtx_delay_us(void *ctx, uint32_t us)
+{
+    (void)ctx;
+    uint32_t ms = (us + 999u) / 1000u;
+    vTaskDelay(pdMS_TO_TICKS(ms ? ms : 1u));
+}
+static const amusant_ir_ext_tx_port_t k_xtx_port = {
+    .pin_low = amusant_ir_ext_tx_esp_pin_low,
+    .tx_signal = amusant_ir_ext_tx_esp_tx_signal,
+    .pin_connect = amusant_ir_ext_tx_esp_pin_connect,
+    .read_vout5 = xtx_read_vout5,
+    .now_us = xtx_now_us,
+    .wait_slice = xtx_wait_slice,
+    .delay_us = xtx_delay_us,
+    .ctx = NULL,
+};
+/* Boot: GPIO9 output-low (design 8.11). A failure marks the gate failed (every send then fails closed); it never aborts the boot. */
+ESP_SYSTEM_INIT_FN(amusant_ext_tx_boot, SECONDARY, BIT(0), 300)
+{
+    if (amusant_ir_ext_tx_boot(&s_xtx, &k_xtx_port) != AMUSANT_OK) {
+        ESP_LOGE("amusant_ir", "GPIO9 could not be driven low at boot: external emitter sends will fail closed");
+    }
+    return ESP_OK;
+}
+/* After the release call returned: the one wired line of the send's sampling, and the copy for the status line. */
+static void xtx_publish(void)
+{
+    amusant_tx_report_t rep;
+    if (amusant_ir_ext_tx_take_report(&s_xtx, &rep)) {
+        s_xtx_last = rep;
+#if CONFIG_AMUSANT_IR_BENCH
+        amusant_ir_bench_tx_report(&rep);
+#endif
+    }
+}
+void amusant_ir_esp_tx_last(amusant_tx_report_t *out)
+{
+    *out = s_xtx_last;
+}
+#endif
 #if CONFIG_AMUSANT_IR_BENCH
 /* Wired bench diagnostic state, reset at the first port call of each learn (bench_reset) and read by the summary. */
 static const uint16_t k_pin_sample_ms[AMUSANT_IR_PIN_SAMPLES] = {1, 10, 50, 100, 200, 500};
@@ -215,6 +284,11 @@ static amusant_status_t port_rail_claim(void *ctx)
         ESP_LOGW(TAG, "EXT_5V claim refused: %s", esp_err_to_name(e));
     } else {
         s_rail_on_us = esp_timer_get_time();
+#if CONFIG_AMUSANT_IR_EXT_TX
+        /* a claim succeeded (a send, or a built-in-receiver learn, which also powers the modules): GPIO9 low again, and the
+         * sampler starts with its first sample right now (design 8.5, 8.11) */
+        amusant_ir_ext_tx_claimed(&s_xtx, &k_xtx_port, s_rail_on_us);
+#endif
     }
     return map_board(e);
 }
@@ -234,7 +308,13 @@ static void wait_after_rail(uint32_t ms)
 static amusant_status_t port_rail_release(void *ctx)
 {
     (void)ctx;
+#if CONFIG_AMUSANT_IR_EXT_TX
+    amusant_ir_ext_tx_release_begin(&s_xtx, &k_xtx_port); /* the sampler stops here: rail-off time, then the release call */
+#endif
     esp_err_t e = amusant_board_rail_release();
+#if CONFIG_AMUSANT_IR_EXT_TX
+    xtx_publish(); /* after the release call, whatever it returned: printing never delays the release */
+#endif
     if (e == ESP_ERR_INVALID_STATE) {
         s_rail_on_us = 0; /* no claim was held: nothing to retry */
         return AMUSANT_OK;
@@ -620,11 +700,49 @@ static amusant_status_t port_rx_take(void *ctx, const uint32_t **words, size_t *
     return AMUSANT_OK;
 }
 
+#if AMUSANT_IR_SENDCAP
+/* ---- send-and-capture (both Grove gates; amusant_ir_sendcap in amusant_ir.c, design 8.10) ----
+ * The external receiver's open with the larger buffer: AMUSANT_IR_SENDCAP_RX_WORDS symbols (1600 bytes of internal RAM, freed by
+ * port_rx_close, which also puts the learn size back). The pin handling is the receiver gate's (port_rx_open_ext). */
+static amusant_status_t port_rx_open_cap(void *ctx)
+{
+    s_rx_cap = AMUSANT_IR_SENDCAP_RX_WORDS;
+    amusant_status_t st = port_rx_open_ext(ctx);
+    if (st != AMUSANT_OK) {
+        s_rx_cap = AMUSANT_IR_RX_MAX_WORDS;
+    }
+    return st;
+}
+/* Waits for the armed capture to end (the receiver channel's 20 ms idle after the last mark), at most timeout_ms. */
+static amusant_status_t port_rx_collect(void *ctx, uint32_t timeout_ms, const uint32_t **words, size_t *n)
+{
+    const int64_t until = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
+    for (;;) {
+        amusant_status_t st = port_rx_take(ctx, words, n);
+        if (st != AMUSANT_PENDING) {
+            return st;
+        }
+        if (esp_timer_get_time() >= until) {
+            return AMUSANT_TIMEOUT;
+        }
+        vTaskDelay(1);
+    }
+}
+static void port_tx_sampling(void *ctx, bool on)
+{
+    (void)ctx;
+    amusant_ir_ext_tx_set_sampling(&s_xtx, on);
+}
+#endif
+
 /* ------------------------------------------------------------ RMT TX */
 
 static void port_tx_close(void *ctx)
 {
     (void)ctx;
+#if CONFIG_AMUSANT_IR_EXT_TX
+    amusant_ir_ext_tx_close(&s_xtx, &k_xtx_port); /* GPIO9 back to output-low first, before the channel is disabled and deleted */
+#endif
     if (s_tx_ch) {
         if (s_tx_enabled) {
             rmt_disable(s_tx_ch);
@@ -643,7 +761,17 @@ static void port_tx_close(void *ctx)
 
 static amusant_status_t port_tx_open(void *ctx)
 {
+#if CONFIG_AMUSANT_IR_EXT_TX
+    if (s_rail_on_us && s_xtx.smp.begun) {
+        /* the same settle, in slices of 10 ms with a vout5 sample after each, so the rail is measured from the moment it is on */
+        amusant_ir_ext_tx_settle(&s_xtx, &k_xtx_port, s_rail_on_us + (int64_t)AMUSANT_IR_TX_SETTLE_MS * 1000);
+    } else {
+        s_xtx.send_active = true; /* sampling off (bench): still a send, so it still has a report line */
+        wait_after_rail(AMUSANT_IR_TX_SETTLE_MS);
+    }
+#else
     wait_after_rail(AMUSANT_IR_TX_SETTLE_MS); /* boost up before the first mark (was the board's settle) */
+#endif
     s_tx_buf = heap_caps_calloc(AMUSANT_IR_TX_MAX_WORDS, sizeof(rmt_symbol_word_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     if (!s_tx_buf) {
         return AMUSANT_RESOURCE_LOW;
@@ -657,6 +785,13 @@ static amusant_status_t port_tx_open(void *ctx)
         .flags = {.invert_out = false, .with_dma = false, .init_level = 0}, /* idle low: LED off */
     };
     esp_err_t e = rmt_new_tx_channel(&cfg, &s_tx_ch);
+#if CONFIG_AMUSANT_IR_EXT_TX
+    if (e == ESP_OK && amusant_ir_ext_tx_open(&s_xtx, &k_xtx_port) != AMUSANT_OK) {
+        /* the read-back of the RMT signal failed or is not an RMT TX signal (or GPIO9 is not usable): nothing is sent */
+        ESP_LOGW(TAG, "external emitter pin not connected: the send fails closed");
+        e = ESP_FAIL;
+    }
+#endif
     if (e == ESP_OK) {
         const rmt_carrier_config_t car = {.frequency_hz = IR_CARRIER_HZ, .duty_cycle = IR_CARRIER_DUTY};
         e = rmt_apply_carrier(s_tx_ch, &car);
@@ -685,10 +820,17 @@ static amusant_status_t port_tx_send(void *ctx, const uint32_t *words, size_t n,
     memcpy(s_tx_buf, words, n * sizeof(rmt_symbol_word_t));
     const rmt_transmit_config_t cfg = {.loop_count = 0, .flags = {.eot_level = 0}};
     esp_err_t e = rmt_transmit(s_tx_ch, s_tx_enc, s_tx_buf, n * sizeof(rmt_symbol_word_t), &cfg);
+#if CONFIG_AMUSANT_IR_EXT_TX
+    if (e != ESP_OK) {
+        return map_rmt(e);
+    }
+    return amusant_ir_ext_tx_wait_done(&s_xtx, &k_xtx_port, timeout_ms); /* sliced waits with a vout5 sample after each */
+#else
     if (e == ESP_OK) {
         e = rmt_tx_wait_all_done(s_tx_ch, (int)timeout_ms);
     }
     return map_rmt(e);
+#endif
 }
 
 #if CONFIG_AMUSANT_IR_PRESETS
@@ -823,7 +965,11 @@ static amusant_status_t lo_transmit(void *c, void *enc, const uint8_t *payload, 
 static amusant_status_t lo_wait(void *c, uint32_t timeout_ms)
 {
     (void)c;
+#if CONFIG_AMUSANT_IR_EXT_TX
+    return amusant_ir_ext_tx_wait_done(&s_xtx, &k_xtx_port, timeout_ms); /* the same sliced, sampled wait as the NEC path */
+#else
     return map_rmt(rmt_tx_wait_all_done(s_tx_ch, (int)timeout_ms));
+#endif
 }
 static void lo_stop(void *c)
 {
@@ -887,6 +1033,11 @@ static const amusant_ir_port_t k_port = {
 #endif
 #if CONFIG_AMUSANT_IR_EXT_RX
     .rx_open_ext = port_rx_open_ext,
+#endif
+#if AMUSANT_IR_SENDCAP
+    .rx_open_cap = port_rx_open_cap,
+    .rx_collect = port_rx_collect,
+    .tx_sampling = port_tx_sampling,
 #endif
     .now_ms = port_now,
     .ctx = NULL,

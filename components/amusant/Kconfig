@@ -141,6 +141,27 @@ menu "Amusant v2 (Jellii Unleashed)"
             input only during such a learn and an unconfigured input at every
             other time; it is never an output, and this gate never touches
             GPIO9 (docs/v2/ir-ext-rx.md). Off: no code and GPIO10 untouched.
+
+    config AMUSANT_IR_EXT_TX
+        bool "External IR emitter modules on Grove G9 (every send also goes out there, task 21)"
+        default n
+        depends on AMUSANT_IR_RAIL_ALLOWED
+        help
+            BetaRail only. One or more passive IR emitter modules (3.3 to
+            5 V) with their signal line on Grove yellow, GPIO9, powered from
+            the Grove 5 V pin, which is the EXT_5V rail: they are powered only
+            while a send (or a built-in-receiver learn) holds the rail. Every
+            send (NEC record, preset, built-in long frame, authorized Muse
+            ir.send) drives the built-in LED and GPIO9 from one RMT
+            transmission (GPIO matrix fan-out). GPIO9 is a fixed pin, an
+            output only, low from boot, at every rail claim and after every
+            send; this gate never touches GPIO10. While it is on, every send
+            samples vout5_mv (read only, under the board lock) and reports
+            the count, the minimum and the largest gap on the wired console.
+            With CONFIG_AMUSANT_IR_EXT_RX also on, ">amusant.ir sendcap <id>"
+            sends a stored record and captures it on the external receiver
+            for the waveform check. Off: no code and GPIO9 untouched
+            (docs/v2/ir-ext-tx.md).
     config AMUSANT_COMPANION
         bool "v1 companion parity set (hedgehog, Noto TC, ElevenLabs, lifecycle, lazy BLE)"
         default n

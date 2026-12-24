@@ -100,6 +100,13 @@ typedef struct {
  * bench diagnostic only; no write. ESP_ERR_TIMEOUT: PMIC lock; other: I2C (fields
  * after the failed read stay -1). */
 esp_err_t amusant_board_pmic_snapshot(amusant_board_pmic_snap_t *out);
+#if CONFIG_AMUSANT_IR_EXT_TX
+/* Send-time sampler read (CONFIG_AMUSANT_IR_EXT_TX, task 21, design 8.5): the 5VOUT ADC register pair (0x26, 16 bit little
+ * endian, mV) and nothing else, under the board lock, waiting at most lock_wait_ms for it. Read only: no write, no
+ * read-modify-write. *mv is -1 unless ESP_OK. ESP_ERR_TIMEOUT: the lock was not free in time; other: I2C. The caller counts a
+ * failure as a missing sample, not as a failed send. */
+esp_err_t amusant_board_vout5_sample(uint32_t lock_wait_ms, int32_t *mv);
+#endif
 
 #ifdef __cplusplus
 }

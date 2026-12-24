@@ -5,7 +5,8 @@ board_m5stack_sticks3.c runs under one board-owned mutex (PWR_CFG 0x06 holds
 charge enable, 3.3 V DCDC, EXT_5V boost and LED; GPIO_OUT 0x11 the amp and
 LCD/audio power). The board implements amusant_board.h: a reference-counted
 EXT_5V claim with a 5VINOUT topology check and read-back (a failed switch-off keeps the
-claim for a retry and latches a fault), and a speaker-amp
+claim for a retry and latches a fault), a read-only 5VOUT sample with a short lock wait for the
+send-time sampler (CONFIG_AMUSANT_IR_EXT_TX, amusant_board_vout5_sample), and a speaker-amp
 exclusion for IR RX that speaker audio ends at once (hook in
 muse_audio_write_chained). muse PRIV_REQUIRES the amusant overlay for that
 header (requirements cannot depend on Kconfig). Feature off: no code change.
@@ -66,7 +67,7 @@ index c9d482a..2498000 100644
  static esp_err_t pmic_update(uint8_t reg, uint8_t mask, bool on)
  {
      uint8_t v;
-@@ -115,6 +148,215 @@ static esp_err_t pmic_update(uint8_t reg, uint8_t mask, bool on)
+@@ -115,6 +148,240 @@ static esp_err_t pmic_update(uint8_t reg, uint8_t mask, bool on)
      uint8_t want = on ? v | mask : v & ~mask;
      return want == v ? ESP_OK : pmic_write(reg, want);
  }
@@ -278,6 +279,31 @@ index c9d482a..2498000 100644
 +    pmic_unlock();
 +    return err;
 +}
++
++#if CONFIG_AMUSANT_IR_EXT_TX
++/* Send-time sampler (task 21, design 8.5): the 5VOUT ADC register pair only, read only, under the board lock with the caller's
++ * wait (the sampler passes 5 ms; every write path keeps PMIC_LOCK_WAIT_MS). No write and no read-modify-write. */
++esp_err_t amusant_board_vout5_sample(uint32_t lock_wait_ms, int32_t *mv)
++{
++    if (!mv) {
++        return ESP_ERR_INVALID_ARG;
++    }
++    *mv = -1;
++    if (!s_pmic_lock) {
++        return ESP_ERR_INVALID_STATE;
++    }
++    if (xSemaphoreTake(s_pmic_lock, pdMS_TO_TICKS(lock_wait_ms)) != pdTRUE) {
++        return ESP_ERR_TIMEOUT;
++    }
++    uint8_t b[2] = { 0 };
++    esp_err_t err = pmic_read(0x26 /* 5VOUT, the EXT_5V/GROVE_5V ADC */, b, 2);
++    pmic_unlock();
++    if (err == ESP_OK) {
++        *mv = b[0] | b[1] << 8;
++    }
++    return err;
++}
++#endif
 +#endif
  
  static int pmic_mv(uint8_t reg)

@@ -36,12 +36,13 @@ SIG_VERSION_RSA = 0x02
 # 2 reserved, image_digest[32], RSA-3072 key (776), signature[384], block_crc, 16 padding = 1216 B.
 SIG_DIGEST_OFF = 4
 SIG_CRC_OFF = 1196
-REPORT_SCHEMA = 9  # 2: signature CRC/digest checks; 3: rmt / amusant_ir symbol counts and the amusant.ir word (IR core);
+REPORT_SCHEMA = 10  # 2: signature CRC/digest checks; 3: rmt / amusant_ir symbol counts and the amusant.ir word (IR core);
                    # 4: store / tools symbol counts; 5: Muse command counts and words, device guide size;
                    # 6: companion symbol counts and the tts provisioning words;
                    # 7: curated transmit preset symbol count (CONFIG_AMUSANT_IR_PRESETS)
                    # 8: raw IR dump symbol count (CONFIG_AMUSANT_IR_RAW_DUMP)
                    # 9: external IR receiver symbol count (CONFIG_AMUSANT_IR_EXT_RX)
+                   # 10: external IR emitter symbol count (CONFIG_AMUSANT_IR_EXT_TX)
 
 
 # --------------------------------------------------------------------------- patches
@@ -263,6 +264,7 @@ COMPANION_REQUIRED = required_by(COMPANION_SYMBOL)
 PRESETS_SYMBOL = "CONFIG_AMUSANT_IR_PRESETS"
 RAIL_SYMBOL = "CONFIG_AMUSANT_IR_RAIL_ALLOWED"
 EXT_RX_SYMBOL = "CONFIG_AMUSANT_IR_EXT_RX"
+EXT_TX_SYMBOL = "CONFIG_AMUSANT_IR_EXT_TX"
 
 
 def check_config(cfg: dict[str, str], variant: str) -> list[str]:
@@ -308,6 +310,10 @@ def check_config(cfg: dict[str, str], variant: str) -> list[str]:
         # design 8.11). Which variants may turn it on is the exact symbol set above: the rail overlay's.
         if is_on(cfg, EXT_RX_SYMBOL) and not is_on(cfg, RAIL_SYMBOL):
             problems.append(f"{EXT_RX_SYMBOL}=y needs {RAIL_SYMBOL}=y (the external receiver is BetaRail only)")
+        # Kconfig: AMUSANT_IR_EXT_TX depends on AMUSANT_IR_RAIL_ALLOWED too (the external emitter gate is BetaRail only, design 8.9
+        # and 8.11). Which variants may turn it on is the exact symbol set above: the rail overlay's.
+        if is_on(cfg, EXT_TX_SYMBOL) and not is_on(cfg, RAIL_SYMBOL):
+            problems.append(f"{EXT_TX_SYMBOL}=y needs {RAIL_SYMBOL}=y (the external emitters are BetaRail only)")
         if COMPANION_SYMBOL in want_on:
             for key, want in COMPANION_REQUIRED.items():
                 got = cfg.get(key)
@@ -407,7 +413,10 @@ SYMBOL_PATTERNS = {
     "amusant_ir_dump": re.compile(r"^amusant_ir_(dump_|set_dump_)"),
     # The external IR receiver (GPIO10 ownership layer, the service's external learn begin, the bench level accessor) links
     # only with CONFIG_AMUSANT_IR_EXT_RX.
-    "amusant_ir_ext_rx": re.compile(r"^amusant_ir_(ext_|esp_ext_)"),
+    "amusant_ir_ext_rx": re.compile(r"^amusant_ir_(ext_rx_|ext_learn_|esp_ext_)"),
+    # The external IR emitters (GPIO9 ownership layer and its ESP pin operations, the send-time sampler, the send-and-capture
+    # comparator and service step, the bench report, the board's vout5 sample) link only with CONFIG_AMUSANT_IR_EXT_TX.
+    "amusant_ir_ext_tx": re.compile(r"^amusant_(ir_ext_tx_|tx_sampler_|tx_report_|tx_gap_|sendcap_|ir_sendcap|ir_esp_tx_|ir_bench_tx_|board_vout5_)"),
     # The Muse command core, its cJSON adapter and its ESP binding link only with CONFIG_AMUSANT_IR_MUSE.
     "amusant_muse": re.compile(r"^amusant_muse_"),
     # The ported companion patches. Each links only with its gate (companion variants only).
@@ -494,6 +503,13 @@ def link_problems(variant: str, counts: dict[str, int] | None, has_diag_word: bo
                 problems.append(f"{variant} build links no raw dump symbol (gate on)")
         elif counts["amusant_ir_dump"]:
             problems.append(f"{variant} build links {counts['amusant_ir_dump']} raw dump symbols (gate off must link none)")
+    # The external emitter code only with its gate (schema 10); checked whenever the count is present.
+    if "amusant_ir_ext_tx" in counts:
+        if EXT_TX_SYMBOL in symbols:
+            if not counts["amusant_ir_ext_tx"]:
+                problems.append(f"{variant} build links no external emitter symbol (gate on)")
+        elif counts["amusant_ir_ext_tx"]:
+            problems.append(f"{variant} build links {counts['amusant_ir_ext_tx']} external emitter symbols (gate off must link none)")
     # The external receiver code only with its gate (schema 9); checked whenever the count is present.
     if "amusant_ir_ext_rx" in counts:
         if EXT_RX_SYMBOL in symbols:
@@ -588,7 +604,7 @@ def cmd_report(args) -> int:
             "CONFIG_HOMEHUB_OTA_ENABLED", "CONFIG_CAPABILITIES_REGISTRY",
             "CONFIG_MUSE_WASM_APPS", "CONFIG_MUSE_GADGET_BLE_HID", "CONFIG_MUSE_BMI270_DRIVER",
 "CONFIG_MUSE_APP_VIEW", "CONFIG_AMUSANT", "CONFIG_AMUSANT_DIAG", "CONFIG_AMUSANT_IR", "CONFIG_AMUSANT_IR_BENCH",
-            "CONFIG_AMUSANT_IR_STORE", "CONFIG_AMUSANT_TOOLS", "CONFIG_AMUSANT_IR_PRESETS", "CONFIG_AMUSANT_IR_RAW_DUMP", "CONFIG_AMUSANT_IR_EXT_RX", "CONFIG_AMUSANT_IR_MUSE", "CONFIG_MUSE_DEVICE_GUIDE",
+            "CONFIG_AMUSANT_IR_STORE", "CONFIG_AMUSANT_TOOLS", "CONFIG_AMUSANT_IR_PRESETS", "CONFIG_AMUSANT_IR_RAW_DUMP", "CONFIG_AMUSANT_IR_EXT_RX", "CONFIG_AMUSANT_IR_EXT_TX", "CONFIG_AMUSANT_IR_MUSE", "CONFIG_MUSE_DEVICE_GUIDE",
             "CONFIG_AMUSANT_COMPANION", "CONFIG_AMUSANT_COMPANION_LAZY_BLE", "CONFIG_AMUSANT_COMPANION_HEDGEHOG",
             "CONFIG_AMUSANT_COMPANION_CJK_TC", "CONFIG_AMUSANT_COMPANION_ELEVENLABS",
             "CONFIG_AMUSANT_COMPANION_LIFECYCLE", "CONFIG_MUSE_CJK_FONT", "CONFIG_MUSE_CJK_FONT_NOTO",
