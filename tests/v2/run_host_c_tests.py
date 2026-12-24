@@ -41,6 +41,8 @@ DUMP_TESTS = {"amusant_ir_dump_test"}
 # The external receiver tests build them with the gate on (CONFIG_AMUSANT_IR_EXT_RX); the others build with it off.
 EXT_RX_DEFINE = "-DCONFIG_AMUSANT_IR_EXT_RX=1"
 EXT_RX_TESTS = {"amusant_ir_ext_rx_test", "amusant_tools_ext_rx_test"}
+# The capture-only G10 dump test builds with both RAW_DUMP and EXT_RX on (AMUSANT_IR_EXT_DUMP).
+EXT_DUMP_TESTS = {"amusant_ir_ext_dump_test"}
 MUSE_JSON = ROOT / "components" / "amusant" / "amusant_muse_json.c"
 TESTS = sorted((ROOT / "tests" / "v2").glob("*_test.c"))
 STUBS = ROOT / "tests" / "v2" / "host_stubs"  # ESP-IDF header stand-ins for the board seam test only
@@ -94,7 +96,8 @@ def run_host() -> int:
                     continue
                 extra = [f"-I{CJSON_DIR}", str(MUSE_JSON), str(cj), "-lm"]
             defs = ([PRESET_DEFINE] if test.stem in PRESET_TESTS else []) + ([DUMP_DEFINE] if test.stem in DUMP_TESTS else []) \
-                   + ([EXT_RX_DEFINE] if test.stem in EXT_RX_TESTS else [])
+                   + ([EXT_RX_DEFINE] if test.stem in EXT_RX_TESTS else []) \
+                   + ([DUMP_DEFINE, EXT_RX_DEFINE] if test.stem in EXT_DUMP_TESTS else [])
             cmd = [cc, *FLAGS, *defs, f"-I{INCLUDE}", f"-I{STUBS}", f"-I{tmp}", str(test), *map(str, SOURCES), *extra, "-o", str(exe)]
             print("+", " ".join(cmd))
             if subprocess.run(cmd).returncode != 0:

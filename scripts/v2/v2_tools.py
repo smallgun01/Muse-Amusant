@@ -36,12 +36,13 @@ SIG_VERSION_RSA = 0x02
 # 2 reserved, image_digest[32], RSA-3072 key (776), signature[384], block_crc, 16 padding = 1216 B.
 SIG_DIGEST_OFF = 4
 SIG_CRC_OFF = 1196
-REPORT_SCHEMA = 9  # 2: signature CRC/digest checks; 3: rmt / amusant_ir symbol counts and the amusant.ir word (IR core);
-                   # 4: store / tools symbol counts; 5: Muse command counts and words, device guide size;
-                   # 6: companion symbol counts and the tts provisioning words;
-                   # 7: curated transmit preset symbol count (CONFIG_AMUSANT_IR_PRESETS)
-                   # 8: raw IR dump symbol count (CONFIG_AMUSANT_IR_RAW_DUMP)
-                   # 9: external IR receiver symbol count (CONFIG_AMUSANT_IR_EXT_RX)
+REPORT_SCHEMA = 10  # 2: signature CRC/digest checks; 3: rmt / amusant_ir symbol counts and the amusant.ir word (IR core);
+                    # 4: store / tools symbol counts; 5: Muse command counts and words, device guide size;
+                    # 6: companion symbol counts and the tts provisioning words;
+                    # 7: curated transmit preset symbol count (CONFIG_AMUSANT_IR_PRESETS)
+                    # 8: raw IR dump symbol count (CONFIG_AMUSANT_IR_RAW_DUMP)
+                    # 9: external IR receiver symbol count (CONFIG_AMUSANT_IR_EXT_RX)
+                    # 10: capture-only external raw dump symbol count (AMUSANT_IR_EXT_DUMP)
 
 
 # --------------------------------------------------------------------------- patches
@@ -406,8 +407,9 @@ SYMBOL_PATTERNS = {
     # The raw IR timing dump (formatter, session, broker action hook) links only with CONFIG_AMUSANT_IR_RAW_DUMP.
     "amusant_ir_dump": re.compile(r"^amusant_ir_(dump_|set_dump_)"),
     # The external IR receiver (GPIO10 ownership layer, the service's external learn begin, the bench level accessor) links
-    # only with CONFIG_AMUSANT_IR_EXT_RX.
-    "amusant_ir_ext_rx": re.compile(r"^amusant_ir_(ext_|esp_ext_)"),
+    # only with CONFIG_AMUSANT_IR_EXT_RX; capture-only external raw dump links separately (AMUSANT_IR_EXT_DUMP, schema 10).
+    "amusant_ir_ext_rx": re.compile(r"^amusant_ir_(ext_(?!dump_)|esp_ext_)"),
+    "amusant_ir_ext_dump": re.compile(r"^amusant_ir_ext_dump_"),
     # The Muse command core, its cJSON adapter and its ESP binding link only with CONFIG_AMUSANT_IR_MUSE.
     "amusant_muse": re.compile(r"^amusant_muse_"),
     # The ported companion patches. Each links only with its gate (companion variants only).
@@ -501,6 +503,13 @@ def link_problems(variant: str, counts: dict[str, int] | None, has_diag_word: bo
                 problems.append(f"{variant} build links no external receiver symbol (gate on)")
         elif counts["amusant_ir_ext_rx"]:
             problems.append(f"{variant} build links {counts['amusant_ir_ext_rx']} external receiver symbols (gate off must link none)")
+    # The capture-only external raw dump only with both RAW_DUMP and EXT_RX (schema 10); checked whenever present.
+    if "amusant_ir_ext_dump" in counts:
+        if "CONFIG_AMUSANT_IR_RAW_DUMP" in symbols and EXT_RX_SYMBOL in symbols:
+            if not counts["amusant_ir_ext_dump"]:
+                problems.append(f"{variant} build links no external raw dump symbol (both gates on)")
+        elif counts["amusant_ir_ext_dump"]:
+            problems.append(f"{variant} build links {counts['amusant_ir_ext_dump']} external raw dump symbols (gate off must link none)")
     # The Muse command code and the two registered command names only with the Muse gate (schema 5).
     if "amusant_muse" in counts or has_muse_words is not None:
         if "CONFIG_AMUSANT_IR_MUSE" in symbols:

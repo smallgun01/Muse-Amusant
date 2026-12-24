@@ -1,6 +1,5 @@
 # External IR receiver on Hat2 3V3 and Grove G10 (task 23)
-Status: firmware built (`BetaRail`, local image `BetaRail-extrx1`), **bench NOT RUN**: the receiver module has not arrived.
-Nothing here is a measured result. Spec: requirements 4.14 and 4.15, `design.md` sections 8.11 and 10, task 23.
+Status: firmware built (`BetaRail`). **Core bench verified (2026-12-26, `BetaRail-extio3`):** idle 10 s, 1-press NEC learn at 30 / 50 / 100 cm, cancel, and AC344 long-frame rejection/dump **PASS**; **Task 24 go/no-go verdict: GO (owner, 2026-12-26)**. Multimeter readings (steps 1, 2, 13; wired by StickS3 silkscreen, owner-accepted risk) and remaining checklist items (10 cm, amp-busy, full 10x replay, non-rail gate-off) remain **NOT RUN**. Task 21 external emitters (`CONFIG_AMUSANT_IR_EXT_TX`) and `sendcap` are NOT in this PR (separate draft PR #12). Spec: requirements 4.14 and 4.15, `design.md` sections 8.11 and 10, task 23.
 
 ## What it is
 One 38 kHz receiver module (CIRCUS Pi IR receiver, IRM-3638N3, silkscreen S1, V, G; owner-reported) gives a clean 3.3 V
@@ -11,7 +10,9 @@ a result). The built-in receiver and the task 20 interval decoder (not on `main`
 - `CONFIG_AMUSANT_IR_EXT_RX`: default `n`, `depends on AMUSANT_IR_RAIL_ALLOWED`, turned on only in
   `config/sdkconfig.muse-amusant-v2-rail`, so `BetaRail` only. No new variant (`AGENTS.md` invariants 4 and 11 unchanged).
 - `scripts/v2/v2_tools.py check-config` rejects it in every other variant (the exact Amusant symbol set of the variant) and
-  anywhere without the rail switch. The link report (schema 9) counts `amusant_ir_ext_*` symbols and requires zero when off.
+  anywhere without the rail switch. The link report (**schema 10**) counts `amusant_ir_ext_rx` (`amusant_ir_ext_*` excluding
+  `ext_dump_*`, plus `amusant_ir_esp_ext_*`) and `amusant_ir_ext_dump` (`amusant_ir_ext_dump_*`, gated on
+  `CONFIG_AMUSANT_IR_RAW_DUMP && CONFIG_AMUSANT_IR_EXT_RX`) separately, requiring non-zero when enabled and zero when off.
 - Off: no code is linked, no string is in the image, and GPIO10 is never touched. The host build of the touched sources is
   byte-identical to `main` with the gate off (`gcc -S`, `-O0/-O1/-O2`, 12 sources).
 
@@ -20,7 +21,7 @@ a result). The built-in receiver and the task 20 interval decoder (not on `main`
 |---|---|---|
 | V | StickS3 Hat2 pin 13, `3V3_L2` | 3.3 V supply, so S1 never exceeds 3.3 V |
 | G | GND (Hat2 pin 1 or the Grove black pin) | common ground |
-| S1 | Grove white, G10 (GPIO10) | demodulated output into an RMT RX input |
+| S1 | Grove yellow, G10 (GPIO10) | demodulated output into an RMT RX input (owner-verified Seeed cable; trace by `PORT.A` pinout, not color alone) |
 
 - **Before connecting**, with the StickS3 on, measure with a multimeter: 3.3 V between pin 13 and GND. Record the reading.
   Pin 13 sits between BAT (pin 11, up to 4.2 V) and 5V_IN (pin 15): a one-hole slip puts more than 3.3 V on the module.
@@ -29,7 +30,7 @@ a result). The built-in receiver and the task 20 interval decoder (not on `main`
 - Connect V and G first. Check that S1 idles at no more than 3.3 V against GND. Only then connect S1 to G10.
 - **Never power the module from the Grove 5 V pin** while S1 is on a GPIO: S1 would idle at 5 V.
 - **Do not use the module's bundled 4-pin to 4-pin cable into Grove.** Its pin order differs from the StickS3 Grove port
-  (GND, 5V, G9, G10). Use single jumper wires for V, G and S1. Do not connect anything to G9 (yellow).
+  (GND, 5V, G9, G10). Use single jumper wires for V, G and S1. Do not connect anything to G9 (**white** on owner's Seeed cable; always trace by `PORT.A` pinout and module PCB silkscreen).
 - Pin source: M5Stack StickS3 page, "PinMap" (PORT.A: GND, 5V, G9, G10; Hat2 pins). Schematic notes on `3V3_L2`:
   `design.md` section 10.5. Whether `3V3_L2` is on while the firmware runs is INFERRED and is the first bench step.
 
@@ -59,15 +60,14 @@ assertion that they differ. This gate owns G10 only; its code never names G9. Th
   electrical state of an unused pad, and the design calls it an "unconfigured input". Every exit path goes through the one
   `rx_close` of the IR service.
 
-| TX gate (G9) | RX gate (G10) | Config rule (`test_the_four_gate_combinations`) | Pin test (`amusant_ir_ext_rx_test.c`) |
+| TX gate (G9) | RX gate (G10) | Config rule in this PR (`test_the_four_gate_combinations`) | Pin test (`amusant_ir_ext_rx_test.c`) |
 |---|---|---|---|
 | off | off | accepted in every variant that does not carry the gate; no symbol of either gate linked | G9, G10 untouched in every phase |
-| on | off | rejected in every variant until task 21 declares its gate | G9 output-low, RMT TX during a send; G10 untouched |
-| off | on | accepted in `BetaRail` only | G9 untouched; G10 as in the table above |
-| on | on | rejected in every variant until task 21 declares its gate | G9 as above, G10 as above, no call crosses over |
+| on | off | not declared in this PR (rejected until task 21 declares its gate in PR #12) | G9 output-low, RMT TX during a send; G10 untouched (model) |
+| off | on | **accepted in `BetaRail` only** (RX-only is the declared contract of this PR) | G9 untouched; G10 as in the table above |
+| on | on | not declared in this PR (rejected until task 21 declares its gate in PR #12) | G9 as above, G10 as above, no call crosses over (model) |
 
-The emitter gate (task 21) does not exist, so the two combinations with it can only be checked as "rejected" in the config rules,
-and the G9 side of the pin tests is a model of the design table (a stand-in owner of G9), not task 21 code.
+In this PR, `CONFIG_AMUSANT_IR_EXT_TX` (task 21) is **not declared yet**, so `CONFIG_AMUSANT_IR_EXT_RX` is a single standalone gate enabled only on `BetaRail`. The G9 side of the pin tests is a stand-in model of the design table, not task 21 code.
 
 ## Power, leases and the amplifier
 - The module is fed from `3V3_L2`, not EXT_5V. An external learn makes **no rail claim and no rail release**, takes no
@@ -116,12 +116,12 @@ board still holds after the learn (0 expected); an external learn makes none. Ot
 @amusant.ir learn unsupported rejected=1 last=bad_length source=ext   (a long frame)
 @amusant.ir learn invalid rejected=16 last=<reason> source=ext   (sixteen rejected captures)
 @amusant.ir cancel ok  then  @amusant.ir learn cancelled rejected=0 last=ok source=ext
-@amusant.ir error usage: status|learn|learn ext|cancel|send     (any other argument)
+@amusant.ir error usage: status|learn|learn ext|cancel|send|dump <5..60>|dump ext <5..60>     (any other argument)
 ```
 
-## Bench procedure (owner, NOT RUN)
+## Bench procedure (owner; core steps run on `BetaRail-extio3`, remaining steps NOT RUN)
 The owner runs every flash command, after a fresh verified backup and with the device-identity record
-(`AGENTS.md` invariant 7). The image is `BetaRail-extrx1` (local, git-ignored). Bare StickS3 on USB; nothing on EXT_5V.
+(`AGENTS.md` invariant 7). Historical first RX build: `BetaRail-extrx1` (local, git-ignored); bench runs on `BetaRail-extio3`. Bare StickS3 on USB; nothing on EXT_5V.
 1. **Before power-up of the module.** Multimeter, StickS3 on: 3.3 V between Hat2 pin 13 and GND. Record the reading and the
    header end you used as pin 1. Connect V and G, then check that S1 idles at no more than 3.3 V, then connect S1 to G10.
 2. **`3V3_L2` with the firmware running** (settles design 10.5). With the BetaRail image booted, measure pin 13 against GND again.
@@ -143,10 +143,38 @@ The owner runs every flash command, after a fresh verified backup and with the d
 
 Record each step as PASS, FAIL, NOT RUN or NOT MET in `docs/v2/gate-g1.md` or its successor. The feature stays NOT RUN until then.
 
+## Bench results (2026-12-26, `BetaRail-extio3`)
+Raw logs are git-ignored under `.cache/v2/evidence/session/`; only redacted metrics appear below (no remote address/command hex, no network or device identifiers). The owner connected `V` directly to Hat2 `3V3` by housing silkscreen **without a multimeter voltage reading** (steps 1, 2, 13 remain **NOT RUN**; owner-accepted risk).
+
+| Log | Test | Distance | Result | Key summary fields |
+|---|---|---|---|---|
+| `extrx-idle-20261226-194353.raw.log` | Idle (invalid) | — | Excluded | 1 line (USB disconnected) |
+| `extrx-idle-20261226-194504.raw.log` | Idle 10 s | — | **PASS** | `status=timeout captures=0 rejects=0 g10_open=1 g10_close=1 toggles=0 rmt_syms=0 rail_held=0 rail_fault=0` (`ws=up` 2/2) |
+| `extrx-learn1-20261226-194735.raw.log` | TV (NEC), 1 press | >=30 cm | **PASS** | `status=ok captures=1 rejects=0 g10_open=1 g10_close=1 toggles=2 rmt_syms=34 rail_held=0 rail_fault=0` (owner saved) |
+| `extrx-learn2-20261226-195517.raw.log` #1 | TV (NEC), 1 press | 30 cm | **PASS** | `status=ok captures=1 rejects=0 g10_open=1 g10_close=1 toggles=2 rmt_syms=34 rail_held=0 rail_fault=0` |
+| `extrx-learn2-20261226-195517.raw.log` #2 | TV (NEC), 1 press | 50 cm | **PASS** | `status=ok captures=1 rejects=0 g10_open=1 g10_close=1 toggles=4 rmt_syms=34 rail_held=0 rail_fault=0` |
+| `extrx-learn2-20261226-195517.raw.log` #3 | Menu Cancel | — | **PASS** | `status=cancelled captures=0 rejects=0 g10_open=1 g10_close=1 toggles=0 rmt_syms=0 rail_held=0 rail_fault=0` |
+| `extrx-learn2-20261226-195517.raw.log` #4 | A/C (AC344) | 30 cm | **PASS** | `status=unsupported captures=2 rejects=1 reasons=[bad_length:1] g10_open=1 g10_close=1 toggles=8 rmt_syms=64 rail_held=0` (`hdr=3460/1643 us`) |
+| `extrx-learn2-20261226-195517.raw.log` #5 | A/C (AC344) | 50 cm | **PASS** | `status=unsupported captures=2 rejects=1 reasons=[bad_length:1] g10_open=1 g10_close=1 toggles=10 rmt_syms=64 rail_held=0` (`hdr=3454/1648 us`) |
+| `extrx-learn2-20261226-195517.raw.log` #6 | TV (NEC), 1 press | 100 cm | **PASS** | `status=ok captures=1 rejects=0 g10_open=1 g10_close=1 toggles=2 rmt_syms=34 rail_held=0 rail_fault=0` |
+
+**Verified observations:** `3V3_L2` is powered during firmware execution and `IRM-3638N3` `S1` idles high cleanly with zero background toggles (`g10_open=1 g10_close=1`, `toggles=0`). External RX learned NEC in **1 press** at 30 cm, 50 cm, and 100 cm without touching `EXT_5V` (`rail_held=0`).
+
+**Remaining NOT RUN items (task 23):** steps 1, 2, 13 (multimeter voltage / current), full 10x replay checklist, step 10 (~10 cm contrast), step 11 (learn while speaker amp is active, expected `busy`), step 12 (non-rail images reject `learn ext`).
+
+## Task 24 go/no-go capture record (2026-12-26)
+- **Owner verdict: GO (2026-12-26)** — external `IRM-3638N3` on `3V3_L2` + G10 with `>amusant.ir dump ext 10` (`AMUSANT_IR_EXT_DUMP`, included in this PR; tested on `BetaRail-extio3`).
+- Remote set to **cool / 25°C / auto fan / default swing** (owner confirmed 25°C; built-in reference uses 26°C).
+- `ac-dump-on-20261226-200246.raw.log`: `n=346`, `captures=1`, `dropped=0`; leader `3460/1642 us`, mark `459–510 us`, zero `405–474 us`, one `1166–1236 us`, stop `487 us`.
+- `ac-dump-off-20261226-200315.raw.log`: `n=346`, `captures=1`, `dropped=0`; leader `3458/1644 us`, mark `481–512 us`, zero `383–452 us`, one `1165–1227 us`, stop `487 us`.
+- Offline LSB-first 43-byte decode vs built-in `k_ac344_on` / `k_ac344_off` (`amusant_ir_long.c`): **37/43 bytes equal** for both ON and OFF. All differing pairs are valid bitwise complements (`a ^ b == 0xFF`):
+  - `(13, 14)`: `64/9B` (25°C) vs `68/97` (26°C in built-in table).
+  - `(39, 40)`: `04/FB` vs `00/FF` (RF09T1-specific extra pair).
+  - `(41, 42)`: ON `DC/23`, OFF `DD/22` vs `00/FF` (RF09T1-specific extra pair, differs by 1 between ON and OFF).
+  - Power pair `(27, 28)` matches exactly: ON `F1/0E`, OFF `E1/1E`. Bytes `0..1`, `11=0x13` (POWER), `25=0x53` (COOL+AUTO), `35=0x03` (SWING_H), `37=0x00` all match.
+- Task 24 firmware implementation is not part of this PR.
+
 ## Not done here (open items)
-- No raw dump on GPIO10. Task 23's done criteria do not ask for one; the task 24 go/no-go (`design.md` 11.7) needs a dump with room for 346
-  pairs, and whether task 23 provides it was UNVERIFIED. `>amusant.ir dump` still reads the built-in receiver only.
-- The send-and-capture bench step of design 8.10 (G10 armed before a send on G9) belongs with task 21 and is not implemented.
-- The learn screen of the built-in receiver is unchanged. The 30 cm guidance is on the external learn screen and the bench prompt; adding it to the
-  built-in learn screen would change the gate-off image and waits for the task 20 distance test.
-- Internal pull-up on G10: not used; decided by step 4 above.
+- The send-and-capture bench step of design 8.10 (G10 armed before a send on G9) belongs to task 21 (draft PR #12).
+- The learn screen of the built-in receiver is unchanged.
+- Internal pull-up on G10: not used; idle test (`g10_open=1 g10_close=1`) confirmed `S1` idles high on its own.

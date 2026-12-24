@@ -1,5 +1,5 @@
 /*
- * Amusant v2 (Jellii Unleashed): external IR receiver on the Grove white pin, GPIO10 (CONFIG_AMUSANT_IR_EXT_RX, task 23;
+ * Amusant v2 (Jellii Unleashed): external IR receiver on the Grove yellow pin (owner's Seeed cable), GPIO10 (CONFIG_AMUSANT_IR_EXT_RX, task 23;
  * requirements 4.14 and 4.15, design.md sections 8.11 and 10).
  *
  * This is the pin ownership layer of the gate. It owns GPIO10 only and has no reference to any other pin. GPIO10 is

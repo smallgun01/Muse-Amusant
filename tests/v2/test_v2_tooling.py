@@ -640,7 +640,7 @@ class ImageReportTests(unittest.TestCase):
               "4200c000 T amusant_ir_send\n4200d000 T amusant_board_rail_claim\n4200e000 T rmt_transmit\n"
               "4200f000 T amusant_nec_decode\n         U printf\n")
         self.assertEqual(v2.symbol_counts(nm), {"amusant": 4, "wamr": 1, "hid": 1, "amusant_ir": 3, "rmt": 1,
-                                                "amusant_store": 0, "amusant_tools": 0, "amusant_presets": 0, "amusant_ir_dump": 0, "amusant_ir_ext_rx": 0, "amusant_muse": 0,
+                                                "amusant_store": 0, "amusant_tools": 0, "amusant_presets": 0, "amusant_ir_dump": 0, "amusant_ir_ext_rx": 0, "amusant_ir_ext_dump": 0, "amusant_muse": 0,
                           "companion_eleven": 0, "companion_hedgehog": 0, "companion_tc_font": 0,
                           "companion_lifecycle": 0})
         nm2 = "1 T amusant_store_save\n2 T amusant_owner_forget\n3 T amusant_tools_key\n4 T amusant_ir_esp_submit\n"
@@ -1218,7 +1218,8 @@ class BleAllowListTests(unittest.TestCase):
         words = amusant_console_words()
         self.assertTrue(words)
         # Whole bench lines too: a prefix entry must not admit "amusant.ir learn" either.
-        words |= {f"amusant.ir {sub}" for sub in ("status", "learn", "learn ext", "cancel", "send", "dump", "dump 5", "dump 30", "dump 60")}
+        words |= {f"amusant.ir {sub}" for sub in ("status", "learn", "learn ext", "cancel", "send", "dump", "dump 5", "dump 30", "dump 60",
+                                                 "dump ext", "dump ext 5", "dump ext 30", "dump ext 60")}
         for sig, literals in self.allow_list_literals().items():
             for word in words:
                 for lit in literals:
@@ -1852,7 +1853,7 @@ class RawDumpGateTests(unittest.TestCase):
         self.assertLess(body.index("amusant_diag_wired_source("), body.index("submit_dump("))   # the wired check comes first
         self.assertIn("req.source = AMUSANT_SRC_BENCH;", c_function_body(console, "static void submit_dump("))
         broker = self.src("amusant_broker.c")
-        self.assertIn("r->kind == AMUSANT_ACT_IR_DUMP && r->source != AMUSANT_SRC_BENCH", broker)
+        self.assertIn("IS_DUMP_KIND(r->kind) && r->source != AMUSANT_SRC_BENCH", broker)
         for name in ("amusant_muse.c", "amusant_muse_esp.c", "amusant_muse_json.c", "amusant_tools.c", "amusant_tools_menu.c",
                      "amusant_store.c", "amusant_store_esp.c", "amusant_ir_presets.c"):
             path = self.comp / name
@@ -1943,7 +1944,7 @@ class ExtRxGateTests(unittest.TestCase):
         self.assertRegex(text, r'if\(CONFIG_AMUSANT_IR_EXT_RX\)\s+list\(APPEND amusant_srcs "amusant_ir_ext_rx\.c"\)\s+endif\(\)')
     def test_link_rules(self):
         keys = ("amusant", "wamr", "hid", "amusant_ir", "rmt", "amusant_store", "amusant_tools", "amusant_muse",
-                "amusant_presets", "amusant_ir_dump", "amusant_ir_ext_rx", "companion_eleven", "companion_hedgehog",
+                "amusant_presets", "amusant_ir_dump", "amusant_ir_ext_rx", "amusant_ir_ext_dump", "companion_eleven", "companion_hedgehog",
                 "companion_tc_font", "companion_lifecycle")
         for name, symbols in v2.V2_VARIANT_SYMBOLS.items():
             counts = {k: 0 for k in keys}
@@ -1965,17 +1966,23 @@ class ExtRxGateTests(unittest.TestCase):
             muse = name in v2.MUSE_VARIANTS
             tts = name in v2.COMPANION_VARIANTS
             if self.SYM in symbols:
-                good = dict(counts, amusant_ir_ext_rx=5)
+                ext_dump = 1 if "CONFIG_AMUSANT_IR_RAW_DUMP" in symbols else 0
+                good = dict(counts, amusant_ir_ext_rx=5, amusant_ir_ext_dump=ext_dump)
                 self.assertEqual(v2.link_problems(name, good, diag, ir, muse, tts), [], name)
                 self.assertTrue(v2.link_problems(name, dict(good, amusant_ir_ext_rx=0), diag, ir, muse, tts), name)
+                if ext_dump:
+                    self.assertTrue(v2.link_problems(name, dict(good, amusant_ir_ext_dump=0), diag, ir, muse, tts), name)
             else:
-                self.assertEqual(v2.link_problems(name, dict(counts, amusant_ir_ext_rx=0), diag, ir, muse, tts), [], name)
+                self.assertEqual(v2.link_problems(name, dict(counts, amusant_ir_ext_rx=0, amusant_ir_ext_dump=0), diag, ir, muse, tts), [], name)
                 self.assertTrue(v2.link_problems(name, dict(counts, amusant_ir_ext_rx=1), diag, ir, muse, tts), name)
-        self.assertGreaterEqual(v2.REPORT_SCHEMA, 9)
+                self.assertTrue(v2.link_problems(name, dict(counts, amusant_ir_ext_dump=1), diag, ir, muse, tts), name)
+        self.assertGreaterEqual(v2.REPORT_SCHEMA, 10)
     def test_symbol_pattern_matches_the_gate_functions_only(self):
         nm = ("1 T amusant_ir_ext_rx_open\n2 T amusant_ir_ext_rx_close\n3 T amusant_ir_ext_rx_is_open\n4 T amusant_ir_ext_learn_begin\n"
-              "5 T amusant_ir_esp_ext_levels\n6 T amusant_ir_learn_begin\n7 T amusant_ir_send\n8 T amusant_ir_esp_submit\n")
-        self.assertEqual(v2.symbol_counts(nm)["amusant_ir_ext_rx"], 5)
+              "5 T amusant_ir_esp_ext_levels\n6 T amusant_ir_ext_dump_begin\n7 T amusant_ir_learn_begin\n8 T amusant_ir_send\n9 T amusant_ir_esp_submit\n")
+        c = v2.symbol_counts(nm)
+        self.assertEqual(c["amusant_ir_ext_rx"], 5)
+        self.assertEqual(c["amusant_ir_ext_dump"], 1)
     def test_off_build_links_no_external_receiver_code(self):
         """Compiles the sources that carry the gate with it off and on: off has no symbol, no string and no pin call."""
         cc = shutil.which("gcc") or shutil.which("cc") or shutil.which("clang")

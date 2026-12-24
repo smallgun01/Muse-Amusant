@@ -133,7 +133,8 @@ menu "Amusant v2 (Jellii Unleashed)"
         help
             BetaRail only. One 38 kHz receiver module (3.3 V supply from the
             Hat2 3V3_L2 pin, never from the Grove 5 V pin) with its signal
-            line on Grove white, GPIO10. Adds a learn from that receiver:
+            line on Grove yellow, GPIO10 (owner-verified on Seeed cable; trace
+            by PORT.A pinout, not color alone). Adds a learn from that receiver:
             Tools > IR remote > "Learn (ext)" and ">amusant.ir learn ext" on
             the wired bench console. Standard NEC decode only; a long frame is
             reported as unsupported. The external learn claims no EXT_5V; it
