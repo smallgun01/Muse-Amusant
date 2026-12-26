@@ -164,6 +164,19 @@ menu "Amusant v2 (Jellii Unleashed)"
             sends a stored record and captures it on the external receiver
             for the waveform check. Off: no code and GPIO9 untouched
             (docs/v2/ir-ext-tx.md).
+
+    config AMUSANT_IR_LEARN_LONG
+        bool "Learned long IR frames stored on device (task 24)"
+        default n
+        depends on AMUSANT_IR_EXT_RX && AMUSANT_IR_STORE
+        help
+            BetaRail only (requirements 4.16 to 4.19, design.md section 11).
+            Decodes and validates long frames (e.g. Hitachi AC344, 43 bytes)
+            captured locally from the device's own 38 kHz external receiver
+            on GPIO10 into bounded protocol-decoded bytes (at most 64 bytes
+            per record, 4 learned records in total). No raw timing records,
+            no remote learn, no remote-supplied bytes or timings, no sweeps.
+            Owns no GPIO pin. Off: no code linked.
     config AMUSANT_COMPANION
         bool "v1 companion parity set (hedgehog, Noto TC, ElevenLabs, lifecycle, lazy BLE)"
         default n
