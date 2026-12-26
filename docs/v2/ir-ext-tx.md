@@ -93,17 +93,30 @@ Raw logs are git-ignored under `.cache/v2/evidence/session/`; only redacted metr
 - The `FAIL:vmin` verdicts are caused by the **PMIC `5VOUT` ADC updating slower than a 130–520 ms IR send** (only 1 of 7 sends caught a post-boost conversion), not a rail droop.
 - Consequently, polling `0x26` alone cannot guarantee catching a brief mid-send droop.
 
+**`sendcap` bench results (2026-12-26, `BetaRail-extio3`, External Emitter A ≥ 30 cm):**
+- `sendcap-ir7-20261226-201159.raw.log`: `sendcap ir7` returned `not_found` because `submit_sendcap` overrides the record resolver with `bench_resolve` (serves `"bench"` only; known bug to fix if stored-record `sendcap` is needed).
+- `sendcap-bench-20261226-201352.raw.log` (NEC RAM frame `tag=867f`, external emitter A aimed at external receiver ≥ 30 cm, no raw address/command logged):
+
+| Run | Command | Verdict | Details (`tol = max(20%, 150 us)`) |
+|---:|---|---|---|
+| 1 | `sendcap bench` | `FAIL` (`length`) | `got 2 pairs` (`9133:2167,644:0` — repeat code from preceding `learn ext` press) |
+| 2 | `sendcap bench` | **`PASS`** | `34/34`, `tag_sent=867f tag_cap=867f`, `hdr=9054/4444`, `mark=[584..656]`, `zero=[476..524]`, `one=[1624..1653]`, `worst=+96us@30`, `fails=0` |
+| 3 | `sendcap bench` | **`PASS`** | `34/34`, `tag_sent=867f tag_cap=867f`, `hdr=9054/4444`, `mark=[584..656]`, `zero=[474..524]`, `one=[1625..1653]`, `worst=+96us@30`, `fails=0` |
+| 4 | `sendcap bench nosample` | **`PASS`** | `34/34`, `tag_sent=867f tag_cap=867f`, `hdr=9069/4429`, `mark=[532..657]`, `zero=[474..598]`, `one=[1606..1653]`, `worst=+97us@1`, `fails=0`, `sampling=off result=NOT MEASURED` |
+
+The `nosample` control matches the sampled runs (`worst=+97 us` vs `+96 us`), confirming the I2C `vout5` sampler does not distort the captured NEC envelope.
+
 **Requirement 4.13 status (2026-12-26):**
 - **4.13(a) Actuation:** **IN PROGRESS** — Menu TV/A/C and Muse `ir.send` TV succeeded with 2 emitters attached; still open: Muse `ir.send` for AC344 and per-emitter isolation check.
-- **4.13(b) Waveform equivalence:** **NOT RUN** (external receiver not connected yet; needs multimeter check on Hat2 `3V3_L2` and `S1` ≤ 3.3 V first).
-- **4.13(c) Missing (b):** **NOT MET** (depends on (b)).
-- **4.13(d) Rail load:** **NOT MET** (18 sends across 1- and 2-emitter runs had `failed_reads=0`, `gap_max_us <= 14,311 us`, and zero brownout/reset, but PMIC `0x26` ADC refreshes too slowly to verify ≥4.6 V on every send; multimeter min-hold fallback still pending).
+- **4.13(b) Waveform equivalence:** **IN PROGRESS** — External Emitter A NEC **PASS** (2 sampled + 1 `nosample` control, `worst=+96..97 us`, `fails=0`). Still open: built-in LED and Emitter B NEC, plus AC344 `sendcap` (requires fixing `submit_sendcap` store resolver or a long-frame bench path).
+- **4.13(c) Missing (b):** **NOT MET** (pending full (b) completion).
+- **4.13(d) Rail load:** **NOT MET** (21 sampled sends + 1 `nosample` across 1-, 2-emitter, and `sendcap` runs had `failed_reads=0`, `gap_max_us <= 14,311 us`, and zero brownout/reset, but PMIC `0x26` ADC refreshes too slowly to verify ≥4.6 V on every send; multimeter min-hold fallback still pending).
 
 **Note:** `rmt_tx_wait_all_done(588): flush timeout` log lines during sends are expected cosmetic output from the 10 ms `wait_slice` polling loop.
 
 ## Open items (NOT RUN / OPEN)
 - Per-emitter isolation check + Muse `ir.send` AC344 actuation (finish 4.13(a)).
-- Waveform equivalence (`4.13(b)` / `sendcap`) — blocked on multimeter check for external receiver (task 23).
+- Remaining `4.13(b)` matrix: built-in LED and Emitter B NEC, plus AC344 `sendcap` (also fix `submit_sendcap` overriding the store resolver with `bench_resolve`).
 - Rail-load verification (`4.13(d)`) — PMIC `5VOUT` ADC proven slower than a 130–520 ms send; multimeter min-hold fallback needed to prove ≥4.6 V across full load (including 3-emitter test if desired).
 - Same-send synchrony between GPIO46 and G9 is **UNVERIFIED** (single demodulating receiver sees one path per send).
 - Carrier frequency, duty cycle, and module LED current are unmeasured.

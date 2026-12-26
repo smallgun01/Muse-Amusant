@@ -1,6 +1,5 @@
 # External IR receiver on Hat2 3V3 and Grove G10 (task 23)
-Status: firmware built (`BetaRail`, local image `BetaRail-extrx1`), **bench NOT RUN**: the receiver module has not arrived.
-Nothing here is a measured result. Spec: requirements 4.14 and 4.15, `design.md` sections 8.11 and 10, task 23.
+Status: firmware built (`BetaRail`, local images `BetaRail-extrx1`, `BetaRail-extio1`–`extio3`). **Bench results recorded (2026-12-26, `BetaRail-extio3`):** core idle, 30/50/100 cm NEC learn, cancel, and AC344 long-frame rejection/dump **verified**; **Task 24 go/no-go verdict: GO (owner, 2026-12-26)**. Multimeter readings (steps 1, 2, 13) and remaining checklist items (10 cm, amp-busy, 10× replay, non-rail gate-off) remain **NOT RUN**. Spec: requirements 4.14 and 4.15, `design.md` sections 8.11 and 10, task 23.
 
 ## What it is
 One 38 kHz receiver module (CIRCUS Pi IR receiver, IRM-3638N3, silkscreen S1, V, G; owner-reported) gives a clean 3.3 V
@@ -144,8 +143,40 @@ The owner runs every flash command, after a fresh verified backup and with the d
 Record each step as PASS, FAIL, NOT RUN or NOT MET in `docs/v2/gate-g1.md` or its successor. The feature stays NOT RUN until then.
 
 ## Not done here (open items)
+- **Owner wiring note (2026-12-26):** on the owner's Seeed Grove cable, `G9` is **white** and `G10` is **yellow** (always trace by StickS3 `PORT.A` pinout and module PCB silkscreen, not color alone). The owner connected `V` directly to Hat2 `3V3` by housing silkscreen **without a multimeter voltage reading** (steps 1, 2, and 13 remain **NOT RUN**).
 - Capture-only raw dump on GPIO10: added on `feat/v2-ir-ext-tx` as `>amusant.ir dump ext <5..60>` (`AMUSANT_IR_EXT_DUMP`, gated on `CONFIG_AMUSANT_IR_RAW_DUMP && CONFIG_AMUSANT_IR_EXT_RX`, `BetaRail` only, wired-only, `AMUSANT_SRC_BENCH` only, no `EXT_5V` claim, keeps speaker-amp exclusion, 512-symbol buffer for AC344's 346 pairs) to unblock the Task 24 go/no-go comparison (`design.md` 11.7). No store, no send.
 - The send-and-capture bench step of design 8.10 (G10 armed before a send on G9) is in task 21 (`docs/v2/ir-ext-tx.md`).
 - The learn screen of the built-in receiver is unchanged. The 30 cm guidance is on the external learn screen and the bench prompt; adding it to the
   built-in learn screen would change the gate-off image and waits for the task 20 distance test.
-- Internal pull-up on G10: not used; decided by step 4 above.
+- Internal pull-up on G10: not used; idle test (`g10_open=1 g10_close=1`) confirmed `S1` idles high on its own.
+
+## Bench results (2026-12-26, `BetaRail-extio3`)
+Raw logs are git-ignored under `.cache/v2/evidence/session/`; only redacted metrics appear below (no remote address/command hex, no network or device identifiers). Multimeter checks (steps 1, 2, 13) were **NOT RUN** (wired by StickS3 silkscreen, owner-accepted risk).
+
+| Log | Test | Distance | Result | Key summary fields |
+|---|---|---|---|---|
+| `extrx-idle-20261226-194353.raw.log` | Idle (invalid) | — | Excluded | 1 line (USB disconnected) |
+| `extrx-idle-20261226-194504.raw.log` | Idle 10 s | — | **PASS** | `status=timeout captures=0 rejects=0 g10_open=1 g10_close=1 toggles=0 rmt_syms=0 rail_held=0 rail_fault=0` (`ws=up` 2/2) |
+| `extrx-learn1-20261226-194735.raw.log` | TV (NEC), 1 press | ≥30 cm | **PASS** | `status=ok captures=1 rejects=0 g10_open=1 g10_close=1 toggles=2 rmt_syms=34 rail_held=0 rail_fault=0` (owner saved) |
+| `extrx-learn2-20261226-195517.raw.log` #1 | TV (NEC), 1 press | 30 cm | **PASS** | `status=ok captures=1 rejects=0 g10_open=1 g10_close=1 toggles=2 rmt_syms=34 rail_held=0 rail_fault=0` |
+| `extrx-learn2-20261226-195517.raw.log` #2 | TV (NEC), 1 press | 50 cm | **PASS** | `status=ok captures=1 rejects=0 g10_open=1 g10_close=1 toggles=4 rmt_syms=34 rail_held=0 rail_fault=0` |
+| `extrx-learn2-20261226-195517.raw.log` #3 | Menu Cancel | — | **PASS** | `status=cancelled captures=0 rejects=0 g10_open=1 g10_close=1 toggles=0 rmt_syms=0 rail_held=0 rail_fault=0` |
+| `extrx-learn2-20261226-195517.raw.log` #4 | A/C (AC344) | 30 cm | **PASS** | `status=unsupported captures=2 rejects=1 reasons=[bad_length:1] g10_open=1 g10_close=1 toggles=8 rmt_syms=64 rail_held=0` (`hdr=3460/1643 us`) |
+| `extrx-learn2-20261226-195517.raw.log` #5 | A/C (AC344) | 50 cm | **PASS** | `status=unsupported captures=2 rejects=1 reasons=[bad_length:1] g10_open=1 g10_close=1 toggles=10 rmt_syms=64 rail_held=0` (`hdr=3454/1648 us`) |
+| `extrx-learn2-20261226-195517.raw.log` #6 | TV (NEC), 1 press | 100 cm | **PASS** | `status=ok captures=1 rejects=0 g10_open=1 g10_close=1 toggles=2 rmt_syms=34 rail_held=0 rail_fault=0` |
+
+**Verified observations:** `3V3_L2` is powered during firmware execution and `IRM-3638N3` `S1` idles high cleanly with zero background toggles (`g10_open=1 g10_close=1`, `toggles=0`). External RX learned NEC in **1 press** at 30 cm, 50 cm, and 100 cm without touching `EXT_5V` (`rail_held=0`), contrasting with the built-in `VSOP38338` receiver (`40/40 bad_length` on `BetaRail-learn3`).
+
+**Remaining NOT RUN items (task 23):** steps 1, 2, 13 (multimeter voltage / current), step 6/7 full 10× replay checklist, step 10 (~10 cm contrast), step 11 (learn while speaker amp is active, expected `busy`), step 12 (non-rail images reject `learn ext`).
+
+## Task 24 go/no-go capture record (2026-12-26)
+- **Owner verdict: GO (2026-12-26)** — external `IRM-3638N3` on `3V3_L2` + G10 with `>amusant.ir dump ext 10` (`BetaRail-extio3`, commit `02b387a`).
+- Remote set to **cool / 25°C / auto fan / default swing** (owner confirmed 25°C; built-in reference uses 26°C).
+- `ac-dump-on-20261226-200246.raw.log`: `n=346`, `captures=1`, `dropped=0`; leader `3460/1642 us`, mark `459–510 us`, zero `405–474 us`, one `1166–1236 us`, stop `487 us`.
+- `ac-dump-off-20261226-200315.raw.log`: `n=346`, `captures=1`, `dropped=0`; leader `3458/1644 us`, mark `481–512 us`, zero `383–452 us`, one `1165–1227 us`, stop `487 us`.
+- Offline LSB-first 43-byte decode vs built-in `k_ac344_on` / `k_ac344_off` (`amusant_ir_long.c`): **37/43 bytes equal** for both ON and OFF. All differing pairs are valid bitwise complements (`a ^ b == 0xFF`):
+  - `(13, 14)`: `64/9B` (25°C) vs `68/97` (26°C in built-in table).
+  - `(39, 40)`: `04/FB` vs `00/FF` (RF09T1-specific extra pair).
+  - `(41, 42)`: ON `DC/23`, OFF `DD/22` vs `00/FF` (RF09T1-specific extra pair, differs by 1 between ON and OFF).
+  - Power pair `(27, 28)` matches exactly: ON `F1/0E`, OFF `E1/1E`. Bytes `0..1`, `11=0x13` (POWER), `25=0x53` (COOL+AUTO), `35=0x03` (SWING_H), `37=0x00` all match.
+- This capture record satisfies the Task 24 go/no-go prerequisite (`design.md` 11.7). Task 24 firmware implementation has not started in this branch.
