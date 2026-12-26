@@ -482,7 +482,25 @@ static void submit_sendcap(const char *arg)
         printf("@" AMUSANT_IR_WORD " error usage: sendcap <record id> [nosample]\n");
         return;
     }
-    amusant_ir_esp_set_records((amusant_record_port_t){bench_resolve, NULL});
+    /* s_records is an additive 3-slot table (bench, preview, store): registering bench_resolve never overwrites the store. */
+    if (!amusant_ir_esp_set_records((amusant_record_port_t){bench_resolve, NULL})) {
+        printf("@" AMUSANT_IR_WORD " sendcap unavailable (record table full)\n");
+        return;
+    }
+#if CONFIG_AMUSANT_IR_STORE
+    if (strcmp(id, BENCH_RECORD_ID) != 0) {
+        /* register_resolver() in amusant_store_esp.c runs lazily on the first store job. On a cold boot before Menu or
+         * Muse opened the store, kick off an async load so the next sendcap sees stored records without blocking here. */
+        amusant_store_esp_status_t ss;
+        amusant_store_esp_status(&ss);
+        if (ss.state == AMUSANT_STORE_UNLOADED) {
+            static const amusant_store_job_t k_load = {.kind = AMUSANT_STORE_JOB_LOAD};
+            amusant_status_t lst = amusant_store_esp_submit(&k_load, NULL, NULL);
+            printf("@" AMUSANT_IR_WORD " sendcap %s (loading store; retry)\n", amusant_status_name(lst));
+            return;
+        }
+    }
+#endif
     amusant_request_t req;
     memset(&req, 0, sizeof(req));
     req.id = s_next_id++;

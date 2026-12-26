@@ -2193,8 +2193,8 @@ class ExtTxGateTests(unittest.TestCase):
         )
     def test_link_rules(self):
         keys = ("amusant", "wamr", "hid", "amusant_ir", "rmt", "amusant_store", "amusant_tools", "amusant_muse",
-                "amusant_presets", "amusant_ir_dump", "amusant_ir_ext_rx", "amusant_ir_ext_tx",
-                "companion_eleven", "companion_hedgehog", "companion_tc_font", "companion_lifecycle")
+                "amusant_presets", "amusant_ir_dump", "amusant_ir_ext_rx", "amusant_ir_ext_dump", "amusant_ir_ext_tx",
+                "amusant_ir_sendcap", "companion_eleven", "companion_hedgehog", "companion_tc_font", "companion_lifecycle")
         for name, symbols in v2.V2_VARIANT_SYMBOLS.items():
             counts = {k: 0 for k in keys}
             if v2.DIAG_SYMBOL in symbols:
@@ -2209,6 +2209,8 @@ class ExtTxGateTests(unittest.TestCase):
                 counts["amusant_ir_dump"] = 4
             if "CONFIG_AMUSANT_IR_EXT_RX" in symbols:
                 counts["amusant_ir_ext_rx"] = 5
+            if "CONFIG_AMUSANT_IR_RAW_DUMP" in symbols and "CONFIG_AMUSANT_IR_EXT_RX" in symbols:
+                counts["amusant_ir_ext_dump"] = 1
             if "CONFIG_AMUSANT_IR_MUSE" in symbols:
                 counts["amusant_muse"] = 14
             if v2.COMPANION_SYMBOL in symbols:
@@ -2217,19 +2219,26 @@ class ExtTxGateTests(unittest.TestCase):
             muse = name in v2.MUSE_VARIANTS
             tts = name in v2.COMPANION_VARIANTS
             if self.SYM in symbols:
-                good = dict(counts, amusant_ir_ext_tx=6)
+                sc = 2 if "CONFIG_AMUSANT_IR_EXT_RX" in symbols else 0
+                good = dict(counts, amusant_ir_ext_tx=4, amusant_ir_sendcap=sc)
                 self.assertEqual(v2.link_problems(name, good, diag, ir, muse, tts), [], name)
                 self.assertTrue(v2.link_problems(name, dict(good, amusant_ir_ext_tx=0), diag, ir, muse, tts), name)
+                if sc:
+                    self.assertTrue(v2.link_problems(name, dict(good, amusant_ir_sendcap=0), diag, ir, muse, tts), name)
             else:
-                self.assertEqual(v2.link_problems(name, dict(counts, amusant_ir_ext_tx=0), diag, ir, muse, tts), [], name)
+                self.assertEqual(v2.link_problems(name, dict(counts, amusant_ir_ext_tx=0, amusant_ir_sendcap=0), diag, ir, muse, tts), [], name)
                 self.assertTrue(v2.link_problems(name, dict(counts, amusant_ir_ext_tx=1), diag, ir, muse, tts), name)
-        self.assertGreaterEqual(v2.REPORT_SCHEMA, 10)
+                self.assertTrue(v2.link_problems(name, dict(counts, amusant_ir_sendcap=1), diag, ir, muse, tts), name)
+        self.assertGreaterEqual(v2.REPORT_SCHEMA, 11)
     def test_symbol_pattern_matches_the_gate_functions_only(self):
         nm = ("1 T amusant_ir_ext_tx_boot\n2 T amusant_tx_sampler_begin\n3 T amusant_tx_report_format\n"
               "4 T amusant_sendcap_compare\n5 T amusant_ir_sendcap\n6 T amusant_board_vout5_sample\n"
-              "7 T amusant_ir_ext_rx_open\n8 T amusant_ir_send\n")
-        self.assertEqual(v2.symbol_counts(nm)["amusant_ir_ext_tx"], 6)
-        self.assertEqual(v2.symbol_counts(nm)["amusant_ir_ext_rx"], 1)
+              "7 T amusant_ir_ext_rx_open\n8 T amusant_ir_ext_dump_begin\n9 T amusant_ir_send\n")
+        c = v2.symbol_counts(nm)
+        self.assertEqual(c["amusant_ir_ext_tx"], 4)
+        self.assertEqual(c["amusant_ir_sendcap"], 2)
+        self.assertEqual(c["amusant_ir_ext_rx"], 1)
+        self.assertEqual(c["amusant_ir_ext_dump"], 1)
     def test_off_build_links_no_external_emitter_code(self):
         cc = shutil.which("gcc") or shutil.which("cc") or shutil.which("clang")
         nm = shutil.which("nm")

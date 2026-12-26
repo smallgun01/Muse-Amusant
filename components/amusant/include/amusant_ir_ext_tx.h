@@ -1,5 +1,5 @@
 /*
- * Amusant v2 (Jellii Unleashed): external IR emitters on the Grove yellow pin, GPIO9 (CONFIG_AMUSANT_IR_EXT_TX, task 21;
+ * Amusant v2 (Jellii Unleashed): external IR emitters on the Grove white pin (owner's Seeed cable), GPIO9 (CONFIG_AMUSANT_IR_EXT_TX, task 21;
  * requirements 4.9 to 4.13, design.md sections 8.4, 8.5, 8.9 and 8.11).
  *
  * This layer owns two things and nothing else:

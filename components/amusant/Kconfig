@@ -149,7 +149,8 @@ menu "Amusant v2 (Jellii Unleashed)"
         depends on AMUSANT_IR_RAIL_ALLOWED
         help
             BetaRail only. One or more passive IR emitter modules (3.3 to
-            5 V) with their signal line on Grove yellow, GPIO9, powered from
+            5 V) with their signal line on Grove white, GPIO9 (owner-verified
+            on Seeed cable; trace by PORT.A pinout, not color alone), powered from
             the Grove 5 V pin, which is the EXT_5V rail: they are powered only
             while a send (or a built-in-receiver learn) holds the rail. Every
             send (NEC record, preset, built-in long frame, authorized Muse
