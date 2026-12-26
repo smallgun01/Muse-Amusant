@@ -209,7 +209,7 @@ void amusant_ir_bench_rx_summary(void *ctx, const struct amusant_ir_learn_result
  * millivolts and microseconds only; never part of a Muse reply. */
 void amusant_ir_bench_tx_report(const amusant_tx_report_t *rep)
 {
-    char b[176];
+    char b[208];
     int n = amusant_tx_report_format(rep, b, sizeof(b) - 1);
     if (n < 0) {
         return;
@@ -332,7 +332,7 @@ static void print_status(void)
 #if CONFIG_AMUSANT_IR_EXT_TX
     {
         amusant_tx_report_t t;
-        char tb[176];
+        char tb[208];
         amusant_ir_esp_tx_last(&t); /* the last measured send of this boot; "samples=none" before the first */
         amusant_tx_report_format(&t, tb, sizeof(tb) - 1);
         printf("@" AMUSANT_IR_WORD ".tx last %s\n", tb);

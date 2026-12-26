@@ -56,7 +56,10 @@ typedef struct {
     bool sampling;   /* the sampler was enabled for this send (false: bench nosample; the numbers are empty) */
     uint32_t samples;
     uint32_t failed_reads; /* reads that failed or timed out on the lock: no sample, so a longer gap */
-    int32_t vout5_min_mv;  /* -1 without a sample */
+    int32_t vout5_min_mv;   /* -1 without a sample */
+    int32_t vout5_first_mv; /* -1 without a sample (diagnostic only; does not change pass) */
+    int32_t vout5_max_mv;   /* -1 without a sample (diagnostic only; does not change pass) */
+    int32_t vout5_last_mv;  /* -1 without a sample (diagnostic only; does not change pass) */
     uint32_t gap_max_us;
     amusant_tx_gap_where_t gap_where;
     uint8_t fail;    /* AMUSANT_TX_FAIL_* bits */
@@ -87,7 +90,7 @@ typedef struct {
     bool begun, ended;
     int64_t on_us, last_us;
     uint32_t samples, failed_reads;
-    int32_t vmin_mv;
+    int32_t vmin_mv, vfirst_mv, vmax_mv, vlast_mv;
     uint32_t gap_max_us;
     amusant_tx_gap_where_t gap_where;
 } amusant_tx_sampler_t;
@@ -145,8 +148,8 @@ void amusant_tx_sampler_add(amusant_tx_sampler_t *s, int64_t t_us, int32_t mv); 
 void amusant_tx_sampler_end(amusant_tx_sampler_t *s, int64_t off_us);
 void amusant_tx_sampler_report(const amusant_tx_sampler_t *s, bool sampling, amusant_tx_report_t *out);
 const char *amusant_tx_gap_where_name(amusant_tx_gap_where_t w);
-/* One bounded wired line (no newline): "samples=N vout5_min_mv=M gap_max_us=G where=W result=PASS|FAIL:reasons". Returns the
- * length (snprintf semantics, never more than cap - 1 stored). */
+/* One bounded wired line (no newline): "samples=N vout5_min_mv=M first=F max=X last=L gap_max_us=G where=W failed_reads=R
+ * result=PASS|FAIL:reasons". Returns the length (snprintf semantics, never more than cap - 1 stored). */
 int amusant_tx_report_format(const amusant_tx_report_t *r, char *buf, unsigned cap);
 
 #ifdef __cplusplus

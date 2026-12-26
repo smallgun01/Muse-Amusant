@@ -48,7 +48,7 @@ struct amusant_ir_learn_result;
 void amusant_ir_bench_rx_summary(void *ctx, const struct amusant_ir_learn_result *res);
 #if CONFIG_AMUSANT_IR_EXT_TX
 /* Per-send vout5 sampling line (CONFIG_AMUSANT_IR_EXT_TX), one bounded wired line after every measured send from any source:
- *   @amusant.ir.tx sample samples=<n> vout5_min_mv=<mv> gap_max_us=<us> where=<on_first|between|last_off> failed_reads=<n> result=PASS|FAIL:<reasons>
+ *   @amusant.ir.tx sample samples=<n> vout5_min_mv=<mv> first=<mv> max=<mv> last=<mv> gap_max_us=<us> where=<on_first|between|last_off> failed_reads=<n> result=PASS|FAIL:<reasons>
  * Counts, millivolts and microseconds only. Never in a Muse reply, never on BLE or Link. */
 void amusant_ir_bench_tx_report(const amusant_tx_report_t *rep);
 #endif

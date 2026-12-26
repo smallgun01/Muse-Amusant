@@ -16,6 +16,9 @@ void amusant_tx_sampler_begin(amusant_tx_sampler_t *s, int64_t rail_on_us)
     s->on_us = rail_on_us;
     s->last_us = rail_on_us;
     s->vmin_mv = -1;
+    s->vfirst_mv = -1;
+    s->vmax_mv = -1;
+    s->vlast_mv = -1;
 }
 
 static void sampler_gap(amusant_tx_sampler_t *s, int64_t t_us, amusant_tx_gap_where_t where)
@@ -35,9 +38,19 @@ void amusant_tx_sampler_add(amusant_tx_sampler_t *s, int64_t t_us, int32_t mv)
     }
     sampler_gap(s, t_us, s->samples ? AMUSANT_TX_GAP_BETWEEN : AMUSANT_TX_GAP_ON_FIRST);
     s->last_us = t_us;
-    if (s->samples == 0 || mv < s->vmin_mv) {
+    if (s->samples == 0) {
+        s->vfirst_mv = mv;
         s->vmin_mv = mv;
+        s->vmax_mv = mv;
+    } else {
+        if (mv < s->vmin_mv) {
+            s->vmin_mv = mv;
+        }
+        if (mv > s->vmax_mv) {
+            s->vmax_mv = mv;
+        }
     }
+    s->vlast_mv = mv;
     s->samples++;
 }
 
@@ -56,12 +69,18 @@ void amusant_tx_sampler_report(const amusant_tx_sampler_t *s, bool sampling, amu
     out->valid = true;
     out->sampling = sampling;
     out->vout5_min_mv = -1;
+    out->vout5_first_mv = -1;
+    out->vout5_max_mv = -1;
+    out->vout5_last_mv = -1;
     if (!sampling) {
         return; /* the bench turned the sampler off: no numbers, and no pass */
     }
     out->samples = s->samples;
     out->failed_reads = s->failed_reads;
     out->vout5_min_mv = s->samples ? s->vmin_mv : -1;
+    out->vout5_first_mv = s->samples ? s->vfirst_mv : -1;
+    out->vout5_max_mv = s->samples ? s->vmax_mv : -1;
+    out->vout5_last_mv = s->samples ? s->vlast_mv : -1;
     out->gap_max_us = s->gap_max_us;
     out->gap_where = s->gap_where;
     if (s->samples == 0) {
@@ -112,8 +131,10 @@ int amusant_tx_report_format(const amusant_tx_report_t *r, char *buf, unsigned c
             }
         }
     }
-    return snprintf(buf, cap, "samples=%u vout5_min_mv=%d gap_max_us=%u where=%s failed_reads=%u result=%s%s",
-                    (unsigned)r->samples, (int)r->vout5_min_mv, (unsigned)r->gap_max_us, amusant_tx_gap_where_name(r->gap_where),
+    return snprintf(buf, cap,
+                    "samples=%u vout5_min_mv=%d first=%d max=%d last=%d gap_max_us=%u where=%s failed_reads=%u result=%s%s",
+                    (unsigned)r->samples, (int)r->vout5_min_mv, (int)r->vout5_first_mv, (int)r->vout5_max_mv,
+                    (int)r->vout5_last_mv, (unsigned)r->gap_max_us, amusant_tx_gap_where_name(r->gap_where),
                     (unsigned)r->failed_reads, r->pass ? "PASS" : "FAIL", why);
 }
 
