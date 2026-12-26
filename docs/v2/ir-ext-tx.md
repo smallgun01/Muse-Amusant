@@ -62,8 +62,8 @@ Compiled only when both `CONFIG_AMUSANT_IR_EXT_TX` and `CONFIG_AMUSANT_IR_EXT_RX
   - Timings: every mark and space within `max(20%, 150 us)` of nominal (NEC 9000/4500, 560, 560/1690; AC344 3300/1700, 400, 500/1250).
 - Prints `PASS` or `FAIL` with the first mismatch (`no_capture`, `bad_level`, `length`, `decode`, `address`, `command`, `byte`, `timing`, `unsupported`) and the first 8 raw pairs.
 
-## Bench procedure for requirement 4.13 (owner, NOT RUN)
-Record each part (a)–(d) as `PASS`, `FAIL`, `NOT RUN`, or `NOT MET` in `docs/v2/gate-g1.md` or its successor. All four must pass to close task 21. Owner runs flash commands after a fresh verified backup (`AGENTS.md` invariant 7). Image: `BetaRail-extio1`.
+## Bench procedure for requirement 4.13 (owner; updated after `BetaRail-extio4`)
+Record each part (a)–(d) as `PASS`, `FAIL`, `NOT RUN`, or `NOT MET` in `docs/v2/gate-g1.md` or its successor. All four must pass to close task 21. Owner runs flash commands after a fresh verified backup (`AGENTS.md` invariant 7). Latest bench image: **`BetaRail-extio4`** (`5c75db0`).
 
 1. **4.13(a) Actuation:** Cover the built-in LED. With each external emitter alone fixed in front of its appliance (StickS3 not aimed at it), actuate the TV (NEC) and A/C (AC344) from both the device menu and an authorized Muse `ir.send`.
 2. **4.13(b) Waveform equivalence:** Place the external receiver (task 23) ≥30 cm in front of one uncovered emitter at a time (built-in LED, emitter A, emitter B; others covered). Run `>amusant.ir sendcap <id>` at least 3 times each for NEC and AC344. Repeat once with `nosample`. Record all verdicts and timing ranges. (Carrier frequency/duty and same-send synchrony across paths remain **UNVERIFIED**.)
@@ -123,7 +123,7 @@ All 6 `nosample` controls match the sampled runs closely, confirming the I2C `vo
 - **4.13(a) Actuation:** **IN PROGRESS** — Menu TV/A/C and Muse `ir.send` TV succeeded with 2 emitters attached; still open: Muse `ir.send` for AC344 and per-emitter isolation check.
 - **4.13(b) Waveform equivalence:** **`PASS`** — 24/24 runs across built-in LED, Emitter A, and Emitter B for both NEC (`ir7`, 34/34) and AC344 (`ir5`, 346/346, all 43 bytes equal), including `nosample` controls (`fails=0`, `worst` within `-106..+101 us` vs `tol=max(20%, 150 us)`).
 - **4.13(c) Missing (b):** N/A — `(b)` ran and passed.
-- **4.13(d) Rail load:** **NOT MET** — across all runs (incl. 5 of 9 AC344 `extio4` sends catching `5112–5152 mV` and zero brownout/reset, `failed_reads=0`, `gap_max_us <= 14,311 us`), PMIC `0x26` updates too slowly to rule out transient mid-send droop on non-refreshing sends or between conversions; multimeter min-hold fallback still pending.
+- **4.13(d) Rail load:** **NOT MET** (owner waiver **2026-12-27** for PR #12 merge; remains tracked as a follow-up multimeter min-hold check to close Task 21) — across all runs (incl. 5 of 9 AC344 `extio4` sends catching `5112–5152 mV` and zero brownout/reset, `failed_reads=0`, `gap_max_us <= 14,311 us`), PMIC `0x26` updates too slowly to rule out transient mid-send droop on non-refreshing sends or between conversions; multimeter min-hold fallback still pending.
 
 **Note:** `rmt_tx_wait_all_done(588): flush timeout` log lines during sends are expected cosmetic output from the 10 ms `wait_slice` polling loop.
 

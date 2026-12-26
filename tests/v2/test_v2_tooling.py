@@ -2291,7 +2291,7 @@ class ExtTxGateTests(unittest.TestCase):
         if not doc.exists():
             self.skipTest("docs/v2/ir-ext-tx.md not written")
         text = doc.read_text(encoding="utf-8")
-        for needle in ("G9", "G10", "EXT_5V", "BetaRail-extio1", ">amusant.ir sendcap", "4600", "20 ms", "4.13", "NOT RUN"):
+        for needle in ("G9", "G10", "EXT_5V", "BetaRail-extio4", ">amusant.ir sendcap", "4600", "20 ms", "4.13", "NOT MET"):
             self.assertIn(needle, text, needle)
 class PinOwnershipDocTests(unittest.TestCase):
     """docs/v2/ir-ext-rx.md carries the wiring table and the warnings of the spec."""
