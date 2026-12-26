@@ -26,7 +26,7 @@ A result with two parts carries one label per part, for example "the appliance r
 | Muse end-to-end (`ir.send` of built-in presets, permission default off) | **PASS** for send (3 Muse sends actuated). `ir.list` behaviour in section 4.5 | sections 4.5, 4.7 |
 | IR receive and learn | **DEGRADED (hardware).** The standard NEC learn fails on this unit. Raw dump plus offline interval decoding recovered the TV code | section 4.6, [`ir-raw-dump.md`](ir-raw-dump.md) |
 | v1 companion parity | PASS in Session A on the combined-tree `Beta` image, with partial and not-run items | sections 4.1-4.4, [`companion-beta.md`](companion-beta.md) |
-| Open observations | Brownout **UNRESOLVED**; A/C waveform **NOT MEASURED** | section 6 |
+| Open observations | Brownout **UNRESOLVED**; A/C waveform **NOT MEASURED** at G1 (encoder envelope later closed by Task 21 `4.13(b)`, PR #12 `e308569`) | section 6 |
 
 RX/learn follow-up: on-device interval-merge learning is in progress on a separate branch. It needs about 8 to 10 presses in dim light and will be a separate PR. Until it is merged and run on the device, learn stays NOT CLOSED.
 
@@ -150,7 +150,7 @@ Never claim appliance state from a transmission alone: each result above is the 
 | Item | Status |
 | --- | --- |
 | Brownout | **UNRESOLVED.** Two brownout boots on record: after the `BetaRail-tx1` flash, and the boot before the `tx2` session (about 88 minutes after that flash). The `dump1` boot reported `poweron`. No serial log of the second boot exists. Not shown to be related to IR. Details: [`ir-tx-presets.md`](ir-tx-presets.md) 10.3 |
-| A/C waveform | **NOT MEASURED.** No analyzer or independent receiver. The A/C responded to the requested settings, and the generator matches the host reference expander. Details: `ir-tx-presets.md` 10.2 |
+| A/C waveform | **NOT MEASURED** at G1 (no analyzer or independent receiver). The A/C responded to the requested settings, and the generator matches the host reference expander. Details: `ir-tx-presets.md` 10.2. **Post-G1 update (2026-12-27):** encoder envelope closed by Task 21 `4.13(b)` (`BetaRail-extio4`, PR #12 `e308569`, 24/24 PASS; [`ir-ext-tx.md`](ir-ext-tx.md)); carrier frequency/duty and same-send synchrony remain **UNVERIFIED** |
 | RX learn | NOT CLOSED, section 4.6 |
 | `Flash-Image.ps1` has no chip identity check | Backup and hash gates exist; `Restore-Image.ps1` checks identity. Tracked, [`session-toolkit.md`](session-toolkit.md) |
 | Muse reply audio on the StickS3 without ElevenLabs | Investigation open (the playback path runs, 26.0 s of audio, progress to complete) |
