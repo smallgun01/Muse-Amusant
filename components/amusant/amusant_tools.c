@@ -22,6 +22,9 @@ typedef enum {
     A_NONE = 0, A_OPEN_IR, A_EXIT, A_LEARN, A_RECORD, A_HOME, A_SAVE, A_REPLACE, A_TEST, A_DISCARD,
     A_PICK, A_PICK_BACK, A_SEND, A_REMOTE, A_DELETE, A_LIST, A_NO, A_YES, A_CANCEL, A_OK, A_MUSE,
     A_PRESETS, A_PRESET_PICK, /* CONFIG_AMUSANT_IR_PRESETS: "Add preset" and one table entry (arg = index) */
+#if CONFIG_AMUSANT_IR_EXT_RX
+    A_LEARN_EXT, /* "Learn (ext)": learn from the external receiver */
+#endif
 } act_t;
 
 typedef amusant_tools_item_t item_t;
@@ -202,12 +205,40 @@ static void start_learn(amusant_tools_t *t)
     drop_preview(t);
     amusant_status_t r = t->port.ir_submit(t->port.ctx, &req);
     if (r == AMUSANT_PENDING) {
+#if CONFIG_AMUSANT_IR_EXT_RX
+        t->learn_ext = false;
+#endif
         begin_op(t, AMUSANT_TOOLS_OP_LEARN, req.id, LEARN_LIMIT_MS, AMUSANT_TOOLS_IR_LIST);
         go(t, AMUSANT_TOOLS_LEARNING);
     } else {
         result(t, amusant_tools_status_text(AMUSANT_TOOLS_OP_LEARN, r), NULL, AMUSANT_TOOLS_IR_LIST);
     }
 }
+
+#if CONFIG_AMUSANT_IR_EXT_RX
+/* The same bounded local learn as start_learn, on the external receiver (CONFIG_AMUSANT_IR_EXT_RX): local UI source only. */
+static void start_learn_ext(amusant_tools_t *t)
+{
+    amusant_request_t req;
+    memset(&req, 0, sizeof(req));
+    req.id = t->next_id++;
+    req.source = AMUSANT_SRC_LOCAL_UI;
+    req.kind = AMUSANT_ACT_IR_LEARN_EXT;
+    req.expires_ms = now(t) + AMUSANT_TOOLS_START_MS;
+    req.arg.learn.timeout_ms = AMUSANT_TOOLS_LEARN_MS;
+    req.done = t->port.ir_done;
+    req.done_ctx = t->port.ir_done_ctx;
+    drop_preview(t);
+    amusant_status_t r = t->port.ir_submit(t->port.ctx, &req);
+    if (r == AMUSANT_PENDING) {
+        t->learn_ext = true;
+        begin_op(t, AMUSANT_TOOLS_OP_LEARN, req.id, LEARN_LIMIT_MS, AMUSANT_TOOLS_IR_LIST);
+        go(t, AMUSANT_TOOLS_LEARNING);
+    } else {
+        result(t, amusant_tools_status_text(AMUSANT_TOOLS_OP_LEARN, r), NULL, AMUSANT_TOOLS_IR_LIST);
+    }
+}
+#endif
 
 static void start_send(amusant_tools_t *t, const char *record_id, amusant_tools_screen_t ret)
 {
@@ -276,6 +307,9 @@ static void build(amusant_tools_t *t, view_t *v)
             info(v, "No signals");
         }
         item(v, "Learn new", "Learn", A_LEARN, 0);
+#if CONFIG_AMUSANT_IR_EXT_RX
+        item(v, "Learn (ext)", "Learn", A_LEARN_EXT, 0);
+#endif
 #if CONFIG_AMUSANT_IR_PRESETS
         item(v, "Add preset", "Open", A_PRESETS, 0);
 #endif
@@ -311,9 +345,19 @@ static void build(amusant_tools_t *t, view_t *v)
         }
         uint32_t el = now(t) - t->op_started_ms;
         uint32_t left = el >= AMUSANT_TOOLS_LEARN_MS ? 0 : (AMUSANT_TOOLS_LEARN_MS - el + 999u) / 1000u;
-        info(v, "Aim remote at");
-        info(v, "Jellii, press");
-        info(v, "one key.");
+#if CONFIG_AMUSANT_IR_EXT_RX
+        if (t->learn_ext) {
+            info(v, "Aim remote at");
+            info(v, "ext receiver,");
+            info(v, "30 cm or more"); /* vendor guidance: at least 30 cm apart (design 10.7) */
+            info(v, "away. 1 key.");
+        } else
+#endif
+        {
+            info(v, "Aim remote at");
+            info(v, "Jellii, press");
+            info(v, "one key.");
+        }
         snprintf(line, sizeof(line), "%u s left", (unsigned)(left > 99u ? 99u : left));
         info(v, line);
         item(v, "Cancel", "Cancel", A_CANCEL, 0);
@@ -433,6 +477,13 @@ static void do_act(amusant_tools_t *t, const view_t *v, act_t act, uint16_t arg,
             start_learn(t);
         }
         break;
+#if CONFIG_AMUSANT_IR_EXT_RX
+    case A_LEARN_EXT:
+        if (t->op == AMUSANT_TOOLS_OP_NONE) {
+            start_learn_ext(t);
+        }
+        break;
+#endif
     case A_RECORD:
         t->sel_id = arg;
         go(t, AMUSANT_TOOLS_RECORD);
@@ -626,11 +677,17 @@ bool amusant_tools_key(amusant_tools_t *t, amusant_tools_key_t key)
     return open;
 }
 
+#if CONFIG_AMUSANT_IR_EXT_RX
+#define EXT_LEARN_REPLY(t, r) || ((t)->op == AMUSANT_TOOLS_OP_LEARN && (r)->kind == AMUSANT_ACT_IR_LEARN_EXT)
+#else
+#define EXT_LEARN_REPLY(t, r)
+#endif
+
 void amusant_tools_ir_result(amusant_tools_t *t, const amusant_reply_t *r)
 {
     if (!r || t->op_id == 0 || r->request_id != t->op_id ||
         !((t->op == AMUSANT_TOOLS_OP_LEARN && r->kind == AMUSANT_ACT_IR_LEARN) ||
-          (t->op == AMUSANT_TOOLS_OP_SEND && r->kind == AMUSANT_ACT_IR_SEND))) {
+          (t->op == AMUSANT_TOOLS_OP_SEND && r->kind == AMUSANT_ACT_IR_SEND) EXT_LEARN_REPLY(t, r))) {
         t->stale_dropped++;
         return;
     }
@@ -646,6 +703,12 @@ void amusant_tools_ir_result(amusant_tools_t *t, const amusant_reply_t *r)
             go(t, AMUSANT_TOOLS_PREVIEW);
         } else {
             amusant_status_t s = r->status == AMUSANT_OK ? AMUSANT_INVALID : r->status;
+#if CONFIG_AMUSANT_IR_EXT_RX
+            if (r->kind == AMUSANT_ACT_IR_LEARN_EXT && s == AMUSANT_UNSUPPORTED) {
+                result(t, "Long frame", "Not supported", ret); /* a long frame was seen: task 24 */
+                return;
+            }
+#endif
             result(t, amusant_tools_status_text(op, s), s == AMUSANT_DENIED ? "IR power off" : NULL, ret);
         }
         return;

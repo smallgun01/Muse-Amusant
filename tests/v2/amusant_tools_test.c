@@ -165,7 +165,11 @@ static amusant_status_t p_submit(void *ctx, const amusant_request_t *req)
     }
     CHECK(!f->req_pending); /* never more than one IR request outstanding */
     CHECK(req->source == AMUSANT_SRC_LOCAL_UI && req->done != NULL);
-    if (req->kind == AMUSANT_ACT_IR_LEARN) {
+    if (req->kind == AMUSANT_ACT_IR_LEARN
+#if CONFIG_AMUSANT_IR_EXT_RX
+        || req->kind == AMUSANT_ACT_IR_LEARN_EXT /* the gate-on build (amusant_tools_ext_rx_test.c) adds "Learn (ext)" */
+#endif
+    ) {
         CHECK(f->t->screen == AMUSANT_TOOLS_IR_LIST); /* learn only from the list's "Learn new" */
         CHECK(req->arg.learn.timeout_ms == 10000u);
     } else {

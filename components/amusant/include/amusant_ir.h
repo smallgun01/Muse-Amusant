@@ -26,6 +26,11 @@
 #include "amusant_lease.h"
 #include "amusant_nec.h"
 #include "amusant_types.h"
+#if CONFIG_AMUSANT_IR_RAW_DUMP && CONFIG_AMUSANT_IR_EXT_RX
+#define AMUSANT_IR_EXT_DUMP 1 /* capture-only raw dump on G10 (task 24 go/no-go, design 11.7): no rail, no store, no send */
+#else
+#define AMUSANT_IR_EXT_DUMP 0
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -76,6 +81,13 @@ typedef struct {
      * this image's built-in table. amusant_ir_send asks it before any lease or rail claim; an unknown reference (a
      * newer or other firmware's id) or a NULL hook answers UNSUPPORTED (docs/v2/ir-tx-presets.md, lifecycle). */
     bool (*tx_long_known)(void *ctx, uint16_t ref);
+#if CONFIG_AMUSANT_IR_EXT_RX
+    /* CONFIG_AMUSANT_IR_EXT_RX only (NULL = no external receiver: amusant_ir_ext_learn_begin answers UNSUPPORTED before any
+     * hardware call). Opens the receive channel on the external receiver's pin (amusant_ir_ext_rx.h) with the same buffer and
+     * capture settings as rx_open, without any rail or settle. rx_arm, rx_take and rx_close are the ones of the built-in
+     * receiver: rx_close closes whichever receiver is open. A failed open releases the pin itself (no rx_close follows). */
+    amusant_status_t (*rx_open_ext)(void *ctx);
+#endif
 } amusant_ir_port_t;
 
 /* The raw dump's extra hardware seam (CONFIG_AMUSANT_IR_RAW_DUMP, amusant_ir_dump.h), set with amusant_ir_set_dump_port;
@@ -86,6 +98,10 @@ typedef struct {
  * capture). */
 typedef struct {
     amusant_status_t (*rx_open_dump)(void *ctx);
+#if AMUSANT_IR_EXT_DUMP
+    /* Opens the external receiver on G10 with AMUSANT_IR_DUMP_RX_WORDS symbols and stash buffers; no rail, no settle. */
+    amusant_status_t (*rx_open_ext_dump)(void *ctx);
+#endif
     bool (*dump_stash)(void *ctx, const uint32_t *words, size_t n, uint32_t t_ms);
     void (*dump_emit)(void *ctx, uint32_t seq);
 } amusant_ir_dump_port_t;
@@ -126,6 +142,9 @@ typedef struct amusant_ir_learn_result {
     /* Raw dump (amusant_ir_dump_begin) only: status is OK for an ended dump (time or max), else the failure. */
     uint16_t dump_captures, dump_dropped;
     amusant_ir_dump_reason_t dump_reason;
+#if CONFIG_AMUSANT_IR_EXT_RX
+    bool ext; /* the learn used the external receiver (amusant_ir_ext_learn_begin); false: the built-in receiver */
+#endif
 } amusant_ir_learn_result_t;
 
 typedef struct {
@@ -145,6 +164,9 @@ typedef struct {
     bool dump;                    /* the running RX_LEARN session is a raw dump */
     uint32_t dump_start_ms;
     uint16_t dump_captures, dump_dropped;
+#if CONFIG_AMUSANT_IR_EXT_RX
+    bool ext;                     /* the running RX_LEARN session listens on the external receiver */
+#endif
 } amusant_ir_t;
 
 void amusant_ir_init(amusant_ir_t *ir, const amusant_ir_port_t *port, amusant_lease_mgr_t *leases,
@@ -159,6 +181,23 @@ void amusant_ir_init(amusant_ir_t *ir, const amusant_ir_port_t *port, amusant_le
  */
 amusant_status_t amusant_ir_learn_begin(amusant_ir_t *ir, uint32_t timeout_ms);
 
+#if CONFIG_AMUSANT_IR_EXT_RX
+/* A capture of more than AMUSANT_NEC_FRAME_PAIRS pairs whose first mark is at least this long (a header, not a glitch) is a long
+ * frame (an A/C-style state frame). */
+#define AMUSANT_IR_EXT_LONG_HEADER_MIN_US 2000u
+/*
+ * Learn from the external receiver (requirements 4.14, 4.15; design 8.11 and 10). Same bounded session, decoder, reject
+ * rules, deadline and result as amusant_ir_learn_begin (poll with amusant_ir_learn_poll), with these differences:
+ *   - leases: IR_RX + AUDIO_EXCL only. No RAIL_5V lease and no rail claim or release: the module is fed from 3V3_L2
+ *     (design 10.5), so ADR-6 is involved only through the speaker-amplifier exclusion, which is kept (4.15);
+ *   - hardware: rx_open_ext opens the channel on GPIO10, and every exit path closes it through the shared rx_close;
+ *   - a capture of a long frame (AMUSANT_IR_EXT_LONG_HEADER_MIN_US) ends the learn with AMUSANT_UNSUPPORTED (learned long
+ *     frames are task 24); any other capture that is not one NEC frame is rejected as for the built-in receiver.
+ * A port without rx_open_ext answers UNSUPPORTED before any admission. The result has ext = true.
+ */
+amusant_status_t amusant_ir_ext_learn_begin(amusant_ir_t *ir, uint32_t timeout_ms);
+#endif
+
 #if CONFIG_AMUSANT_IR_RAW_DUMP
 /*
  * Raw timing dump (amusant_ir_dump.h): same gates, leases (IR_RX + RAIL_5V + AUDIO_EXCL), rail claim, cleanup and retry
@@ -168,6 +207,10 @@ amusant_status_t amusant_ir_learn_begin(amusant_ir_t *ir, uint32_t timeout_ms);
  * dump_reason time or max, or CANCELLED, PREEMPTED, IO_ERROR). Nothing is decoded.
  */
 amusant_status_t amusant_ir_dump_begin(amusant_ir_t *ir, uint32_t duration_ms);
+#if AMUSANT_IR_EXT_DUMP
+/* Capture-only raw dump on the external receiver (G10): no EXT_5V claim, keeps speaker-amp exclusion, 512-symbol buffer. */
+amusant_status_t amusant_ir_ext_dump_begin(amusant_ir_t *ir, uint32_t duration_ms);
+#endif
 void amusant_ir_set_dump_port(amusant_ir_t *ir, const amusant_ir_dump_port_t *port);
 #endif
 

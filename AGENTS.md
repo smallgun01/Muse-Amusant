@@ -63,6 +63,8 @@ PR numbers in this file are GitHub numbers. Older documents under `docs/v2/` tha
    (`tests/v2/test_v2_tooling.py`); so do the `tts.set=` and `tts.clear` words of the optional ElevenLabs path (PR #6: handled in the wired
    serial task only, checked in `tests/v2/test_companion.py`; `BleAllowListTests.test_tts_words_are_not_on_a_ble_allow_list`). `BleAllowListTests` reads the pinned SDK, so it is skipped with a reason when `.cache/v2/sdk`
    is absent (fresh clone, CI). The other IR tests (`IrRxPullUpAndSummaryTests`) read repo files only and always run.
+   The `learn ext` argument of `amusant.ir` (task 23, `BetaRail` only, the external receiver on G10) sits behind the same
+   wired-only check and is in `BleAllowListTests.test_no_amusant_word_is_on_a_ble_allow_list`.
 10. **Review flow:** findings from a review go back to the maintainer (Kiro) for fixes. Do not auto-fix
     other people's findings or push to someone else's branch.
 11. **One variant contract.** `config/v2/sources.json` declares the build variants and the seam patches (the `seam` group,

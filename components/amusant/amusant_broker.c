@@ -6,6 +6,12 @@
 
 #include <string.h>
 
+#if AMUSANT_IR_EXT_DUMP
+#define IS_DUMP_KIND(k) ((k) == AMUSANT_ACT_IR_DUMP || (k) == AMUSANT_ACT_IR_DUMP_EXT)
+#else
+#define IS_DUMP_KIND(k) ((k) == AMUSANT_ACT_IR_DUMP)
+#endif
+
 static bool take(amusant_broker_t *b)
 {
     return b->lk.lock ? b->lk.lock(b->lk.ctx) : true;
@@ -54,7 +60,7 @@ bool amusant_record_id_valid(const char *id)
  * only; Muse needs the local opt-in and the current session; rules are G3). */
 static amusant_status_t source_allowed(const amusant_broker_t *b, const amusant_request_t *r)
 {
-    if (r->kind == AMUSANT_ACT_IR_DUMP && r->source != AMUSANT_SRC_BENCH) {
+    if (IS_DUMP_KIND(r->kind) && r->source != AMUSANT_SRC_BENCH) {
         return AMUSANT_DENIED; /* the raw dump exists for the wired bench word only */
     }
     switch (r->source) {
@@ -101,7 +107,7 @@ amusant_status_t amusant_broker_submit(amusant_broker_t *b, const amusant_reques
     } else if (req->kind == AMUSANT_ACT_IR_DUMP) {
         st = AMUSANT_UNSUPPORTED;
 #else
-    } else if (req->kind == AMUSANT_ACT_IR_DUMP &&
+    } else if (IS_DUMP_KIND(req->kind) &&
                (req->arg.learn.timeout_ms < AMUSANT_IR_DUMP_MIN_MS || req->arg.learn.timeout_ms > AMUSANT_IR_DUMP_MAX_MS)) {
         st = AMUSANT_INVALID;
 #endif
@@ -109,6 +115,12 @@ amusant_status_t amusant_broker_submit(amusant_broker_t *b, const amusant_reques
                (req->arg.learn.timeout_ms < AMUSANT_IR_LEARN_TIMEOUT_MIN_MS ||
                 req->arg.learn.timeout_ms > AMUSANT_IR_LEARN_TIMEOUT_MAX_MS)) {
         st = AMUSANT_INVALID;
+#if CONFIG_AMUSANT_IR_EXT_RX
+    } else if (req->kind == AMUSANT_ACT_IR_LEARN_EXT &&
+               (req->arg.learn.timeout_ms < AMUSANT_IR_LEARN_TIMEOUT_MIN_MS ||
+                req->arg.learn.timeout_ms > AMUSANT_IR_LEARN_TIMEOUT_MAX_MS)) {
+        st = AMUSANT_INVALID;
+#endif
     } else if (req->kind == AMUSANT_ACT_IR_SEND &&
                (memchr(req->arg.send.record_id, '\0', sizeof(req->arg.send.record_id)) == NULL ||
                 !amusant_record_id_valid(req->arg.send.record_id) || req->arg.send.repeats > AMUSANT_NEC_MAX_REPEATS)) {
@@ -307,9 +319,28 @@ bool amusant_broker_step(amusant_broker_t *b, uint32_t *wait_ms)
     } else if (r.source == AMUSANT_SRC_MUSE && (r.session_gen != gen || !remote)) {
         b->stats.stale++;
         reply(b, &r, AMUSANT_DENIED, NULL); /* stale session or opt-in turned off: never executed */
-    } else if (r.kind == AMUSANT_ACT_IR_LEARN || r.kind == AMUSANT_ACT_IR_DUMP) {
+#if CONFIG_AMUSANT_IR_EXT_RX
+    } else if (r.kind == AMUSANT_ACT_IR_LEARN_EXT) {
+        amusant_status_t st = amusant_ir_ext_learn_begin(b->ir, r.arg.learn.timeout_ms);
+        if (st == AMUSANT_PENDING) {
+            bool locked = take(b);
+            b->active = r;
+            b->has_active = true;
+            if (locked) {
+                give(b);
+            }
+            *wait_ms = AMUSANT_BROKER_POLL_MS;
+            return true;
+        }
+        reply(b, &r, st, NULL);
+#endif
+    } else if (r.kind == AMUSANT_ACT_IR_LEARN || IS_DUMP_KIND(r.kind)) {
         amusant_status_t st;
-#if CONFIG_AMUSANT_IR_RAW_DUMP
+#if AMUSANT_IR_EXT_DUMP
+        st = r.kind == AMUSANT_ACT_IR_DUMP_EXT ? amusant_ir_ext_dump_begin(b->ir, r.arg.learn.timeout_ms)
+             : r.kind == AMUSANT_ACT_IR_DUMP   ? amusant_ir_dump_begin(b->ir, r.arg.learn.timeout_ms)
+                                               : amusant_ir_learn_begin(b->ir, r.arg.learn.timeout_ms);
+#elif CONFIG_AMUSANT_IR_RAW_DUMP
         st = r.kind == AMUSANT_ACT_IR_DUMP ? amusant_ir_dump_begin(b->ir, r.arg.learn.timeout_ms)
                                            : amusant_ir_learn_begin(b->ir, r.arg.learn.timeout_ms);
 #else

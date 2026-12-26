@@ -99,7 +99,11 @@ typedef struct {
 } amusant_tools_port_t;
 
 /* Internal: one screen as info lines and selectable items (rebuilt per key and render). */
+#if CONFIG_AMUSANT_IR_EXT_RX
+#define AMUSANT_TOOLS_MAX_ITEMS (AMUSANT_STORE_CAPACITY + 5u) /* list: Learn, Learn (ext), Add preset, Muse, records, Back */
+#else
 #define AMUSANT_TOOLS_MAX_ITEMS (AMUSANT_STORE_CAPACITY + 4u) /* list: Learn, Add preset, Muse, records, Back */
+#endif
 #define AMUSANT_TOOLS_MAX_INFO 5u
 typedef struct {
     char text[AMUSANT_TOOLS_LINE_MAX - 1u]; /* after the "> " cursor */
@@ -140,6 +144,9 @@ typedef struct {
     uint32_t op_started_ms;
     uint32_t op_limit_ms;
     bool cancelling;
+#if CONFIG_AMUSANT_IR_EXT_RX
+    bool learn_ext; /* the learn in flight (or last started) listens on the external receiver */
+#endif
     amusant_tools_screen_t working_return; /* where the result screen goes back to */
     uint32_t next_id;
     /* result screen */

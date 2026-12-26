@@ -299,7 +299,7 @@ Requirements 4.9 to 4.13. Nothing in this section is built. Labels: VERIFIED (re
 | Item | Fact | Source | Label |
 |---|---|---|---|
 | Connector | HY2.0-4P, listed as PORT.A / PORT.CUSTOM: GND, 5V, G9, G10 | M5Stack StickS3 page, "PinMap" section (https://docs.m5stack.com/en/core/StickS3, read 2026-12-23) | VERIFIED (external web page) |
-| Wire colors | Black, Red, Yellow, White, in the same order as GND, 5V, G9, G10: black = GND, red = 5V, yellow = GPIO9, white = GPIO10 | Same page; the color-to-pin pairing is by list order and matches the usual M5Stack Grove cable colors | INFERRED. Check with a continuity test on the actual cable before power |
+| Wire colors | Black = GND, Red = 5V, **White = GPIO9 (`G9`), Yellow = GPIO10 (`G10`)** (owner-verified on the Seeed Grove cable used for bench testing, 2026-12-26) | M5Stack StickS3 `PORT.A` pin order (GND, 5V, G9, G10) + owner continuity/visual check on actual Seeed cable | VERIFIED on owner's Seeed cable; colors can vary across cables, so always trace from `PORT.A` pinout and module PCB silkscreen |
 | 5V pin is EXT_5V | The Grove 5V pin is the GROVE_5V net, which the boost output feeds through a load switch; the PMIC reads it on an ADC divider. The vendor page says the EXT_5V output supplies Grove, the Hat EXT_5V pin and IR TX/RX | `docs/v2/ir-service.md` section 2.1 (d) and H7 (K150 schematic sheets 1 and 2, VERIFIED); vendor page "EXT_5V_EN" | VERIFIED (schematic and vendor page) |
 | Rail capacity | The vendor page gives a Grove load figure of 4.88 V at 0.38 A maximum. The K150 sheet annotates the boost for 0.6 A. The built-in LED peak is about 0.3 A (INFERRED) | Vendor page "Grove Load Capacity"; `docs/v2/ir-service.md` section 2.1 (a) | The built-in LED plus two modules may approach the 0.38 A figure. The module current is UNVERIFIED. This is why 4.13 measures the rail |
 | Board use of GPIO9 and GPIO10 | None. `board_m5stack_sticks3.c` defines the LCD on GPIO21, 38-41 and 45, I2C on 47 and 48, I2S on 14-18, keys on 11 and 12, and no other pin; the vendor pin map lists the Hat2 bus on G1-G8, G43, G44 and no G9 or G10; Amusant uses GPIO46 (TX) and GPIO42 (RX) | `.cache/v2/sdk/esp32/components/muse/boards/board_m5stack_sticks3.c`; `esp32/devices/sdkconfig.muse-m5stack-sticks3` (no GPIO9 or GPIO10 entry); vendor PinMap | VERIFIED for the pinned SDK and the vendor pin map. A hardware attachment on the Hat or Grove is not part of this check |
@@ -355,9 +355,9 @@ ESP-IDF v6.0.3 facts (read in the `components/` directory of the local ESP-IDF v
                                             '-------------------------+-- V   module B (A/C)
  Black  GND ----------------- black --------+-------------------------+-- G   module A
                                             '-------------------------+-- G   module B
- Yellow G9  (fixed pin) ----- yellow -------+-------------------------+-- S1  module A
+ White  G9   (fixed pin) ----- white  -------+-------------------------+-- S1  module A
                                             '-------------------------+-- S1  module B
- White  G10 ----------------- white  (not part of this wiring: G10 is the external receiver input of task 23, section 10)
+ Yellow G10 ----------------- yellow (not part of this wiring: G10 is the external receiver input of task 23, section 10)
 
  GPIO46 (built-in LED, unchanged) is not on this connector.
  EXT_5V is on only while a send holds the rail. No hub, no external power.
@@ -419,9 +419,9 @@ Starting points seen while preparing this note, not findings and not verified be
 
 The deliverable is [`docs/v2/muse-device-events.md`](../../../docs/v2/muse-device-events.md), with the answer, the citations, the confidence and the recommendation for tasks 8, 11 and 12. The answer was "no push" for sensor and motion events, and the owner cancelled 8, 11 and 12 on 2026-12-23 (the document would have named the event, its limits and the policy it needed if the answer had been "yes", requirements 3.4, 6.3).
 
-### 10. External IR receiver on Hat2 3V3 and Grove G10 (task 23, proposed)
+### 10. External IR receiver on Hat2 3V3 and Grove G10 (task 23)
 
-Requirements 4.14 and 4.15. Nothing in this section is built. Labels as in section 8. "OWNER-REPORTED" covers the product listing and photo the owner supplied. The words "schematic" and "K150 V0.6" below mean the vendor schematic named in `docs/v2/ir-service.md` section 2.1.
+Requirements 4.14 and 4.15. **Built on `feat/v2-ir-ext-rx` (`BetaRail` only; core bench PASS on `BetaRail-extio3`, commit `02b387a`, which also includes task 21 TX; RX-only firmware build NOT RUN yet).** Remaining NOT RUN items: multimeter readings (steps 1, 2, 13; wired by housing silkscreen, owner-accepted risk), ~10 cm contrast, learn with speaker amp active (`busy`), full 10x replay checklist, and non-rail gate-off check (`docs/v2/ir-ext-rx.md`). Labels as in section 8. "OWNER-REPORTED" covers the product listing and photo the owner supplied. The words "schematic" and "K150 V0.6" below mean the vendor schematic named in `docs/v2/ir-service.md` section 2.1.
 
 **10.1 Why.** The built-in receiver path has a marginal output level (a 10 k / 20 k divider after the receiver, `docs/v2/ir-service.md` 2.1 and 13), so standard NEC learn fails on the tested unit and task 20 recovers codes from pulse intervals over about 8 to 10 presses. An external module with a clean 3.3 V demodulated output should decode standard NEC in one or two presses. It is also the instrument for the waveform check of task 21 (section 8.10), because the owner has no logic analyzer or oscilloscope.
 
@@ -433,11 +433,11 @@ Requirements 4.14 and 4.15. Nothing in this section is built. Labels as in secti
 |---|---|---|
 | V | StickS3 Hat2 pin 13, `3V3_L2` | 3.3 V supply, so S1 never exceeds 3.3 V |
 | G | GND (Hat2 pin 1 or the Grove black pin; same ground) | common ground |
-| S1 | Grove white, G10 (GPIO10) | demodulated output into an RMT RX input |
+| S1 | Grove yellow, G10 (GPIO10) | demodulated output into an RMT RX input (owner-verified Seeed cable; trace by `PORT.A` pinout, not color alone) |
 
 The module's S1 is pulled up to the module's own V (OWNER-REPORTED, INFERRED from the usual module design). With a 3.3 V supply the output never exceeds 3.3 V, so it is safe for an ESP32-S3 GPIO. **Never power the module from the Grove 5 V pin while S1 is on a GPIO**: S1 would idle at 5 V. If it must ever be powered from 5 V, the documented alternative is a Schottky diode in the S1 line with its anode on the GPIO side and its cathode on S1, plus a pull-up from the GPIO to 3.3 V, so that the GPIO sees a low through the diode and is held high by the pull-up while S1 is at 5 V (INFERRED, not planned, bench check first).
 
-Pin map (M5Stack StickS3 page, https://docs.m5stack.com/en/core/StickS3, "PinMap", read 2026-12-23, VERIFIED web page): Hat2-Bus pin numbers with a LEFT and a RIGHT column. Left: 1 GND, 3 EXT_5V, 5 Boot, 7 G1, 9 G8, 11 BAT, 13 3V3_L2, 15 5V_IN. Right: 2 G5, 4 G4, 6 G6, 8 G7, 10 G43, 12 G44, 14 G2, 16 G3. Grove: black GND, red 5V, yellow G9, white G10. The neighbours of pin 13 in its column are BAT (pin 11, a battery voltage up to 4.2 V) and 5V_IN (pin 15), so a one-hole slip puts more than 3.3 V on the module and on S1. **Before connecting, measure with a multimeter, with the StickS3 on: 3.3 V between pin 13 and GND.** Record the reading. Connect V and G first, then check that S1 idles at no more than 3.3 V against GND, then connect S1 to G10. The owner confirmed that the 2x8 header is exposed on the top and that the 3V3 hole is marked on the board.
+Pin map (M5Stack StickS3 page, https://docs.m5stack.com/en/core/StickS3, "PinMap", read 2026-12-23, VERIFIED web page): Hat2-Bus pin numbers with a LEFT and a RIGHT column. Left: 1 GND, 3 EXT_5V, 5 Boot, 7 G1, 9 G8, 11 BAT, 13 3V3_L2, 15 5V_IN. Right: 2 G5, 4 G4, 6 G6, 8 G7, 10 G43, 12 G44, 14 G2, 16 G3. Grove (owner-verified on Seeed cable, 2026-12-26): black GND, red 5V, **white G9, yellow G10** (always trace by `PORT.A` pinout). The neighbours of pin 13 in its column are BAT (pin 11, a battery voltage up to 4.2 V) and 5V_IN (pin 15), so a one-hole slip puts more than 3.3 V on the module and on S1. **Before connecting, measure with a multimeter, with the StickS3 on: 3.3 V between pin 13 and GND.** Record the reading. Connect V and G first, then check that S1 idles at no more than 3.3 V against GND, then connect S1 to G10. The owner confirmed that the 2x8 header is exposed on the top and that the 3V3 hole is marked on the board.
 
 **10.4 Not on this page.** Which physical end of the header is pin 1 is not stated on the page text (UNVERIFIED). Use the silkscreen of the 3V3 hole the owner found and the multimeter check, not the number alone.
 
