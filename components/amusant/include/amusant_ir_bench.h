@@ -6,6 +6,9 @@
  *   >amusant.ir learn    one bounded learn (10 s); prints a 16-bit tag, never the code
  *   >amusant.ir cancel   cancels the running learn
  *   >amusant.ir send     sends the frame learned in this boot (RAM only, never saved)
+ *   >amusant.ir sendcap <id> [nosample]   (both CONFIG_AMUSANT_IR_EXT_TX and CONFIG_AMUSANT_IR_EXT_RX only) arms the external
+ *                        receiver, sends the named stored record or preset on every emitter, captures it and prints the
+ *                        comparison with the frame sent (docs/v2/ir-ext-tx.md). Wired only, bench source only.
  *
  * Same positive wired check as amusant.diag (amusant_diag_wired_source):
  * the wired console task and not a Nordic UART line. Learn and send also
@@ -17,6 +20,9 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "amusant_nec.h"
+#if CONFIG_AMUSANT_IR_EXT_TX
+#include "amusant_ir_ext_tx.h"
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -40,6 +46,12 @@ void amusant_ir_bench_rx_diag(void *ctx, const uint32_t *words, size_t n, amusan
  * per-learn reject counts. */
 struct amusant_ir_learn_result;
 void amusant_ir_bench_rx_summary(void *ctx, const struct amusant_ir_learn_result *res);
+#if CONFIG_AMUSANT_IR_EXT_TX
+/* Per-send vout5 sampling line (CONFIG_AMUSANT_IR_EXT_TX), one bounded wired line after every measured send from any source:
+ *   @amusant.ir.tx sample samples=<n> vout5_min_mv=<mv> first=<mv> max=<mv> last=<mv> gap_max_us=<us> where=<on_first|between|last_off> failed_reads=<n> result=PASS|FAIL:<reasons>
+ * Counts, millivolts and microseconds only. Never in a Muse reply, never on BLE or Link. */
+void amusant_ir_bench_tx_report(const amusant_tx_report_t *rep);
+#endif
 
 #ifdef __cplusplus
 }
