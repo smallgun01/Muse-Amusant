@@ -13,8 +13,7 @@ a result). The built-in receiver and the task 20 interval decoder (not on `main`
   anywhere without the rail switch. The link report (**schema 10**) counts `amusant_ir_ext_rx` (`amusant_ir_ext_*` excluding
   `ext_dump_*`, plus `amusant_ir_esp_ext_*`) and `amusant_ir_ext_dump` (`amusant_ir_ext_dump_*`, gated on
   `CONFIG_AMUSANT_IR_RAW_DUMP && CONFIG_AMUSANT_IR_EXT_RX`) separately, requiring non-zero when enabled and zero when off.
-- Off: no code is linked, no string is in the image, and GPIO10 is never touched. The host build of the touched sources is
-  byte-identical to `main` with the gate off (`gcc -S`, `-O0/-O1/-O2`, 12 sources).
+- Off: behavior and symbol parity — zero `amusant_ir_ext_rx` and zero `amusant_ir_ext_dump` symbols linked, no `learn ext` or `dump ext` command strings/handling compiled in (guarded with `#if`), original built-in console format strings preserved, and GPIO10 untouched (`ExtRxGateTests.test_off_build_links_no_external_receiver_code` and `link_problems`).
 
 ## Wiring
 | Module | Connects to | Why |
@@ -144,6 +143,8 @@ The owner runs every flash command, after a fresh verified backup and with the d
 Record each step as PASS, FAIL, NOT RUN or NOT MET in `docs/v2/gate-g1.md` or its successor. The feature stays NOT RUN until then.
 
 ## Bench results (2026-12-26, `BetaRail-extio3`)
+**Image attribution:** all hardware runs below were collected on **`BetaRail-extio3`** (built from draft PR #12 commit `02b387a`, `muse-gadget.bin` SHA-256 `8e8f797feaad3f13ae8423d6b11e23cfc5fb27795dce7aa47c36cb9a1c71d3b9`), which includes `CONFIG_AMUSANT_IR_EXT_TX` (task 21) in addition to `EXT_RX` + `dump ext`. This RX-only split branch (`b151423` + this fix) is **offline host/Python verified only; an RX-only firmware build has not been run yet**.
+
 Raw logs are git-ignored under `.cache/v2/evidence/session/`; only redacted metrics appear below (no remote address/command hex, no network or device identifiers). The owner connected `V` directly to Hat2 `3V3` by housing silkscreen **without a multimeter voltage reading** (steps 1, 2, 13 remain **NOT RUN**; owner-accepted risk).
 
 | Log | Test | Distance | Result | Key summary fields |

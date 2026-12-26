@@ -256,12 +256,21 @@ static void on_reply(void *ctx, const amusant_reply_t *r)
             s_frame = r->frame;
             s_have_frame = true;
             portEXIT_CRITICAL(&s_mux);
+#if CONFIG_AMUSANT_IR_EXT_RX
             printf("@" AMUSANT_IR_WORD " learn ok tag=%04x variant=%s rejected=%u%s (RAM only; not saved)\n",
                    amusant_nec_fingerprint(&r->frame),
                    r->frame.variant == AMUSANT_NEC_EXTENDED ? "extended" : "standard", (unsigned)r->rejected, EXT_TAG);
         } else {
             printf("@" AMUSANT_IR_WORD " learn %s rejected=%u last=%s%s\n", amusant_status_name(r->status),
                    (unsigned)r->rejected, amusant_nec_result_name(r->last_reject), EXT_TAG);
+#else
+            printf("@" AMUSANT_IR_WORD " learn ok tag=%04x variant=%s rejected=%u (RAM only; not saved)\n",
+                   amusant_nec_fingerprint(&r->frame),
+                   r->frame.variant == AMUSANT_NEC_EXTENDED ? "extended" : "standard", (unsigned)r->rejected);
+        } else {
+            printf("@" AMUSANT_IR_WORD " learn %s rejected=%u last=%s\n", amusant_status_name(r->status),
+                   (unsigned)r->rejected, amusant_nec_result_name(r->last_reject));
+#endif
         }
     } else {
         printf("@" AMUSANT_IR_WORD " send %s appliance=unknown\n", amusant_status_name(r->status));
@@ -352,10 +361,18 @@ static void submit_dump(const char *arg, bool ext)
     for (; arg[digits] >= '0' && arg[digits] <= '9' && digits < 3; digits++) {
         secs = secs * 10u + (unsigned)(arg[digits] - '0');
     }
+#if AMUSANT_IR_EXT_DUMP
     if (digits == 0 || arg[digits] != '\0' || secs * 1000u < AMUSANT_IR_DUMP_MIN_MS || secs * 1000u > AMUSANT_IR_DUMP_MAX_MS) {
         printf("@" AMUSANT_IR_WORD " error usage: %s <5..60>\n", ext ? "dump ext" : "dump");
         return;
     }
+#else
+    (void)ext;
+    if (digits == 0 || arg[digits] != '\0' || secs * 1000u < AMUSANT_IR_DUMP_MIN_MS || secs * 1000u > AMUSANT_IR_DUMP_MAX_MS) {
+        printf("@" AMUSANT_IR_WORD " error usage: dump <5..60>\n");
+        return;
+    }
+#endif
     amusant_request_t req;
     memset(&req, 0, sizeof(req));
     req.id = s_next_id++;
@@ -370,6 +387,7 @@ static void submit_dump(const char *arg, bool ext)
     req.done = on_reply;
     req.arg.learn.timeout_ms = secs * 1000u;
     amusant_status_t st = amusant_ir_esp_submit(&req);
+#if AMUSANT_IR_EXT_DUMP
     if (st == AMUSANT_PENDING) {
         s_learn_id = req.id; /* ">amusant.ir cancel" ends the dump */
         printf("@" AMUSANT_IR_WORD " %s pending seconds=%u (%s; >" AMUSANT_IR_WORD " cancel)\n",
@@ -378,6 +396,14 @@ static void submit_dump(const char *arg, bool ext)
     } else {
         printf("@" AMUSANT_IR_WORD " %s %s\n", ext ? "dump ext" : "dump", amusant_status_name(st));
     }
+#else
+    if (st == AMUSANT_PENDING) {
+        s_learn_id = req.id; /* ">amusant.ir cancel" ends the dump */
+        printf("@" AMUSANT_IR_WORD " dump pending seconds=%u (point the remote, press keys; >" AMUSANT_IR_WORD " cancel)\n", secs);
+    } else {
+        printf("@" AMUSANT_IR_WORD " dump %s\n", amusant_status_name(st));
+    }
+#endif
 }
 #endif
 
