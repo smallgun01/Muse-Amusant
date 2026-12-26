@@ -440,7 +440,7 @@ class FeatureOffSeamTests(unittest.TestCase):
                 sources += 1
                 self.assertGreater(depth, 0, f"{src} is compiled with every Amusant feature off")
         self.assertEqual(depth, 0)
-        self.assertEqual(sources, 20)  # diag 2, IR 6, store 2, tools 2, presets 2 (table, long frames), raw dump 1, Muse 3, bench console 1 and its diag_format fallback 1
+        self.assertEqual(sources, 24)  # diag 2, IR 6, store 2, tools 2, presets 2 (table, long frames), raw dump 1, external receiver 1, external emitter 2 + sendcap 1, Muse 3, bench console 1 and its diag_format fallback 1
         on_disk = {p.name for p in (ROOT / "components" / "amusant").glob("*.c")}
         self.assertEqual(on_disk, set(re.findall(r'"([^"]+\.c)"', cmake)))
 
@@ -640,7 +640,7 @@ class ImageReportTests(unittest.TestCase):
               "4200c000 T amusant_ir_send\n4200d000 T amusant_board_rail_claim\n4200e000 T rmt_transmit\n"
               "4200f000 T amusant_nec_decode\n         U printf\n")
         self.assertEqual(v2.symbol_counts(nm), {"amusant": 4, "wamr": 1, "hid": 1, "amusant_ir": 3, "rmt": 1,
-                                                "amusant_store": 0, "amusant_tools": 0, "amusant_presets": 0, "amusant_ir_dump": 0, "amusant_muse": 0,
+                                                "amusant_store": 0, "amusant_tools": 0, "amusant_presets": 0, "amusant_ir_dump": 0, "amusant_ir_ext_rx": 0, "amusant_ir_ext_tx": 0, "amusant_muse": 0,
                           "companion_eleven": 0, "companion_hedgehog": 0, "companion_tc_font": 0,
                           "companion_lifecycle": 0})
         nm2 = "1 T amusant_store_save\n2 T amusant_owner_forget\n3 T amusant_tools_key\n4 T amusant_ir_esp_submit\n"
@@ -1218,7 +1218,9 @@ class BleAllowListTests(unittest.TestCase):
         words = amusant_console_words()
         self.assertTrue(words)
         # Whole bench lines too: a prefix entry must not admit "amusant.ir learn" either.
-        words |= {f"amusant.ir {sub}" for sub in ("status", "learn", "cancel", "send", "dump", "dump 5", "dump 30", "dump 60")}
+        words |= {f"amusant.ir {sub}" for sub in ("status", "learn", "learn ext", "cancel", "send", "dump", "dump 5", "dump 30", "dump 60",
+                                                 "dump ext", "dump ext 5", "dump ext 30", "dump ext 60",
+                                                 "sendcap", "sendcap ir1", "sendcap ir1 nosample", "sendcap bench")}
         for sig, literals in self.allow_list_literals().items():
             for word in words:
                 for lit in literals:
@@ -1722,11 +1724,20 @@ class PresetGateTests(unittest.TestCase):
             if path.name in ("amusant_ir_presets.c", "amusant_tools.c", "amusant_ir_long.c"):
                 continue
             text = path.read_text(encoding="utf-8").replace("\r\n", "\n")
-            if path.name == "amusant_ir_esp.c":   # the long-frame port hook, only inside its gate
-                blocks = re.findall(r"#if CONFIG_AMUSANT_IR_PRESETS\n.*?#endif\n", text, flags=re.S)
-                self.assertEqual(len(blocks), 3, "include, encoder + hook, port entry")
-                for b in blocks:
-                    text = text.replace(b, "")
+            if path.name in ("amusant_ir_esp.c", "amusant_ir_sendcap.c"):   # long-frame hooks, only inside their gate (may nest #if gates inside)
+                kept, count, depth = [], 0, 0
+                for line in text.splitlines(keepends=True):
+                    s = line.strip()
+                    if depth == 0 and s == "#if CONFIG_AMUSANT_IR_PRESETS":
+                        depth, count = 1, count + 1
+                    elif depth:
+                        depth += s.startswith(("#if", "#ifdef", "#ifndef")) - s.startswith("#endif")
+                    else:
+                        kept.append(line)
+                self.assertEqual(depth, 0)
+                want = 3 if path.name == "amusant_ir_esp.c" else 2
+                self.assertEqual(count, want, f"{path.name}: expected {want} #if CONFIG_AMUSANT_IR_PRESETS blocks")
+                text = "".join(kept)
             self.assertNotIn("preset", text.lower(), path.name)
             self.assertNotIn("amusant_long_", text, path.name)
         tools = (ROOT / "components" / "amusant" / "amusant_tools.c").read_text(encoding="utf-8")
@@ -1852,7 +1863,7 @@ class RawDumpGateTests(unittest.TestCase):
         self.assertLess(body.index("amusant_diag_wired_source("), body.index("submit_dump("))   # the wired check comes first
         self.assertIn("req.source = AMUSANT_SRC_BENCH;", c_function_body(console, "static void submit_dump("))
         broker = self.src("amusant_broker.c")
-        self.assertIn("r->kind == AMUSANT_ACT_IR_DUMP && r->source != AMUSANT_SRC_BENCH", broker)
+        self.assertIn("IS_DUMP_KIND(r->kind) && r->source != AMUSANT_SRC_BENCH", broker)
         for name in ("amusant_muse.c", "amusant_muse_esp.c", "amusant_muse_json.c", "amusant_tools.c", "amusant_tools_menu.c",
                      "amusant_store.c", "amusant_store_esp.c", "amusant_ir_presets.c"):
             path = self.comp / name
@@ -1870,5 +1881,412 @@ class RawDumpGateTests(unittest.TestCase):
         body = code[start:code.index("amusant_status_t amusant_ir_learn_poll(")]
         self.assertNotIn("nec_decode", body)
         self.assertIn("AMUSANT_IR_DUMP_MAX_CAPTURES", body)
+class ExtRxGateTests(unittest.TestCase):
+    """External IR receiver on Grove G10 (docs/v2/ir-ext-rx.md, requirements 4.14 and 4.15, design 8.11 and 10):
+    CONFIG_AMUSANT_IR_EXT_RX is default off, BetaRail only, owns GPIO10 only and never an output, and nothing of it exists in any
+    other build. The pin states of each gate combination are in tests/v2/amusant_ir_ext_rx_test.c; here the config rules."""
+    SYM = "CONFIG_AMUSANT_IR_EXT_RX"
+    TX_SYM = "CONFIG_AMUSANT_IR_EXT_TX"   # the emitter gate of task 21: enabled in BetaRail only, alongside EXT_RX
+    comp = ROOT / "components" / "amusant"
+    def src(self, name: str) -> str:
+        return (self.comp / name).read_text(encoding="utf-8").replace("\r\n", "\n")
+    def good_cfg(self, name: str) -> dict:
+        on = {k: "y" for k in v2.V2_VARIANT_SYMBOLS[name]}
+        ok = {k: "n" for k in v2.IR_ON_MUST_BE_OFF if k not in on} if name in v2.IR_VARIANTS else {}
+        needs = {k: (v or "n") for k, v in v2.COMPANION_REQUIRED.items()} if v2.COMPANION_SYMBOL in on else {}
+        return base_cfg(**on, **ok, **needs)
+    def test_gate_is_only_in_the_rail_overlay(self):
+        rail = "CONFIG_AMUSANT_IR_RAIL_ALLOWED"
+        self.assertEqual(v2.variants_with(self.SYM), ("BetaRail",))
+        self.assertEqual(v2.variants_with(self.SYM), v2.variants_with(rail))
+        for name, spec in MANIFEST["variants"].items():
+            if name != "BetaRail":
+                for rel in spec["extra_defaults"]:
+                    cfg = v2.parse_sdkconfig((ROOT / rel).read_text(encoding="utf-8"))
+                    self.assertNotEqual(cfg.get(self.SYM), "y", f"{name}: {rel}")
+        self.assertNotIn(self.SYM, v2.V2_VARIANT_SYMBOLS["Beta"])
+        self.assertIn(self.SYM, v2.V2_VARIANT_SYMBOLS["BetaRail"])
+        # the sdkconfig of the rail overlay is the only file that sets it (no new variant, no other overlay)
+        for path in (ROOT / "config").glob("sdkconfig.*"):
+            text = path.read_text(encoding="utf-8")
+            self.assertEqual(f"{self.SYM}=y" in text, path.name == "sdkconfig.muse-amusant-v2-rail", path.name)
+    def test_kconfig_default_off_and_depends_on_the_rail(self):
+        text = self.src("Kconfig")
+        block = text[text.index("    config AMUSANT_IR_EXT_RX"):]
+        block = block[:block.index("\n    config ", 10)]
+        self.assertIn("default n", block)
+        self.assertEqual(re.findall(r"(?m)^\s+depends on (.+)$", block), ["AMUSANT_IR_RAIL_ALLOWED"])
+        self.assertNotRegex(block, r"(?i)\bpin\s+choice|int\s+\"|config AMUSANT_IR_EXT_RX_GPIO")   # the pin is a constant, not a Kconfig choice
+    def test_check_config_rejects_the_gate_outside_its_variant_and_without_the_rail(self):
+        for name in v2.V2_VARIANT_SYMBOLS:
+            good = self.good_cfg(name)
+            self.assertEqual(v2.check_config(good, name), [], name)
+            if name in v2.variants_with(self.SYM):
+                self.assertTrue(v2.check_config({k: v for k, v in good.items() if k != self.SYM}, name), name)
+            else:
+                self.assertTrue(v2.check_config(dict(good, **{self.SYM: "y"}), name), f"{name} accepts the external receiver")
+            problems = v2.check_config(dict(good, **{self.SYM: "y", "CONFIG_AMUSANT_IR_RAIL_ALLOWED": "n"}), name)
+            self.assertTrue(any("needs CONFIG_AMUSANT_IR_RAIL_ALLOWED=y" in p for p in problems), f"{name}: {problems}")
+    def test_the_four_gate_combinations(self):
+        """design 8.11, config-rule test per combination (TX = emitter gate of task 21, RX = this gate)."""
+        for name in v2.V2_VARIANT_SYMBOLS:
+            base = self.good_cfg(name)
+            # 1. TX off, RX off: accepted in every variant whose overlays do not turn either Grove gate on (BetaRail carries both)
+            off_off = {k: v for k, v in base.items() if k not in (self.SYM, self.TX_SYM)}
+            self.assertEqual(v2.check_config(off_off, name) == [], name != "BetaRail", name)
+            # 2. TX on, RX off: rejected in every variant (BetaRail expects both Grove gates; every other variant forbids both)
+            cfg = {k: v for k, v in base.items() if k != self.SYM}
+            self.assertTrue(v2.check_config(dict(cfg, **{self.TX_SYM: "y"}), name), f"{name}: TX-only accepted")
+            # 3. TX off, RX on: rejected in every variant (BetaRail expects both Grove gates; every other variant forbids both)
+            cfg_rx = {k: v for k, v in base.items() if k != self.TX_SYM}
+            self.assertTrue(v2.check_config(dict(cfg_rx, **{self.SYM: "y"}), name), f"{name}: RX-only accepted")
+            # 4. TX on, RX on: accepted in BetaRail only
+            both = v2.check_config(dict(base, **{self.SYM: "y", self.TX_SYM: "y"}), name)
+            self.assertEqual(both == [], name == "BetaRail", f"{name}: {both}")
+        # the same four, for the gates as shipped: BetaRail is the one image with both Grove gates and the rail
+        beta = v2.V2_VARIANT_SYMBOLS["BetaRail"]
+        self.assertIn(self.SYM, beta)
+        self.assertIn(self.TX_SYM, beta)
+        self.assertIn("CONFIG_AMUSANT_IR_RAIL_ALLOWED", beta)
+    def test_cmake_lists_the_pin_layer_only_under_its_gate(self):
+        text = (self.comp / "CMakeLists.txt").read_text(encoding="utf-8").replace("\r\n", "\n")
+        self.assertEqual(text.count("amusant_ir_ext_rx.c"), 1)
+        self.assertRegex(text, r'if\(CONFIG_AMUSANT_IR_EXT_RX\)\s+list\(APPEND amusant_srcs "amusant_ir_ext_rx\.c"\)\s+endif\(\)')
+    def test_link_rules(self):
+        keys = ("amusant", "wamr", "hid", "amusant_ir", "rmt", "amusant_store", "amusant_tools", "amusant_muse",
+                "amusant_presets", "amusant_ir_dump", "amusant_ir_ext_rx", "companion_eleven", "companion_hedgehog",
+                "companion_tc_font", "companion_lifecycle")
+        for name, symbols in v2.V2_VARIANT_SYMBOLS.items():
+            counts = {k: 0 for k in keys}
+            if v2.DIAG_SYMBOL in symbols:
+                counts["amusant"] = 80
+            if v2.IR_SYMBOL in symbols:
+                counts.update(amusant_ir=30, rmt=12)
+            if "CONFIG_AMUSANT_TOOLS" in symbols:
+                counts.update(amusant_store=12, amusant_tools=9)
+            if "CONFIG_AMUSANT_IR_PRESETS" in symbols:
+                counts["amusant_presets"] = 2
+            if "CONFIG_AMUSANT_IR_RAW_DUMP" in symbols:
+                counts["amusant_ir_dump"] = 4
+            if "CONFIG_AMUSANT_IR_MUSE" in symbols:
+                counts["amusant_muse"] = 14
+            if v2.COMPANION_SYMBOL in symbols:
+                counts.update({k: 3 for k in ("companion_eleven", "companion_hedgehog", "companion_tc_font", "companion_lifecycle")})
+            diag, ir = v2.DIAG_SYMBOL in symbols, v2.IR_SYMBOL in symbols
+            muse = name in v2.MUSE_VARIANTS
+            tts = name in v2.COMPANION_VARIANTS
+            if self.SYM in symbols:
+                good = dict(counts, amusant_ir_ext_rx=5)
+                self.assertEqual(v2.link_problems(name, good, diag, ir, muse, tts), [], name)
+                self.assertTrue(v2.link_problems(name, dict(good, amusant_ir_ext_rx=0), diag, ir, muse, tts), name)
+            else:
+                self.assertEqual(v2.link_problems(name, dict(counts, amusant_ir_ext_rx=0), diag, ir, muse, tts), [], name)
+                self.assertTrue(v2.link_problems(name, dict(counts, amusant_ir_ext_rx=1), diag, ir, muse, tts), name)
+        self.assertGreaterEqual(v2.REPORT_SCHEMA, 9)
+    def test_symbol_pattern_matches_the_gate_functions_only(self):
+        nm = ("1 T amusant_ir_ext_rx_open\n2 T amusant_ir_ext_rx_close\n3 T amusant_ir_ext_rx_is_open\n4 T amusant_ir_ext_learn_begin\n"
+              "5 T amusant_ir_esp_ext_levels\n6 T amusant_ir_learn_begin\n7 T amusant_ir_send\n8 T amusant_ir_esp_submit\n")
+        self.assertEqual(v2.symbol_counts(nm)["amusant_ir_ext_rx"], 5)
+    def test_off_build_links_no_external_receiver_code(self):
+        """Compiles the sources that carry the gate with it off and on: off has no symbol, no string and no pin call."""
+        cc = shutil.which("gcc") or shutil.which("cc") or shutil.which("clang")
+        nm = shutil.which("nm")
+        if not cc or not nm:
+            self.skipTest("NOT RUN: needs a host C compiler and nm on PATH")
+        inc = self.comp / "include"
+        with tempfile.TemporaryDirectory() as tmp:
+            for tag, defs in (("off", []), ("on", ["-DCONFIG_AMUSANT_IR_EXT_RX=1"])):
+                syms, data = "", b""
+                for name in ("amusant_ir.c", "amusant_broker.c", "amusant_tools.c", "amusant_ir_ext_rx.c"):
+                    out = Path(tmp) / f"{tag}_{name}.o"
+                    r = subprocess.run([cc, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror", *defs, f"-I{inc}", "-c",
+                                        str(self.comp / name), "-o", str(out)], capture_output=True, text=True)
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    syms += subprocess.run([nm, str(out)], capture_output=True, text=True, check=True).stdout
+                    data += out.read_bytes()
+                count = v2.symbol_counts(syms)["amusant_ir_ext_rx"]
+                if tag == "off":
+                    # amusant_ir_ext_rx.c is not in the off image (CMake), so its object is excluded from the count
+                    off_syms = "".join(subprocess.run([nm, str(Path(tmp) / f"off_{n}.o")], capture_output=True, text=True, check=True).stdout
+                                       for n in ("amusant_ir.c", "amusant_broker.c", "amusant_tools.c"))
+                    self.assertEqual(v2.symbol_counts(off_syms)["amusant_ir_ext_rx"], 0)
+                    self.assertNotIn(b"Learn (ext)", data)
+                    self.assertNotIn(b"ext receiver", data)
+                else:
+                    self.assertGreater(count, 0)
+                    self.assertIn(b"Learn (ext)", data)
+    def test_pins_are_fixed_distinct_constants(self):
+        hdr = self.src("include/amusant_grove_pins.h")
+        self.assertRegex(hdr, r"#define AMUSANT_GROVE_G9_GPIO 9\b")
+        self.assertRegex(hdr, r"#define AMUSANT_GROVE_G10_GPIO 10\b")
+        self.assertIn("AMUSANT_GROVE_PINS_DISTINCT(AMUSANT_GROVE_G9_GPIO, AMUSANT_GROVE_G10_GPIO);", hdr)
+        rx = self.src("include/amusant_ir_ext_rx.h")
+        self.assertRegex(rx, r"#define AMUSANT_IR_EXT_RX_GPIO AMUSANT_GROVE_G10_GPIO\b")
+        cc = shutil.which("gcc") or shutil.which("cc") or shutil.which("clang")
+        if not cc:
+            self.skipTest("NOT RUN: needs a host C compiler on PATH")
+        inc = self.comp / "include"
+        with tempfile.TemporaryDirectory() as tmp:
+            for pins, ok in (("9, 10", True), ("10, 10", False), ("9, 9", False)):
+                tu = Path(tmp) / "pins.c"
+                tu.write_text(f'#include "amusant_grove_pins.h"\nAMUSANT_GROVE_PINS_DISTINCT({pins});\nint main(void) {{ return 0; }}\n', encoding="utf-8")
+                r = subprocess.run([cc, "-std=c11", f"-I{inc}", "-c", str(tu), "-o", str(Path(tmp) / "pins.o")], capture_output=True, text=True)
+                self.assertEqual(r.returncode == 0, ok, f"{pins}: {r.stderr}")
+    def ext_region(self) -> str:
+        esp = self.src("amusant_ir_esp.c")
+        start = esp.index("/* ---- external receiver on GPIO10")
+        return esp[start:esp.index("static void port_rx_close(void *ctx)")]
+    def test_gpio10_is_only_an_input_and_g9_is_never_named(self):
+        """Never an output: no direction, level, output signal or config call in any code of the gate; no mention of G9."""
+        region = self.ext_region()
+        code = re.sub(r"/\*.*?\*/", "", region, flags=re.S)
+        for banned in ("gpio_set_direction", "gpio_set_level", "gpio_output_enable", "gpio_config", "GPIO_MODE_OUTPUT",
+                       "GPIO_MODE_INPUT_OUTPUT", "esp_rom_gpio_connect_out_signal", "gpio_matrix_out", "gpio_set_pull_mode",
+                       "gpio_pullup_en", "gpio_pulldown_en", "gpio_hold", "invert_out", "rmt_new_tx_channel", "GPIO9", "G9",
+                       "AMUSANT_GROVE_G9", "AMUSANT_IR_TX_GPIO", "AMUSANT_IR_RX_GPIO"):
+            self.assertNotIn(banned, code, banned)
+        calls = set(re.findall(r"\b(gpio_\w+|rmt_\w+|esp_rom_gpio_\w+)\(", code))
+        self.assertEqual(calls, {"rmt_new_rx_channel", "rmt_rx_register_event_callbacks", "rmt_enable", "gpio_get_level",
+                                 "rmt_disable", "rmt_del_channel", "gpio_reset_pin", "gpio_pullup_dis"})
+        release = c_function_body(self.src("amusant_ir_esp.c"), "static void ext_pin_release(")
+        self.assertLess(release.index("gpio_reset_pin("), release.index("gpio_pullup_dis("))   # no pull is left behind
+        for name in ("amusant_ir_ext_rx.c", "include/amusant_ir_ext_rx.h"):
+            text = re.sub(r"/\*.*?\*/", "", self.src(name), flags=re.S)
+            for banned in ("G9", "GPIO9", "AMUSANT_GROVE_G9", "gpio_", "rmt_", "output", "OUTPUT"):
+                self.assertNotIn(banned, text, f"{name}: {banned}")
+        # the rest of the binding has no output-side GPIO call either (the TX pin is the RMT driver's, and the pins of the
+        # built-in path are unchanged)
+        esp = self.src("amusant_ir_esp.c")
+        for banned in ("gpio_set_direction", "gpio_set_level", "gpio_output_enable", "esp_rom_gpio_connect_out_signal"):
+            self.assertNotIn(banned, esp, banned)
+        # the pin layer is the only caller of the receiver channel on GPIO10, and nothing else names the constant
+        for path in self.comp.glob("*.c"):
+            if path.name not in ("amusant_ir_esp.c", "amusant_ir_ext_rx.c"):
+                self.assertNotIn("AMUSANT_IR_EXT_RX_GPIO", path.read_text(encoding="utf-8"), path.name)
+    def test_rx_hooks_run_only_inside_the_gate_and_the_pin_layer(self):
+        esp = self.src("amusant_ir_esp.c")
+        self.assertEqual(esp.count("amusant_ir_ext_rx_open("), 1)
+        self.assertEqual(esp.count("amusant_ir_ext_rx_close("), 1)   # port_rx_close only: every exit path goes through it
+        self.assertIn("amusant_ir_ext_rx_close(&s_ext, &k_ext_port);", c_function_body(esp, "static void port_rx_close(void *ctx)"))
+        self.assertGreaterEqual(esp.count("#if CONFIG_AMUSANT_IR_EXT_RX\n"), 5)
+        stripped, depth = [], 0
+        for line in esp.splitlines():
+            s = line.strip()
+            if depth == 0 and s == "#if CONFIG_AMUSANT_IR_EXT_RX":
+                depth = 1
+            elif depth:
+                depth += s.startswith(("#if", "#ifdef", "#ifndef")) - s.startswith("#endif")
+            else:
+                stripped.append(line)
+        stripped = "\n".join(stripped)
+        self.assertEqual(depth, 0)
+        self.assertNotIn("ext_rx", stripped.lower().replace("config_amusant_ir_ext_rx", ""))
+        self.assertNotIn("s_ext", stripped)
+        self.assertNotIn("k_ext_port", stripped)
+    def test_external_learn_claims_no_rail(self):
+        ir = self.src("amusant_ir.c")
+        body = c_function_body(ir, "amusant_status_t amusant_ir_ext_learn_begin(")
+        for banned in ("rail_claim", "rail_release", "HAVE_RAIL", "RAIL_5V", "amusant_board_", "rx_open(", "dump"):
+            self.assertNotIn(banned, body, banned)
+        for needed in ("EXT_LEARN_LEASES", "audio_excl_begin", "rx_open_ext", "rx_arm"):
+            self.assertIn(needed, body)
+        leases = re.search(r"#define EXT_LEARN_LEASES \((.+?)\)", ir).group(1)
+        self.assertEqual(sorted(re.findall(r"AMUSANT_LEASE_\w+", leases)), ["AMUSANT_LEASE_AUDIO_EXCL", "AMUSANT_LEASE_IR_RX"])
+        # the long frame is reported as unsupported, not learned
+        self.assertIn("AMUSANT_UNSUPPORTED", c_function_body(ir, "amusant_status_t amusant_ir_learn_poll("))
+    def test_no_remote_party_reaches_the_external_learn(self):
+        broker = self.src("amusant_broker.c")
+        self.assertIn("r->kind != AMUSANT_ACT_IR_SEND || !b->policy.remote_enabled", broker)   # Muse: sends only
+        self.assertNotIn("AMUSANT_ACT_IR_LEARN_EXT", c_function_body(broker, "static amusant_status_t source_allowed("))
+        for name in ("amusant_muse.c", "amusant_muse_esp.c", "amusant_muse_json.c", "amusant_store.c", "amusant_store_esp.c",
+                     "amusant_ir_presets.c", "amusant_ir_long.c"):
+            path = self.comp / name
+            if path.exists():
+                text = path.read_text(encoding="utf-8")
+                for bad in ("LEARN_EXT", "EXT_RX", "ext_learn"):
+                    self.assertNotIn(bad, text, name)
+        tools = self.src("amusant_tools.c")
+        self.assertIn("req.source = AMUSANT_SRC_LOCAL_UI;", c_function_body(tools, "static void start_learn_ext("))
+    def test_bench_argument_is_wired_only_bench_source(self):
+        console = self.src("amusant_ir_console.c")
+        body = c_function_body(console, "bool amusant_ir_bench_console(")
+        self.assertIn('!strcmp(arg, "learn ext")', body)
+        self.assertLess(body.index("amusant_diag_wired_source("), body.index('"learn ext"'))   # the wired check comes first
+        self.assertIn("req.source = AMUSANT_SRC_BENCH;", c_function_body(console, "static void submit("))
+        self.assertIn("#if CONFIG_AMUSANT_IR_EXT_RX\n    } else if (!strcmp(arg, \"learn ext\"))", console)
+    def test_summary_names_the_source(self):
+        console = self.src("amusant_ir_console.c")
+        self.assertIn('".rx summary source=ext status=%s', console)
+        self.assertIn('".rx summary source=builtin status=%s', console)
+        self.assertIn("if (res->ext) {", c_function_body(console, "void amusant_ir_bench_rx_summary("))
+        ext = c_function_body(console, "static void rx_summary_ext(")
+        self.assertIn("char b[352];", ext)                 # one bounded line
+        for bad in ("fingerprint", "->frame", ".address", ".command"):
+            self.assertNotIn(bad, ext)
+    def test_screen_text_has_the_30_cm_guidance_and_fits(self):
+        tools = self.src("amusant_tools.c")
+        self.assertIn('"30 cm or more"', tools)
+        self.assertIn('item(v, "Learn (ext)", "Learn", A_LEARN_EXT, 0);', tools)
+        self.assertLessEqual(len("Learn (ext)"), 13 - 2)   # AMUSANT_TOOLS_LINE_MAX minus the cursor
+        for text in ("Aim remote at", "ext receiver,", "30 cm or more", "away. 1 key.", "Long frame", "Not supported"):
+            self.assertLessEqual(len(text), 13, text)
+class ExtTxGateTests(unittest.TestCase):
+    """External IR emitters on Grove G9 (docs/v2/ir-ext-tx.md, requirements 4.9 to 4.13, design 8.4, 8.5, 8.9 to 8.11):
+    CONFIG_AMUSANT_IR_EXT_TX is default off, depends on the rail switch, BetaRail only, owns GPIO9 only (output only),
+    never names GPIO10, samples vout5_mv during sends, and adds the wired-only sendcap step only when both Grove gates are on."""
+    SYM = "CONFIG_AMUSANT_IR_EXT_TX"
+    RX_SYM = "CONFIG_AMUSANT_IR_EXT_RX"
+    comp = ROOT / "components" / "amusant"
+    def src(self, name: str) -> str:
+        return (self.comp / name).read_text(encoding="utf-8").replace("\r\n", "\n")
+    def good_cfg(self, name: str) -> dict:
+        on = {k: "y" for k in v2.V2_VARIANT_SYMBOLS[name]}
+        ok = {k: "n" for k in v2.IR_ON_MUST_BE_OFF if k not in on} if name in v2.IR_VARIANTS else {}
+        needs = {k: (v or "n") for k, v in v2.COMPANION_REQUIRED.items()} if v2.COMPANION_SYMBOL in on else {}
+        return base_cfg(**on, **ok, **needs)
+    def test_gate_is_only_in_the_rail_overlay(self):
+        rail = "CONFIG_AMUSANT_IR_RAIL_ALLOWED"
+        self.assertEqual(v2.variants_with(self.SYM), ("BetaRail",))
+        self.assertEqual(v2.variants_with(self.SYM), v2.variants_with(rail))
+        for name, spec in MANIFEST["variants"].items():
+            if name != "BetaRail":
+                for rel in spec["extra_defaults"]:
+                    cfg = v2.parse_sdkconfig((ROOT / rel).read_text(encoding="utf-8"))
+                    self.assertNotEqual(cfg.get(self.SYM), "y", f"{name}: {rel}")
+        self.assertNotIn(self.SYM, v2.V2_VARIANT_SYMBOLS["Beta"])
+        self.assertIn(self.SYM, v2.V2_VARIANT_SYMBOLS["BetaRail"])
+        for path in (ROOT / "config").glob("sdkconfig.*"):
+            text = path.read_text(encoding="utf-8")
+            self.assertEqual(f"{self.SYM}=y" in text, path.name == "sdkconfig.muse-amusant-v2-rail", path.name)
+    def test_kconfig_default_off_and_depends_on_the_rail(self):
+        text = self.src("Kconfig")
+        block = text[text.index("    config AMUSANT_IR_EXT_TX"):]
+        block = block[:block.index("\n    config ", 10)]
+        self.assertIn("default n", block)
+        self.assertEqual(re.findall(r"(?m)^\s+depends on (.+)$", block), ["AMUSANT_IR_RAIL_ALLOWED"])
+        self.assertNotRegex(block, r"(?i)\bpin\s+choice|int\s+\"|config AMUSANT_IR_EXT_TX_GPIO")
+    def test_check_config_rejects_the_gate_outside_its_variant_and_without_the_rail(self):
+        for name in v2.V2_VARIANT_SYMBOLS:
+            good = self.good_cfg(name)
+            self.assertEqual(v2.check_config(good, name), [], name)
+            if name in v2.variants_with(self.SYM):
+                self.assertTrue(v2.check_config({k: v for k, v in good.items() if k != self.SYM}, name), name)
+            else:
+                self.assertTrue(v2.check_config(dict(good, **{self.SYM: "y"}), name), f"{name} accepts the external emitters")
+            problems = v2.check_config(dict(good, **{self.SYM: "y", "CONFIG_AMUSANT_IR_RAIL_ALLOWED": "n"}), name)
+            self.assertTrue(any("needs CONFIG_AMUSANT_IR_RAIL_ALLOWED=y" in p for p in problems), f"{name}: {problems}")
+    def test_cmake_lists_the_sources_only_under_their_gates(self):
+        text = (self.comp / "CMakeLists.txt").read_text(encoding="utf-8").replace("\r\n", "\n")
+        self.assertEqual(text.count("amusant_ir_ext_tx.c"), 1)
+        self.assertEqual(text.count("amusant_ir_ext_tx_esp.c"), 1)
+        self.assertEqual(text.count("amusant_ir_sendcap.c"), 1)
+        self.assertRegex(
+            text,
+            r'if\(CONFIG_AMUSANT_IR_EXT_TX\)\s+list\(APPEND amusant_srcs "amusant_ir_ext_tx\.c" "amusant_ir_ext_tx_esp\.c"\)\s+'
+            r'if\(CONFIG_AMUSANT_IR_EXT_RX\)\s+list\(APPEND amusant_srcs "amusant_ir_sendcap\.c"\)(?:[ \t]*#[^\n]*)?\s+endif\(\)\s+endif\(\)',
+        )
+    def test_link_rules(self):
+        keys = ("amusant", "wamr", "hid", "amusant_ir", "rmt", "amusant_store", "amusant_tools", "amusant_muse",
+                "amusant_presets", "amusant_ir_dump", "amusant_ir_ext_rx", "amusant_ir_ext_tx",
+                "companion_eleven", "companion_hedgehog", "companion_tc_font", "companion_lifecycle")
+        for name, symbols in v2.V2_VARIANT_SYMBOLS.items():
+            counts = {k: 0 for k in keys}
+            if v2.DIAG_SYMBOL in symbols:
+                counts["amusant"] = 80
+            if v2.IR_SYMBOL in symbols:
+                counts.update(amusant_ir=30, rmt=12)
+            if "CONFIG_AMUSANT_TOOLS" in symbols:
+                counts.update(amusant_store=12, amusant_tools=9)
+            if "CONFIG_AMUSANT_IR_PRESETS" in symbols:
+                counts["amusant_presets"] = 2
+            if "CONFIG_AMUSANT_IR_RAW_DUMP" in symbols:
+                counts["amusant_ir_dump"] = 4
+            if "CONFIG_AMUSANT_IR_EXT_RX" in symbols:
+                counts["amusant_ir_ext_rx"] = 5
+            if "CONFIG_AMUSANT_IR_MUSE" in symbols:
+                counts["amusant_muse"] = 14
+            if v2.COMPANION_SYMBOL in symbols:
+                counts.update({k: 3 for k in ("companion_eleven", "companion_hedgehog", "companion_tc_font", "companion_lifecycle")})
+            diag, ir = v2.DIAG_SYMBOL in symbols, v2.IR_SYMBOL in symbols
+            muse = name in v2.MUSE_VARIANTS
+            tts = name in v2.COMPANION_VARIANTS
+            if self.SYM in symbols:
+                good = dict(counts, amusant_ir_ext_tx=6)
+                self.assertEqual(v2.link_problems(name, good, diag, ir, muse, tts), [], name)
+                self.assertTrue(v2.link_problems(name, dict(good, amusant_ir_ext_tx=0), diag, ir, muse, tts), name)
+            else:
+                self.assertEqual(v2.link_problems(name, dict(counts, amusant_ir_ext_tx=0), diag, ir, muse, tts), [], name)
+                self.assertTrue(v2.link_problems(name, dict(counts, amusant_ir_ext_tx=1), diag, ir, muse, tts), name)
+        self.assertGreaterEqual(v2.REPORT_SCHEMA, 10)
+    def test_symbol_pattern_matches_the_gate_functions_only(self):
+        nm = ("1 T amusant_ir_ext_tx_boot\n2 T amusant_tx_sampler_begin\n3 T amusant_tx_report_format\n"
+              "4 T amusant_sendcap_compare\n5 T amusant_ir_sendcap\n6 T amusant_board_vout5_sample\n"
+              "7 T amusant_ir_ext_rx_open\n8 T amusant_ir_send\n")
+        self.assertEqual(v2.symbol_counts(nm)["amusant_ir_ext_tx"], 6)
+        self.assertEqual(v2.symbol_counts(nm)["amusant_ir_ext_rx"], 1)
+    def test_off_build_links_no_external_emitter_code(self):
+        cc = shutil.which("gcc") or shutil.which("cc") or shutil.which("clang")
+        nm = shutil.which("nm")
+        if not cc or not nm:
+            self.skipTest("NOT RUN: needs a host C compiler and nm on PATH")
+        inc = self.comp / "include"
+        with tempfile.TemporaryDirectory() as tmp:
+            for tag, defs in (("off", []), ("on", ["-DCONFIG_AMUSANT_IR_EXT_TX=1", "-DCONFIG_AMUSANT_IR_EXT_RX=1"])):
+                syms, data = "", b""
+                for name in ("amusant_ir.c", "amusant_broker.c", "amusant_store.c", "amusant_ir_ext_tx.c", "amusant_ir_sendcap.c"):
+                    out = Path(tmp) / f"{tag}_{name}.o"
+                    r = subprocess.run([cc, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror", *defs, f"-I{inc}", "-c",
+                                        str(self.comp / name), "-o", str(out)], capture_output=True, text=True)
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    syms += subprocess.run([nm, str(out)], capture_output=True, text=True, check=True).stdout
+                    if tag == "off" and name in ("amusant_ir.c", "amusant_broker.c", "amusant_store.c"):
+                        data += out.read_bytes()
+                if tag == "off":
+                    off_syms = "".join(subprocess.run([nm, str(Path(tmp) / f"off_{n}.o")], capture_output=True, text=True, check=True).stdout
+                                       for n in ("amusant_ir.c", "amusant_broker.c", "amusant_store.c"))
+                    self.assertEqual(v2.symbol_counts(off_syms)["amusant_ir_ext_tx"], 0)
+                    self.assertNotIn(b"sendcap", data)
+                else:
+                    self.assertGreater(v2.symbol_counts(syms)["amusant_ir_ext_tx"], 0)
+    def test_gpio9_is_fixed_output_only_and_g10_is_never_named(self):
+        tx_hdr = self.src("include/amusant_ir_ext_tx.h")
+        self.assertRegex(tx_hdr, r"#define AMUSANT_IR_EXT_TX_GPIO AMUSANT_GROVE_G9_GPIO\b")
+        for name in ("amusant_ir_ext_tx.c", "include/amusant_ir_ext_tx.h", "amusant_ir_ext_tx_esp.c", "include/amusant_ir_ext_tx_esp.h"):
+            code = re.sub(r"/\*.*?\*/", "", self.src(name), flags=re.S)
+            for banned in ("G10", "GPIO10", "AMUSANT_GROVE_G10", "rmt_new_rx_channel", "GPIO_MODE_INPUT",
+                           "GPIO_MODE_INPUT_OUTPUT", "gpio_input_enable", "gpio_set_direction"):
+                self.assertNotIn(banned, code, f"{name}: {banned}")
+        for path in self.comp.glob("*.c"):
+            if path.name not in ("amusant_ir_ext_tx.c", "amusant_ir_ext_tx_esp.c"):
+                self.assertNotIn("AMUSANT_IR_EXT_TX_GPIO", path.read_text(encoding="utf-8"), path.name)
+    def test_sendcap_is_wired_only_and_bench_only(self):
+        console = self.src("amusant_ir_console.c")
+        body = c_function_body(console, "bool amusant_ir_bench_console(")
+        self.assertIn("#if AMUSANT_IR_SENDCAP", body)
+        self.assertLess(body.index("amusant_diag_wired_source("), body.index("submit_sendcap("))
+        self.assertIn("req.source = AMUSANT_SRC_BENCH;", c_function_body(console, "static void submit_sendcap("))
+        broker = self.src("amusant_broker.c")
+        self.assertIn("r->kind == AMUSANT_ACT_IR_SENDCAP && r->source != AMUSANT_SRC_BENCH", broker)
+        for name in ("amusant_muse.c", "amusant_muse_esp.c", "amusant_muse_json.c", "amusant_tools.c", "amusant_tools_menu.c"):
+            text = (self.comp / name).read_text(encoding="utf-8")
+            for bad in ("SENDCAP", "sendcap", "EXT_TX"):
+                self.assertNotIn(bad, text, name)
+    def test_doc_has_wiring_and_bench_procedure(self):
+        doc = ROOT / "docs" / "v2" / "ir-ext-tx.md"
+        if not doc.exists():
+            self.skipTest("docs/v2/ir-ext-tx.md not written")
+        text = doc.read_text(encoding="utf-8")
+        for needle in ("G9", "G10", "EXT_5V", "BetaRail-extio1", ">amusant.ir sendcap", "4600", "20 ms", "4.13", "NOT RUN"):
+            self.assertIn(needle, text, needle)
+class PinOwnershipDocTests(unittest.TestCase):
+    """docs/v2/ir-ext-rx.md carries the wiring table and the warnings of the spec."""
+    doc = (ROOT / "docs" / "v2" / "ir-ext-rx.md")
+    def test_wiring_and_warnings(self):
+        if not self.doc.exists():
+            self.skipTest("docs/v2/ir-ext-rx.md not written")
+        text = self.doc.read_text(encoding="utf-8")
+        for needle in ("Hat2 pin 13", "3V3_L2", "G10", "3.3 V", "Grove 5 V", "30 cm", "bundled 4-pin", "BetaRail-extrx1",
+                       ">amusant.ir learn ext", "NOT RUN"):
+            self.assertIn(needle, text, needle)
 if __name__ == "__main__":
     unittest.main()

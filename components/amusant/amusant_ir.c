@@ -8,6 +8,12 @@
 
 #define LEARN_LEASES (AMUSANT_LEASE_IR_RX | AMUSANT_LEASE_RAIL_5V | AMUSANT_LEASE_AUDIO_EXCL)
 #define SEND_LEASES (AMUSANT_LEASE_IR_TX | AMUSANT_LEASE_RAIL_5V)
+#if CONFIG_AMUSANT_IR_EXT_RX
+#define EXT_LEARN_LEASES (AMUSANT_LEASE_IR_RX | AMUSANT_LEASE_AUDIO_EXCL) /* no RAIL_5V: the module is fed from 3V3_L2 */
+#endif
+#if AMUSANT_IR_SENDCAP
+#define SENDCAP_LEASES (SEND_LEASES | AMUSANT_LEASE_IR_RX | AMUSANT_LEASE_AUDIO_EXCL) /* the send's leases plus the external receiver's */
+#endif
 
 void amusant_ir_init(amusant_ir_t *ir, const amusant_ir_port_t *port, amusant_lease_mgr_t *leases,
                      amusant_ir_policy_t policy)
@@ -80,6 +86,9 @@ static void cleanup(amusant_ir_t *ir)
     }
     ir->cancel = false;
     ir->dump = false;
+#if CONFIG_AMUSANT_IR_EXT_RX
+    ir->ext = false;
+#endif
     ir->state = AMUSANT_IR_OFF;
 }
 
@@ -122,6 +131,9 @@ static amusant_status_t admit(amusant_ir_t *ir, uint32_t lease_mask)
     ir->state = AMUSANT_IR_ACQUIRING;
     ir->cancel = false;
     ir->dump = false;
+#if CONFIG_AMUSANT_IR_EXT_RX
+    ir->ext = false;
+#endif
     return AMUSANT_OK;
 }
 
@@ -142,9 +154,15 @@ static void learn_summary(amusant_ir_t *ir, const amusant_ir_learn_result_t *res
 /* A learn that failed while acquiring (after admit): released, then summarized like any other learn. */
 static amusant_status_t learn_fail(amusant_ir_t *ir, amusant_status_t st)
 {
+#if CONFIG_AMUSANT_IR_EXT_RX
+    const bool ext = ir->ext; /* cleanup clears it */
+#endif
     cleanup(ir);
     amusant_ir_learn_result_t res;
     memset(&res, 0, sizeof(res));
+#if CONFIG_AMUSANT_IR_EXT_RX
+    res.ext = ext;
+#endif
     res.status = st;
     res.last_reject = AMUSANT_NEC_OK;
     learn_summary(ir, &res);
@@ -187,12 +205,53 @@ amusant_status_t amusant_ir_learn_begin(amusant_ir_t *ir, uint32_t timeout_ms)
     return AMUSANT_PENDING;
 }
 
+#if CONFIG_AMUSANT_IR_EXT_RX
+/* The external receiver's learn start (amusant_ir.h). It never claims the rail: no rail_claim call, no HAVE_RAIL, no
+ * RAIL_5V lease. It keeps the amplifier exclusion. The hardware it opens is the receiver pin only (rx_open_ext). */
+amusant_status_t amusant_ir_ext_learn_begin(amusant_ir_t *ir, uint32_t timeout_ms)
+{
+    if (timeout_ms < AMUSANT_IR_LEARN_TIMEOUT_MIN_MS || timeout_ms > AMUSANT_IR_LEARN_TIMEOUT_MAX_MS) {
+        return AMUSANT_INVALID;
+    }
+    if (!ir->port.rx_open_ext) {
+        return AMUSANT_UNSUPPORTED; /* this image has no external receiver port: refused before any admission */
+    }
+    amusant_status_t st = admit(ir, EXT_LEARN_LEASES);
+    if (st != AMUSANT_OK) {
+        return st;
+    }
+    ir->ext = true;
+    ir->rejected = 0;
+    ir->last_reject = AMUSANT_NEC_OK;
+    st = ir->port.audio_excl_begin(ir->port.ctx, &ir->audio_epoch); /* the vendor note for the amplifier stays in force (4.15) */
+    if (st != AMUSANT_OK) {
+        return learn_fail(ir, st);
+    }
+    ir->have |= AMUSANT_IR_HAVE_AUDIO;
+    st = ir->port.rx_open_ext(ir->port.ctx);
+    if (st != AMUSANT_OK) {
+        return learn_fail(ir, st);
+    }
+    ir->have |= AMUSANT_IR_HAVE_RX;
+    st = ir->port.rx_arm(ir->port.ctx);
+    if (st != AMUSANT_OK) {
+        return learn_fail(ir, st);
+    }
+    ir->deadline_ms = ir->port.now_ms(ir->port.ctx) + timeout_ms;
+    ir->state = AMUSANT_IR_RX_LEARN;
+    return AMUSANT_PENDING;
+}
+#endif
+
 static amusant_status_t learn_end(amusant_ir_t *ir, amusant_ir_learn_result_t *out, amusant_status_t st,
                                   const amusant_nec_frame_t *frame)
 {
     out->status = st;
     out->rejected = ir->rejected;
     out->last_reject = ir->last_reject;
+#if CONFIG_AMUSANT_IR_EXT_RX
+    out->ext = ir->ext;
+#endif
     if (st == AMUSANT_OK && frame) {
         out->frame = *frame;
         ir->stats.learn_ok++;
@@ -250,6 +309,45 @@ amusant_status_t amusant_ir_dump_begin(amusant_ir_t *ir, uint32_t duration_ms)
     ir->state = AMUSANT_IR_RX_LEARN;
     return AMUSANT_PENDING;
 }
+
+#if AMUSANT_IR_EXT_DUMP
+/* Capture-only raw dump on the external receiver (G10, task 24 go/no-go, design 11.7). No EXT_5V claim or RAIL_5V lease;
+ * keeps speaker-amp exclusion (requirement 4.15); reuses dump_poll/dump_end and AMUSANT_IR_DUMP_RX_WORDS (512 symbols). */
+amusant_status_t amusant_ir_ext_dump_begin(amusant_ir_t *ir, uint32_t duration_ms)
+{
+    if (duration_ms < AMUSANT_IR_DUMP_MIN_MS || duration_ms > AMUSANT_IR_DUMP_MAX_MS) {
+        return AMUSANT_INVALID;
+    }
+    if (!ir->dump_port.rx_open_ext_dump || !ir->dump_port.dump_stash || !ir->dump_port.dump_emit) {
+        return AMUSANT_UNSUPPORTED;
+    }
+    amusant_status_t st = admit(ir, EXT_LEARN_LEASES);
+    if (st != AMUSANT_OK) {
+        return st;
+    }
+    ir->ext = true;
+    ir->dump_captures = ir->dump_dropped = 0;
+    st = ir->port.audio_excl_begin(ir->port.ctx, &ir->audio_epoch);
+    if (st != AMUSANT_OK) {
+        return fail(ir, st);
+    }
+    ir->have |= AMUSANT_IR_HAVE_AUDIO;
+    st = ir->dump_port.rx_open_ext_dump(ir->port.ctx);
+    if (st != AMUSANT_OK) {
+        return fail(ir, st);
+    }
+    ir->have |= AMUSANT_IR_HAVE_RX;
+    st = ir->port.rx_arm(ir->port.ctx);
+    if (st != AMUSANT_OK) {
+        return fail(ir, st);
+    }
+    ir->dump_start_ms = ir->port.now_ms(ir->port.ctx);
+    ir->deadline_ms = ir->dump_start_ms + duration_ms;
+    ir->dump = true;
+    ir->state = AMUSANT_IR_RX_LEARN;
+    return AMUSANT_PENDING;
+}
+#endif
 
 /* Ends a dump: everything is released first, then the result (the reply prints the end line after the release). */
 static amusant_status_t dump_end(amusant_ir_t *ir, amusant_ir_learn_result_t *out, amusant_status_t st,
@@ -362,6 +460,14 @@ amusant_status_t amusant_ir_learn_poll(amusant_ir_t *ir, amusant_ir_learn_result
     if (ir->port.rx_diag) {
         ir->port.rx_diag(ir->port.ctx, words, n, r);
     }
+#if CONFIG_AMUSANT_IR_EXT_RX
+    /* A long frame (an A/C-style state frame) is not learnable here (task 24): say so at once instead of waiting for
+     * the deadline. Short or glitch-led captures are ordinary rejects. */
+    if (ir->ext && r == AMUSANT_NEC_BAD_LENGTH && pairs > AMUSANT_NEC_FRAME_PAIRS &&
+        pulses[0].mark_us >= AMUSANT_IR_EXT_LONG_HEADER_MIN_US) {
+        return learn_end(ir, out, AMUSANT_UNSUPPORTED, NULL);
+    }
+#endif
     if (ir->rejected >= AMUSANT_IR_LEARN_MAX_CAPTURES) {
         return learn_end(ir, out, AMUSANT_INVALID, NULL);
     }
@@ -380,6 +486,116 @@ void amusant_ir_cancel(amusant_ir_t *ir)
         ir->cancel = true;
     }
 }
+
+#if AMUSANT_IR_SENDCAP
+/* The send-and-capture step (amusant_ir.h). Admission and hardware order: leases, amplifier exclusion, the external receiver
+ * opened and armed (before anything is sent), the rail, the TX channel, the send; then TX close and rail release, then the wait
+ * for the capture, the comparison, and the common cleanup (receiver, audio, leases). */
+amusant_status_t amusant_ir_sendcap(amusant_ir_t *ir, const amusant_nec_frame_t *frame, bool sampling, amusant_sendcap_result_t *out)
+{
+    amusant_sendcap_result_t scratch;
+    if (!out) {
+        out = &scratch;
+    }
+    memset(out, 0, sizeof(*out));
+    out->mismatch = AMUSANT_SENDCAP_NO_CAPTURE;
+    if (!ir->port.rx_open_cap || !ir->port.rx_collect) {
+        return AMUSANT_UNSUPPORTED; /* before any admission */
+    }
+    const bool is_long = frame && amusant_frame_is_long_ref(frame);
+    uint32_t words[AMUSANT_IR_TX_MAX_WORDS];
+    int n = 0;
+    if (is_long) {
+        if (!ir->port.tx_send_long || !ir->port.tx_long_known || !ir->port.tx_long_known(ir->port.ctx, frame->address)) {
+            return AMUSANT_UNSUPPORTED;
+        }
+    } else {
+        if (!frame || !amusant_nec_frame_valid(frame)) {
+            return AMUSANT_INVALID;
+        }
+        n = amusant_nec_build_tx(frame, 0, words, AMUSANT_IR_TX_MAX_WORDS);
+        if (n <= 0) {
+            return AMUSANT_INVALID;
+        }
+    }
+    amusant_status_t st = admit(ir, SENDCAP_LEASES);
+    if (st != AMUSANT_OK) {
+        return st;
+    }
+    st = ir->port.audio_excl_begin(ir->port.ctx, &ir->audio_epoch);
+    if (st != AMUSANT_OK) {
+        ir->stats.send_failed++;
+        return fail(ir, st);
+    }
+    ir->have |= AMUSANT_IR_HAVE_AUDIO;
+    st = ir->port.rx_open_cap(ir->port.ctx); /* the receiver first: it listens before the first mark */
+    if (st != AMUSANT_OK) {
+        ir->stats.send_failed++;
+        return fail(ir, st);
+    }
+    ir->have |= AMUSANT_IR_HAVE_RX;
+    st = ir->port.rx_arm(ir->port.ctx);
+    if (st != AMUSANT_OK) {
+        ir->stats.send_failed++;
+        return fail(ir, st);
+    }
+    if (ir->port.tx_sampling && !sampling) {
+        ir->port.tx_sampling(ir->port.ctx, false);
+    }
+    st = ir->port.rail_claim(ir->port.ctx);
+    if (st != AMUSANT_OK) {
+        ir->stats.send_failed++;
+        st = fail(ir, st);
+        goto sampling_back;
+    }
+    ir->have |= AMUSANT_IR_HAVE_RAIL;
+    st = ir->port.tx_open(ir->port.ctx);
+    if (st != AMUSANT_OK) {
+        ir->stats.send_failed++;
+        st = fail(ir, st);
+        goto sampling_back;
+    }
+    ir->have |= AMUSANT_IR_HAVE_TX;
+    ir->state = AMUSANT_IR_TX_SEND;
+    st = is_long ? ir->port.tx_send_long(ir->port.ctx, frame->address, AMUSANT_IR_TX_LONG_TIMEOUT_MS)
+                 : ir->port.tx_send(ir->port.ctx, words, (size_t)n, AMUSANT_IR_TX_TIMEOUT_MS);
+    if (st == AMUSANT_OK) {
+        st = AMUSANT_SENT;
+        ir->stats.sent++;
+    } else {
+        st = (st == AMUSANT_TIMEOUT) ? AMUSANT_TIMEOUT : AMUSANT_IO_ERROR;
+        ir->stats.send_failed++;
+    }
+    /* The transmission is over: close it and release the rail now, so that the wait for the capture below keeps the rail on
+     * for no longer than a plain send (and the sampler's last gap ends at the release). The common cleanup retries a release
+     * that failed. */
+    ir->state = AMUSANT_IR_CLEANUP;
+    if (ir->have & AMUSANT_IR_HAVE_TX) {
+        ir->have &= ~(uint32_t)AMUSANT_IR_HAVE_TX;
+        ir->port.tx_close(ir->port.ctx);
+    }
+    if (ir->have & AMUSANT_IR_HAVE_RAIL) {
+        if (ir->port.rail_release(ir->port.ctx) == AMUSANT_OK) {
+            ir->have &= ~(uint32_t)AMUSANT_IR_HAVE_RAIL;
+        }
+    }
+    if (st == AMUSANT_SENT) {
+        const uint32_t *cw = NULL;
+        size_t cn = 0;
+        if (ir->port.rx_collect(ir->port.ctx, AMUSANT_IR_SENDCAP_COLLECT_MS, &cw, &cn) != AMUSANT_OK) {
+            cw = NULL;
+            cn = 0;
+        }
+        amusant_sendcap_compare(cw, cn, ir->policy.rx_mark_level, frame, out); /* before rx_close: the words die with the channel */
+    }
+    cleanup(ir);
+sampling_back:
+    if (ir->port.tx_sampling && !sampling) {
+        ir->port.tx_sampling(ir->port.ctx, true);
+    }
+    return st;
+}
+#endif
 
 amusant_status_t amusant_ir_send(amusant_ir_t *ir, const amusant_nec_frame_t *frame, unsigned repeats)
 {

@@ -101,9 +101,11 @@ class CompanionManifestTests(unittest.TestCase):
         self.assertEqual(rail["extra_defaults"][:-1], beta["extra_defaults"])
         self.assertEqual(rail["extra_defaults"][-1], "config/sdkconfig.muse-amusant-v2-rail")
         rcfg = v2.parse_sdkconfig((ROOT / "config" / "sdkconfig.muse-amusant-v2-rail").read_text(encoding="utf-8"))
-        # the rail switch plus what only a rail image can use: transmit presets (docs/v2/ir-tx-presets.md) and the raw dump
+        # the rail switch plus what only a rail image can use: transmit presets (docs/v2/ir-tx-presets.md), the raw dump,
+        # the external receiver (docs/v2/ir-ext-rx.md) and the external emitters (docs/v2/ir-ext-tx.md)
         self.assertEqual(dict(rcfg), {"CONFIG_AMUSANT_IR_RAIL_ALLOWED": "y", "CONFIG_AMUSANT_IR_PRESETS": "y",
-                                      "CONFIG_AMUSANT_IR_RAW_DUMP": "y"})
+                                      "CONFIG_AMUSANT_IR_RAW_DUMP": "y", "CONFIG_AMUSANT_IR_EXT_RX": "y",
+                                      "CONFIG_AMUSANT_IR_EXT_TX": "y"})
         # BetaRail differs from Beta only by the symbols this overlay turns on
         self.assertEqual(set(v2.V2_VARIANT_SYMBOLS["BetaRail"]) - set(v2.V2_VARIANT_SYMBOLS["Beta"]), set(rcfg))
 

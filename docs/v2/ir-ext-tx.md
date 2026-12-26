@@ -1,0 +1,122 @@
+# External IR emitters on Grove G9 (task 21)
+
+Status: firmware in `feat/v2-ir-ext-tx` (`BetaRail`, local images `BetaRail-extio1`, `BetaRail-extio2`, `BetaRail-extio3`). **Partial bench run (2026-12-26):** 1- and 2-emitter actuation tested (see "Bench results" below); task 21 stays **NOT CLOSED** because `4.13(b)` (needs external receiver + multimeter) and `4.13(d)` (PMIC `5VOUT` ADC too slow; needs multimeter fallback) are not yet complete. Spec: requirements 4.9 to 4.13, `design.md` sections 8.4, 8.5, 8.9 to 8.11, task 21.
+
+## What it is
+Passive external IR emitter modules (CIRCUS Pi IR transmitter, icshop SKU 368112100007, 3.3–5 V, 3 mm LED, 36° beam; owner-reported) let the StickS3 stay in one place while each emitter sits in front of its appliance's IR window (TV and A/C). Every send (NEC record, built-in preset / long frame, authorized Muse `ir.send`) drives the built-in LED (GPIO46) and Grove yellow (G9) from **one** RMT TX transmission via GPIO matrix fan-out (option A).
+
+## The gate
+- `CONFIG_AMUSANT_IR_EXT_TX`: default `n`, `depends on AMUSANT_IR_RAIL_ALLOWED`, enabled only in `config/sdkconfig.muse-amusant-v2-rail`, so `BetaRail` only. No new variant (`AGENTS.md` invariants 4 and 11 unchanged).
+- `scripts/v2/v2_tools.py check-config` rejects it in every other variant and anywhere without `CONFIG_AMUSANT_IR_RAIL_ALLOWED=y`.
+- Link report (schema 10) counts `amusant_ir_ext_tx` symbols (`amusant_ir_ext_tx_*`, `amusant_tx_sampler_*`, `amusant_tx_report_*`, `amusant_tx_gap_*`, `amusant_sendcap_*`, `amusant_ir_sendcap`, `amusant_ir_esp_tx_*`, `amusant_ir_bench_tx_*`, `amusant_board_vout5_*`) and requires zero when off.
+- Off: no code is linked, no `sendcap` string is in the image, and GPIO9 is never touched.
+
+## Wiring
+| StickS3 Grove (HY2.0-4P) | Wire color (owner-verified on Seeed cable) | Connects to |
+|---|---|---|
+| 5V (`EXT_5V`) | Red | `V` on each emitter module |
+| GND | Black | `G` on each emitter module |
+| G9 (GPIO9, fixed) | White | `S1` on each emitter module (yellow on CIRCUS Pi emitter cable; cross-connect via Dupont leads) |
+| G10 (GPIO10, fixed) | Yellow | **Not connected to emitters** (insulate). Reserved for external receiver (task 23, `docs/v2/ir-ext-rx.md`) |
+
+*(Note: wire colors can vary across cables; always trace from the StickS3 `PORT.A` pinout and the module PCB silkscreen rather than color alone.)*
+
+- Check Grove cable continuity before applying power.
+- Do not power external emitters from another supply; `EXT_5V` powers them only while a send (or built-in-receiver learn) holds the rail claim (ADR-6).
+- An active Grove hub (e.g., PbHUB) cannot carry a 38 kHz RMT signal; use passive wiring (breadboard/WAGO/passive hub/Dupont splitters).
+
+## Pin ownership and states (design 8.11)
+`AMUSANT_GROVE_G9_GPIO` (9) and `AMUSANT_GROVE_G10_GPIO` (10) are fixed constants in `amusant_grove_pins.h`, checked distinct by `_Static_assert`. This gate owns **G9 only**, output only, and never names G10.
+
+| TX gate (G9) | RX gate (G10) | Boot | Send (rail claimed) | Built-in learn (rail claimed) | External learn (no rail) | Idle / error paths |
+|---|---|---|---|---|---|---|
+| off | off | G9 untouched, G10 untouched | G9 untouched, G10 untouched | G9 untouched, G10 untouched | N/A | G9 untouched, G10 untouched |
+| on | off | G9 output-low, G10 untouched | G9 RMT TX, G10 untouched | G9 output-low, G10 untouched | N/A | G9 output-low, G10 untouched |
+| off | on | G9 untouched, G10 unconfigured | G9 untouched, G10 unconfigured | G9 untouched, G10 unconfigured | G9 untouched, G10 RMT RX input | G9 untouched, G10 unconfigured |
+| on | on | G9 output-low, G10 unconfigured | G9 RMT TX, G10 unconfigured (except `sendcap`: G10 armed before send) | G9 output-low, G10 unconfigured | G9 output-low, G10 RMT RX input | G9 output-low, G10 unconfigured |
+
+- **Boot (`ESP_SYSTEM_INIT_FN`, `SECONDARY`, `BIT(0)`, 300):** G9 driven output-low (latch low, `SIG_GPIO_OUT_IDX`, then `GPIO_MODE_OUTPUT` with pulls off). A boot failure marks the gate failed and does not abort boot; every subsequent send fails closed (`io_error`) before transmitting.
+- **Claim:** G9 driven output-low again whenever `EXT_5V` claim succeeds (including built-in learn, which powers the modules).
+- **TX open (option A):** after `rmt_new_tx_channel` on GPIO46, reads back `cfg.sig_out` via `gpio_get_io_config(46, &cfg)`. Must be in `81..84` (`RMT_SIG_OUT0_IDX..RMT_SIG_OUT3_IDX`); otherwise fails closed before transmitting. Then calls `esp_rom_gpio_connect_out_signal(9, sig, false, false)`.
+- **TX close / error / cancel / timeout / preemption:** disconnects G9 back to `SIG_GPIO_OUT_IDX` and drives it output-low **before** disabling/deleting the RMT channel and releasing the rail. A failed rail release keeps the claim (ADR-6) with G9 low.
+
+## Send-time `vout5_mv` sampler (requirement 4.13(d))
+- Reads PMIC register pair `0x26` (`5VOUT`, read-only, under the board lock, lock wait ≤5 ms via `amusant_board_vout5_sample`).
+- Runs from immediately after `EXT_5V` claim succeeds, during settle and TX wait (10 ms slices), and stops **just before** `amusant_board_rail_release()`.
+- Reports one bounded wired-only line after every measured send (from any source; never in Muse replies or BLE/Link):
+  `@amusant.ir.tx sample samples=<N> vout5_min_mv=<M> first=<F> max=<X> last=<L> gap_max_us=<G> where=<on_first|between|last_off> failed_reads=<F> result=PASS|FAIL:<reasons>`
+- `first`, `max`, and `last` are diagnostic-only (do not change the pass rule) to distinguish a stale pre-boost ADC read at rail-on from an actual mid-send droop.
+- Pass rule: `samples > 0`, `gap_max_us <= 20000` (20 ms, covering rail-on→first, consecutive samples, last→rail-off), and `vout5_min_mv >= 4600` (4.6 V). A gap >20 ms or a count of 0 is a **failed measurement**, never a silent pass.
+
+## Send-and-capture bench command (requirement 4.13(b))
+Compiled only when both `CONFIG_AMUSANT_IR_EXT_TX` and `CONFIG_AMUSANT_IR_EXT_RX` are on (`BetaRail`). Wired console only, `AMUSANT_SRC_BENCH` only (no menu, no Muse, no rules):
+
+```text
+>amusant.ir sendcap <id> [nosample]
+```
+
+- `<id>` is a stored record (`ir<N>`) or `bench`. Optional `nosample` turns off the `vout5` sampler for that transaction only (so the run can check whether I2C reads disturb the captured envelope).
+- One IR transaction in two phases: arm external RX on G10 first (400-symbol buffer, `AUDIO_EXCL` kept, no rail for RX), run normal send (rail claim, dual output on GPIO46 + G9, TX close, rail release), then wait up to 300 ms for capture completion and compare:
+  - NEC: decoded address and command equal; prints 16-bit tags only (never address/command).
+  - AC344: all 43 bytes equal, LSB first.
+  - Timings: every mark and space within `max(20%, 150 us)` of nominal (NEC 9000/4500, 560, 560/1690; AC344 3300/1700, 400, 500/1250).
+- Prints `PASS` or `FAIL` with the first mismatch (`no_capture`, `bad_level`, `length`, `decode`, `address`, `command`, `byte`, `timing`, `unsupported`) and the first 8 raw pairs.
+
+## Bench procedure for requirement 4.13 (owner, NOT RUN)
+Record each part (a)–(d) as `PASS`, `FAIL`, `NOT RUN`, or `NOT MET` in `docs/v2/gate-g1.md` or its successor. All four must pass to close task 21. Owner runs flash commands after a fresh verified backup (`AGENTS.md` invariant 7). Image: `BetaRail-extio1`.
+
+1. **4.13(a) Actuation:** Cover the built-in LED. With each external emitter alone fixed in front of its appliance (StickS3 not aimed at it), actuate the TV (NEC) and A/C (AC344) from both the device menu and an authorized Muse `ir.send`.
+2. **4.13(b) Waveform equivalence:** Place the external receiver (task 23) ≥30 cm in front of one uncovered emitter at a time (built-in LED, emitter A, emitter B; others covered). Run `>amusant.ir sendcap <id>` at least 3 times each for NEC and AC344. Repeat once with `nosample`. Record all verdicts and timing ranges. (Carrier frequency/duty and same-send synchrony across paths remain **UNVERIFIED**.)
+3. **4.13(c) Missing (b):** If (b) cannot run, record requirement 4.13 as **NOT MET** (do not pass on (a) and (d) alone).
+4. **4.13(d) Rail load:** Run ≥10 sends including ≥3 AC344 long frames from menu and Muse. Verify every `@amusant.ir.tx sample` line has `samples > 0`, `gap_max_us <= 20000`, `vout5_min_mv >= 4600`, and no `reset:brownout` in `>amusant.diag`. Record module count and measured drop/current. Fallback if sampling cannot run: multimeter min-hold on Grove 5 V pin against GND (record meter model and response time; same 4.6 V limit).
+
+## Bench results (2026-12-26, `BetaRail-extio2` / `BetaRail-extio3`)
+Raw logs are git-ignored under `.cache/v2/evidence/session/`; only redacted metrics appear below (no UUIDs, no remote address/command hex, no network or device identifiers).
+
+- **Boot check (`extio2-status-20261226-154300.raw.log`, `BetaRail-extio2`):** `t=56s`, `reset:"poweron"`, `app.len=3411968`, `wifi=up ws=up raw=up ble=off`, `rail_allowed:true`, `rail_claims:0`, `rail_fault:false`, `@amusant.ir.tx last samples=none`.
+- **1-emitter test (`exttx-1mod-20261226-161034.raw.log`, `BetaRail-extio2`):** passive 6-port Grove hub + Dupont cross-wiring (`G9` white → `S1` yellow). Owner-reported TV toggled at ~5–6 m (built-in LED ~2.5 m). 11 measured sends (2 long `samples=51`, 9 short `samples=12–13`), all `failed_reads=0`, `gap_max_us=12,026–12,332 us`, `vout5_min_mv=910–918` (`FAIL:vmin`), continuous `ws=up`, no brownout/reset (`t=1707s`→`1797s`).
+- **2-emitter attempt (`exttx-2mod-20261226-191227.raw.log`):** 1 line (`### closed`, 32 B) because USB slipped while moving the laptop; excluded (no serial data).
+- **2-emitter test (`extio3-2mod-20261226-192539.raw.log`, `BetaRail-extio3`, commit `02b387a`, `muse-gadget.bin` SHA-256 `8e8f797feaad3f13ae8423d6b11e23cfc5fb27795dce7aa47c36cb9a1c71d3b9`):** two emitters attached simultaneously (one aimed at TV, one at A/C). Continuous `ws=up`, `ble=off`, `int=75K/58K min=68K`, no brownout/reset (`t=117s`→`302s`), all `failed_reads=0`, all `result=FAIL:vmin`:
+
+| # | Time (s) | Source / target | Owner result | `samples` | `first` | `max` | `last` | `vmin` | `gap_max_us` |
+|---:|---:|---|---|---:|---:|---:|---:|---:|---:|
+| 1 | `17.498` | Menu TV (NEC) | Missed (aim) | 12 | 940 | 940 | 940 | 940 | 12,173 |
+| 2 | `25.519` | Menu TV (NEC) | ON OK | 12 | 940 | 940 | 940 | 940 | 12,119 |
+| 3 | `40.569` | Menu TV (NEC) | OFF OK | 12 | 908 | 908 | 904 | 904 | 12,162 |
+| 4 | `58.089` | Menu A/C (AC344) | ON OK | 51 | 932 | 932 | 930 | 930 | 12,183 |
+| 5 | `70.293` | Menu A/C (AC344) | OFF OK | 51 | 934 | 934 | 932 | 932 | 12,165 |
+| 6 | `165.047` | Muse `ir.send` TV (NEC) | ON OK | 12 | 916 | 916 | 916 | 916 | 14,311 |
+| 7 | `178.667` | Muse `ir.send` TV (NEC) | OFF OK | 12 | 946 | **5102** | **5102** | 946 | 12,581 |
+
+**Key finding (VERIFIED):** on send #7 (12 samples, ~130 ms), `vout5_mv` jumped from stale pre-boost `946 mV` to **`5102 mV`** and stayed at `5102 mV` through `last`. On sends #1–#6 (including 516 ms AC344 frames), register `0x26` stayed on its pre-boost value (~904–940 mV). Thus:
+- `EXT_5V` genuinely reaches ~5.10 V under 2 external emitters + built-in LED with no brownout.
+- The `FAIL:vmin` verdicts are caused by the **PMIC `5VOUT` ADC updating slower than a 130–520 ms IR send** (only 1 of 7 sends caught a post-boost conversion), not a rail droop.
+- Consequently, polling `0x26` alone cannot guarantee catching a brief mid-send droop.
+
+**`sendcap` bench results (2026-12-26, `BetaRail-extio3`, External Emitter A ≥ 30 cm):**
+- `sendcap-ir7-20261226-201159.raw.log`: `sendcap ir7` returned `not_found` because `submit_sendcap` overrides the record resolver with `bench_resolve` (serves `"bench"` only; known bug to fix if stored-record `sendcap` is needed).
+- `sendcap-bench-20261226-201352.raw.log` (NEC RAM frame `tag=867f`, external emitter A aimed at external receiver ≥ 30 cm, no raw address/command logged):
+
+| Run | Command | Verdict | Details (`tol = max(20%, 150 us)`) |
+|---:|---|---|---|
+| 1 | `sendcap bench` | `FAIL` (`length`) | `got 2 pairs` (`9133:2167,644:0` — repeat code from preceding `learn ext` press) |
+| 2 | `sendcap bench` | **`PASS`** | `34/34`, `tag_sent=867f tag_cap=867f`, `hdr=9054/4444`, `mark=[584..656]`, `zero=[476..524]`, `one=[1624..1653]`, `worst=+96us@30`, `fails=0` |
+| 3 | `sendcap bench` | **`PASS`** | `34/34`, `tag_sent=867f tag_cap=867f`, `hdr=9054/4444`, `mark=[584..656]`, `zero=[474..524]`, `one=[1625..1653]`, `worst=+96us@30`, `fails=0` |
+| 4 | `sendcap bench nosample` | **`PASS`** | `34/34`, `tag_sent=867f tag_cap=867f`, `hdr=9069/4429`, `mark=[532..657]`, `zero=[474..598]`, `one=[1606..1653]`, `worst=+97us@1`, `fails=0`, `sampling=off result=NOT MEASURED` |
+
+The `nosample` control matches the sampled runs (`worst=+97 us` vs `+96 us`), confirming the I2C `vout5` sampler does not distort the captured NEC envelope.
+
+**Requirement 4.13 status (2026-12-26):**
+- **4.13(a) Actuation:** **IN PROGRESS** — Menu TV/A/C and Muse `ir.send` TV succeeded with 2 emitters attached; still open: Muse `ir.send` for AC344 and per-emitter isolation check.
+- **4.13(b) Waveform equivalence:** **IN PROGRESS** — External Emitter A NEC **PASS** (2 sampled + 1 `nosample` control, `worst=+96..97 us`, `fails=0`). Still open: built-in LED and Emitter B NEC, plus AC344 `sendcap` (requires fixing `submit_sendcap` store resolver or a long-frame bench path).
+- **4.13(c) Missing (b):** **NOT MET** (pending full (b) completion).
+- **4.13(d) Rail load:** **NOT MET** (21 sampled sends + 1 `nosample` across 1-, 2-emitter, and `sendcap` runs had `failed_reads=0`, `gap_max_us <= 14,311 us`, and zero brownout/reset, but PMIC `0x26` ADC refreshes too slowly to verify ≥4.6 V on every send; multimeter min-hold fallback still pending).
+
+**Note:** `rmt_tx_wait_all_done(588): flush timeout` log lines during sends are expected cosmetic output from the 10 ms `wait_slice` polling loop.
+
+## Open items (NOT RUN / OPEN)
+- Per-emitter isolation check + Muse `ir.send` AC344 actuation (finish 4.13(a)).
+- Remaining `4.13(b)` matrix: built-in LED and Emitter B NEC, plus AC344 `sendcap` (also fix `submit_sendcap` overriding the store resolver with `bench_resolve`).
+- Rail-load verification (`4.13(d)`) — PMIC `5VOUT` ADC proven slower than a 130–520 ms send; multimeter min-hold fallback needed to prove ≥4.6 V across full load (including 3-emitter test if desired).
+- Same-send synchrony between GPIO46 and G9 is **UNVERIFIED** (single demodulating receiver sees one path per send).
+- Carrier frequency, duty cycle, and module LED current are unmeasured.

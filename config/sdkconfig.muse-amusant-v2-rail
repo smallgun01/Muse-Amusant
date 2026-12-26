@@ -8,3 +8,9 @@ CONFIG_AMUSANT_IR_RAIL_ALLOWED=y
 CONFIG_AMUSANT_IR_PRESETS=y
 # Raw IR timing dump (docs/v2/ir-raw-dump.md): wired bench word for capturing full remote frames; BetaRail only (needs the rail).
 CONFIG_AMUSANT_IR_RAW_DUMP=y
+# External IR receiver module on Hat2 3V3_L2 and Grove G10 (docs/v2/ir-ext-rx.md, task 23): an extra learn source with a clean
+# demodulated signal; BetaRail only (it depends on the rail switch). It owns GPIO10 only and never touches GPIO9.
+CONFIG_AMUSANT_IR_EXT_RX=y
+# External IR emitter modules on Grove G9 (docs/v2/ir-ext-tx.md, task 21): every send also drives G9, with a send-time vout5 sampler
+# and the send-and-capture bench step; BetaRail only (it depends on the rail switch). It owns GPIO9 only and never touches GPIO10.
+CONFIG_AMUSANT_IR_EXT_TX=y

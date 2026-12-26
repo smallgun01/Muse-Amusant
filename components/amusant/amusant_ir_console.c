@@ -106,9 +106,51 @@ static void put_pmic(char *buf, size_t cap, size_t *len, const char *name, const
 
 #define RX_SUMMARY_MAX 1024u /* one bounded line: counts, levels, pad bits and raw PMIC bytes only */
 
+#if CONFIG_AMUSANT_IR_EXT_RX
+/* The external receiver's summary: one short bounded line. The built-in receiver's rail, PMIC and GPIO42 fields do not
+ * apply (no EXT_5V is claimed). Counts, reasons and two GPIO10 levels only; never a decoded value. */
+static void rx_summary_ext(const struct amusant_ir_learn_result *res)
+{
+    amusant_ir_esp_rx_info_t in;
+    amusant_ir_esp_rx_info(&in);
+    int g10_open, g10_close;
+    amusant_ir_esp_ext_levels(&g10_open, &g10_close);
+    amusant_board_state_t bs;
+    amusant_board_state(&bs); /* the board's own EXT_5V counters, read-only, no PMIC access */
+    char b[352];
+    size_t cap = sizeof(b) - 1, len = 0;
+    b[0] = '\0';
+    unsigned captures = (unsigned)s_rx_rejects + (res->status == AMUSANT_OK || res->status == AMUSANT_UNSUPPORTED ? 1u : 0u);
+    put(b, cap, &len, "@" AMUSANT_IR_WORD ".rx summary source=ext status=%s captures=%u rejects=%u reasons=[",
+        amusant_status_name(res->status), captures, (unsigned)s_rx_rejects);
+    bool first = true;
+    for (int r = 0; r < (int)AMUSANT_NEC_RESULT_COUNT_; r++) {
+        if (s_rx_reason[r]) {
+            put(b, cap, &len, "%s%s:%u", first ? "" : ",", amusant_nec_result_name((amusant_nec_result_t)r), (unsigned)s_rx_reason[r]);
+            first = false;
+        }
+    }
+    /* rail_held: EXT_5V claims the board still holds after the learn (0 expected: an external learn takes none) */
+    put(b, cap, &len, "] g10_open=%d g10_close=%d toggles=%u rmt_syms=%u rail_held=%u rail_fault=%d", g10_open, g10_close,
+        (unsigned)in.pin_toggles, (unsigned)in.rmt_syms, (unsigned)bs.rail_claims, bs.rail_fault ? 1 : 0);
+    b[len] = '\n';
+    b[len + 1] = '\0';
+    fputs(b, stdout);
+    fflush(stdout);
+    memset((void *)s_rx_reason, 0, sizeof(s_rx_reason));
+    s_rx_rejects = 0;
+}
+#endif
+
 void amusant_ir_bench_rx_summary(void *ctx, const struct amusant_ir_learn_result *res)
 {
     (void)ctx;
+#if CONFIG_AMUSANT_IR_EXT_RX
+    if (res->ext) {
+        rx_summary_ext(res);
+        return;
+    }
+#endif
     amusant_ir_esp_rx_info_t in;
     amusant_ir_esp_rx_info(&in);
     /* PSRAM: the worker's stack is small and the internal heap is the scarce one */
@@ -120,7 +162,11 @@ void amusant_ir_bench_rx_summary(void *ctx, const struct amusant_ir_learn_result
     cap -= 1; /* room for the newline */
     amusant_status_t status = res->status;
     unsigned captures = (unsigned)s_rx_rejects + (status == AMUSANT_OK ? 1u : 0u);
+#if CONFIG_AMUSANT_IR_EXT_RX
+    put(b, cap, &len, "@" AMUSANT_IR_WORD ".rx summary source=builtin status=%s captures=%u rejects=%u reasons=[",
+#else
     put(b, cap, &len, "@" AMUSANT_IR_WORD ".rx summary status=%s captures=%u rejects=%u reasons=[",
+#endif
         amusant_status_name(status), captures, (unsigned)s_rx_rejects);
     bool first = true;
     for (int r = 0; r < (int)AMUSANT_NEC_RESULT_COUNT_; r++) {
@@ -158,6 +204,43 @@ void amusant_ir_bench_rx_summary(void *ctx, const struct amusant_ir_learn_result
     s_rx_rejects = 0;
 }
 
+#if CONFIG_AMUSANT_IR_EXT_TX
+/* One bounded wired line per measured send, from any source, printed after the rail release call (amusant_ir_esp.c). Counts,
+ * millivolts and microseconds only; never part of a Muse reply. */
+void amusant_ir_bench_tx_report(const amusant_tx_report_t *rep)
+{
+    char b[208];
+    int n = amusant_tx_report_format(rep, b, sizeof(b) - 1);
+    if (n < 0) {
+        return;
+    }
+    printf("@" AMUSANT_IR_WORD ".tx sample %s\n", b);
+    fflush(stdout);
+}
+#endif
+
+#if AMUSANT_IR_SENDCAP
+/* The send-and-capture result, printed after everything was released (design 8.10). Two bounded lines: the verdict with the first
+ * mismatch and the timing summary, then the first pairs of the capture. A NEC address or command is never printed, only the
+ * 16-bit tags of the frame sent and the frame decoded. */
+static void sendcap_reply(const amusant_reply_t *r)
+{
+    if (r->status != AMUSANT_SENT) {
+        printf("@" AMUSANT_IR_WORD " sendcap %s appliance=unknown\n", amusant_status_name(r->status));
+        return;
+    }
+    char *buf = heap_caps_malloc(512, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); /* the worker's stack is small */
+    char small[96];
+    char *b = buf ? buf : small;
+    unsigned cap = buf ? 512u : (unsigned)sizeof(small);
+    amusant_sendcap_format(&r->sendcap, b, cap);
+    printf("@" AMUSANT_IR_WORD " sendcap sent appliance=unknown %s %s\n", r->sendcap.pass ? "PASS" : "FAIL", b);
+    amusant_sendcap_format_raw(&r->sendcap, b, cap);
+    printf("@" AMUSANT_IR_WORD " sendcap raw %s\n", b);
+    heap_caps_free(buf);
+}
+#endif
+
 #if CONFIG_AMUSANT_IR_RAW_DUMP
 /* The end of a raw dump, printed after everything was released. A refused or failed start prints its status; the end
  * line follows for a session that ended or was cut short (reason from the status when the service never set it). */
@@ -182,26 +265,47 @@ static void dump_reply(const amusant_reply_t *r)
 static void on_reply(void *ctx, const amusant_reply_t *r)
 {
     (void)ctx;
+#if AMUSANT_IR_SENDCAP
+    if (r->kind == AMUSANT_ACT_IR_SENDCAP) {
+        sendcap_reply(r);
+        fflush(stdout);
+        return;
+    }
+#endif
 #if CONFIG_AMUSANT_IR_RAW_DUMP
-    if (r->kind == AMUSANT_ACT_IR_DUMP) {
+    if (r->kind == AMUSANT_ACT_IR_DUMP
+#if AMUSANT_IR_EXT_DUMP
+        || r->kind == AMUSANT_ACT_IR_DUMP_EXT
+#endif
+    ) {
         dump_reply(r);
         fflush(stdout);
         return;
     }
 #endif
-    if (r->kind == AMUSANT_ACT_IR_LEARN) {
+#if CONFIG_AMUSANT_IR_EXT_RX
+    const bool ext = r->kind == AMUSANT_ACT_IR_LEARN_EXT;
+#define EXT_TAG (ext ? " source=ext" : "")
+#else
+#define EXT_TAG ""
+#endif
+    if (r->kind == AMUSANT_ACT_IR_LEARN
+#if CONFIG_AMUSANT_IR_EXT_RX
+        || ext
+#endif
+    ) {
         /* the per-learn summary comes from the IR service (amusant_ir_bench_rx_summary), for every source */
         if (r->status == AMUSANT_OK) {
             portENTER_CRITICAL(&s_mux);
             s_frame = r->frame;
             s_have_frame = true;
             portEXIT_CRITICAL(&s_mux);
-            printf("@" AMUSANT_IR_WORD " learn ok tag=%04x variant=%s rejected=%u (RAM only; not saved)\n",
+            printf("@" AMUSANT_IR_WORD " learn ok tag=%04x variant=%s rejected=%u%s (RAM only; not saved)\n",
                    amusant_nec_fingerprint(&r->frame),
-                   r->frame.variant == AMUSANT_NEC_EXTENDED ? "extended" : "standard", (unsigned)r->rejected);
+                   r->frame.variant == AMUSANT_NEC_EXTENDED ? "extended" : "standard", (unsigned)r->rejected, EXT_TAG);
         } else {
-            printf("@" AMUSANT_IR_WORD " learn %s rejected=%u last=%s\n", amusant_status_name(r->status),
-                   (unsigned)r->rejected, amusant_nec_result_name(r->last_reject));
+            printf("@" AMUSANT_IR_WORD " learn %s rejected=%u last=%s%s\n", amusant_status_name(r->status),
+                   (unsigned)r->rejected, amusant_nec_result_name(r->last_reject), EXT_TAG);
         }
     } else {
         printf("@" AMUSANT_IR_WORD " send %s appliance=unknown\n", amusant_status_name(r->status));
@@ -225,6 +329,15 @@ static void print_status(void)
            (unsigned)s.ir.learn_ok, (unsigned)s.ir.learn_failed, (unsigned)s.ir.sent, (unsigned)s.ir.send_failed,
            (unsigned)s.ir.rejected_captures, (unsigned)s.broker.accepted, (unsigned)s.broker.rejected,
            (unsigned)s.broker.rate_limited, s_have_frame ? "true" : "false", amusant_nec_result_name(s.ir.last_reject));
+#if CONFIG_AMUSANT_IR_EXT_TX
+    {
+        amusant_tx_report_t t;
+        char tb[208];
+        amusant_ir_esp_tx_last(&t); /* the last measured send of this boot; "samples=none" before the first */
+        amusant_tx_report_format(&t, tb, sizeof(tb) - 1);
+        printf("@" AMUSANT_IR_WORD ".tx last %s\n", tb);
+    }
+#endif
 #if CONFIG_AMUSANT_IR_STORE
     /* The store's counters only: no label, address or command. */
     amusant_store_esp_status_t ss;
@@ -247,7 +360,11 @@ static void submit(amusant_action_t kind)
     req.kind = kind;
     req.expires_ms = amusant_ir_esp_now_ms() + BENCH_EXPIRY_MS;
     req.done = on_reply;
-    if (kind == AMUSANT_ACT_IR_LEARN) {
+    if (kind == AMUSANT_ACT_IR_LEARN
+#if CONFIG_AMUSANT_IR_EXT_RX
+        || kind == AMUSANT_ACT_IR_LEARN_EXT
+#endif
+    ) {
         memset((void *)s_rx_reason, 0, sizeof(s_rx_reason));
         s_rx_rejects = 0;
         req.arg.learn.timeout_ms = BENCH_LEARN_MS;
@@ -257,6 +374,12 @@ static void submit(amusant_action_t kind)
     }
     amusant_status_t st = amusant_ir_esp_submit(&req);
     if (st == AMUSANT_PENDING) {
+#if CONFIG_AMUSANT_IR_EXT_RX
+        if (kind == AMUSANT_ACT_IR_LEARN_EXT) {
+            s_learn_id = req.id;
+            printf("@" AMUSANT_IR_WORD " learn ext pending (remote 30 cm or more from the receiver, press once; >" AMUSANT_IR_WORD " cancel)\n");
+        } else
+#endif
         if (kind == AMUSANT_ACT_IR_LEARN) {
             s_learn_id = req.id;
             printf("@" AMUSANT_IR_WORD " learn pending (point the remote, press once; >" AMUSANT_IR_WORD " cancel)\n");
@@ -264,13 +387,18 @@ static void submit(amusant_action_t kind)
             printf("@" AMUSANT_IR_WORD " send pending\n");
         }
     } else {
-        printf("@" AMUSANT_IR_WORD " %s %s\n", kind == AMUSANT_ACT_IR_LEARN ? "learn" : "send", amusant_status_name(st));
+#if CONFIG_AMUSANT_IR_EXT_RX
+        const char *what = kind == AMUSANT_ACT_IR_LEARN_EXT ? "learn ext" : kind == AMUSANT_ACT_IR_LEARN ? "learn" : "send";
+#else
+        const char *what = kind == AMUSANT_ACT_IR_LEARN ? "learn" : "send";
+#endif
+        printf("@" AMUSANT_IR_WORD " %s %s\n", what, amusant_status_name(st));
     }
 }
 
 #if CONFIG_AMUSANT_IR_RAW_DUMP
-/* ">amusant.ir dump <seconds>": 5..60, digits only. The service itself re-checks the range. */
-static void submit_dump(const char *arg)
+/* ">amusant.ir dump [ext] <seconds>": 5..60, digits only. The service itself re-checks the range. */
+static void submit_dump(const char *arg, bool ext)
 {
     unsigned secs = 0;
     size_t digits = 0;
@@ -278,23 +406,73 @@ static void submit_dump(const char *arg)
         secs = secs * 10u + (unsigned)(arg[digits] - '0');
     }
     if (digits == 0 || arg[digits] != '\0' || secs * 1000u < AMUSANT_IR_DUMP_MIN_MS || secs * 1000u > AMUSANT_IR_DUMP_MAX_MS) {
-        printf("@" AMUSANT_IR_WORD " error usage: dump <5..60>\n");
+        printf("@" AMUSANT_IR_WORD " error usage: %s <5..60>\n", ext ? "dump ext" : "dump");
         return;
     }
     amusant_request_t req;
     memset(&req, 0, sizeof(req));
     req.id = s_next_id++;
     req.source = AMUSANT_SRC_BENCH;
+#if AMUSANT_IR_EXT_DUMP
+    req.kind = ext ? AMUSANT_ACT_IR_DUMP_EXT : AMUSANT_ACT_IR_DUMP;
+#else
+    (void)ext;
     req.kind = AMUSANT_ACT_IR_DUMP;
+#endif
     req.expires_ms = amusant_ir_esp_now_ms() + BENCH_EXPIRY_MS;
     req.done = on_reply;
     req.arg.learn.timeout_ms = secs * 1000u;
     amusant_status_t st = amusant_ir_esp_submit(&req);
     if (st == AMUSANT_PENDING) {
         s_learn_id = req.id; /* ">amusant.ir cancel" ends the dump */
-        printf("@" AMUSANT_IR_WORD " dump pending seconds=%u (point the remote, press keys; >" AMUSANT_IR_WORD " cancel)\n", secs);
+        printf("@" AMUSANT_IR_WORD " %s pending seconds=%u (%s; >" AMUSANT_IR_WORD " cancel)\n",
+               ext ? "dump ext" : "dump", secs,
+               ext ? "remote 30 cm or more from ext receiver, press keys" : "point the remote, press keys");
     } else {
-        printf("@" AMUSANT_IR_WORD " dump %s\n", amusant_status_name(st));
+        printf("@" AMUSANT_IR_WORD " %s %s\n", ext ? "dump ext" : "dump", amusant_status_name(st));
+    }
+}
+#endif
+
+#if AMUSANT_IR_SENDCAP
+/* ">amusant.ir sendcap <id> [nosample]": the record id of a stored record ("ir<N>") or "bench". The id is checked here
+ * for shape and again by the broker; the source is always the bench, and the broker admits this action for no other source. */
+static void submit_sendcap(const char *arg)
+{
+    char id[AMUSANT_RECORD_ID_MAX + 1];
+    size_t n = 0;
+    while (arg[n] && arg[n] != ' ' && n < AMUSANT_RECORD_ID_MAX) {
+        id[n] = arg[n];
+        n++;
+    }
+    id[n] = '\0';
+    const char *rest = arg + n;
+    bool no_sample = false;
+    if (*rest == ' ' && !strcmp(rest + 1, "nosample")) {
+        no_sample = true;
+        rest += 1 + sizeof("nosample") - 1;
+    }
+    if (n == 0 || *rest != '\0' || !amusant_record_id_valid(id)) {
+        printf("@" AMUSANT_IR_WORD " error usage: sendcap <record id> [nosample]\n");
+        return;
+    }
+    amusant_ir_esp_set_records((amusant_record_port_t){bench_resolve, NULL});
+    amusant_request_t req;
+    memset(&req, 0, sizeof(req));
+    req.id = s_next_id++;
+    req.source = AMUSANT_SRC_BENCH;
+    req.kind = AMUSANT_ACT_IR_SENDCAP;
+    req.expires_ms = amusant_ir_esp_now_ms() + BENCH_EXPIRY_MS;
+    req.done = on_reply;
+    strcpy(req.arg.send.record_id, id);
+    req.arg.send.repeats = 0;
+    req.arg.send.no_sample = no_sample;
+    amusant_status_t st = amusant_ir_esp_submit(&req);
+    if (st == AMUSANT_PENDING) {
+        printf("@" AMUSANT_IR_WORD " sendcap pending (external receiver 30 cm or more in front of the emitter under test%s)\n",
+               no_sample ? ", sampler off" : "");
+    } else {
+        printf("@" AMUSANT_IR_WORD " sendcap %s\n", amusant_status_name(st));
     }
 }
 #endif
@@ -315,16 +493,36 @@ bool amusant_ir_bench_console(const char *line, bool not_wireless)
         print_status();
     } else if (!strcmp(arg, "learn")) {
         submit(AMUSANT_ACT_IR_LEARN);
+#if CONFIG_AMUSANT_IR_EXT_RX
+    } else if (!strcmp(arg, "learn ext")) {
+        submit(AMUSANT_ACT_IR_LEARN_EXT); /* the external receiver on GPIO10; same wired-only check as every argument */
+#endif
     } else if (!strcmp(arg, "send")) {
         submit(AMUSANT_ACT_IR_SEND);
+#if AMUSANT_IR_SENDCAP
+    } else if (!strncmp(arg, "sendcap", 7) && (arg[7] == '\0' || arg[7] == ' ')) {
+        submit_sendcap(arg[7] ? arg + 8 : arg + 7); /* both Grove gates; same wired-only check as every argument */
+#endif
+#if AMUSANT_IR_EXT_DUMP
+    } else if (!strncmp(arg, "dump ext", 8) && (arg[8] == '\0' || arg[8] == ' ')) {
+        submit_dump(arg[8] ? arg + 9 : arg + 8, true); /* capture-only G10 dump (task 24 go/no-go), wired only */
+#endif
 #if CONFIG_AMUSANT_IR_RAW_DUMP
     } else if (!strncmp(arg, "dump", 4) && (arg[4] == '\0' || arg[4] == ' ')) {
-        submit_dump(arg[4] ? arg + 5 : arg + 4);
+        submit_dump(arg[4] ? arg + 5 : arg + 4, false);
 #endif
     } else if (!strcmp(arg, "cancel")) {
         printf("@" AMUSANT_IR_WORD " cancel %s\n", amusant_status_name(amusant_ir_esp_cancel(s_learn_id)));
     } else {
+#if AMUSANT_IR_SENDCAP && AMUSANT_IR_EXT_DUMP
+        printf("@" AMUSANT_IR_WORD " error usage: status|learn|learn ext|cancel|send|sendcap <id> [nosample]|dump <5..60>|dump ext <5..60>\n");
+#elif AMUSANT_IR_SENDCAP
+        printf("@" AMUSANT_IR_WORD " error usage: status|learn|learn ext|cancel|send|sendcap <id> [nosample]\n");
+#elif CONFIG_AMUSANT_IR_EXT_RX
+        printf("@" AMUSANT_IR_WORD " error usage: status|learn|learn ext|cancel|send\n");
+#else
         printf("@" AMUSANT_IR_WORD " error usage: status|learn|cancel|send\n");
+#endif
     }
     fflush(stdout);
     return true;

@@ -6,6 +6,17 @@
 
 #include <string.h>
 
+#if AMUSANT_IR_SENDCAP
+#define IS_SEND_KIND(k) ((k) == AMUSANT_ACT_IR_SEND || (k) == AMUSANT_ACT_IR_SENDCAP) /* both name a record id */
+#else
+#define IS_SEND_KIND(k) ((k) == AMUSANT_ACT_IR_SEND)
+#endif
+#if AMUSANT_IR_EXT_DUMP
+#define IS_DUMP_KIND(k) ((k) == AMUSANT_ACT_IR_DUMP || (k) == AMUSANT_ACT_IR_DUMP_EXT)
+#else
+#define IS_DUMP_KIND(k) ((k) == AMUSANT_ACT_IR_DUMP)
+#endif
+
 static bool take(amusant_broker_t *b)
 {
     return b->lk.lock ? b->lk.lock(b->lk.ctx) : true;
@@ -54,9 +65,14 @@ bool amusant_record_id_valid(const char *id)
  * only; Muse needs the local opt-in and the current session; rules are G3). */
 static amusant_status_t source_allowed(const amusant_broker_t *b, const amusant_request_t *r)
 {
-    if (r->kind == AMUSANT_ACT_IR_DUMP && r->source != AMUSANT_SRC_BENCH) {
+    if (IS_DUMP_KIND(r->kind) && r->source != AMUSANT_SRC_BENCH) {
         return AMUSANT_DENIED; /* the raw dump exists for the wired bench word only */
     }
+#if AMUSANT_IR_SENDCAP
+    if (r->kind == AMUSANT_ACT_IR_SENDCAP && r->source != AMUSANT_SRC_BENCH) {
+        return AMUSANT_DENIED; /* the send-and-capture step exists for the wired bench word only: no menu, no Muse, no rule */
+    }
+#endif
     switch (r->source) {
     case AMUSANT_SRC_LOCAL_UI:
     case AMUSANT_SRC_BENCH:
@@ -101,7 +117,7 @@ amusant_status_t amusant_broker_submit(amusant_broker_t *b, const amusant_reques
     } else if (req->kind == AMUSANT_ACT_IR_DUMP) {
         st = AMUSANT_UNSUPPORTED;
 #else
-    } else if (req->kind == AMUSANT_ACT_IR_DUMP &&
+    } else if (IS_DUMP_KIND(req->kind) &&
                (req->arg.learn.timeout_ms < AMUSANT_IR_DUMP_MIN_MS || req->arg.learn.timeout_ms > AMUSANT_IR_DUMP_MAX_MS)) {
         st = AMUSANT_INVALID;
 #endif
@@ -109,7 +125,13 @@ amusant_status_t amusant_broker_submit(amusant_broker_t *b, const amusant_reques
                (req->arg.learn.timeout_ms < AMUSANT_IR_LEARN_TIMEOUT_MIN_MS ||
                 req->arg.learn.timeout_ms > AMUSANT_IR_LEARN_TIMEOUT_MAX_MS)) {
         st = AMUSANT_INVALID;
-    } else if (req->kind == AMUSANT_ACT_IR_SEND &&
+#if CONFIG_AMUSANT_IR_EXT_RX
+    } else if (req->kind == AMUSANT_ACT_IR_LEARN_EXT &&
+               (req->arg.learn.timeout_ms < AMUSANT_IR_LEARN_TIMEOUT_MIN_MS ||
+                req->arg.learn.timeout_ms > AMUSANT_IR_LEARN_TIMEOUT_MAX_MS)) {
+        st = AMUSANT_INVALID;
+#endif
+    } else if (IS_SEND_KIND(req->kind) &&
                (memchr(req->arg.send.record_id, '\0', sizeof(req->arg.send.record_id)) == NULL ||
                 !amusant_record_id_valid(req->arg.send.record_id) || req->arg.send.repeats > AMUSANT_NEC_MAX_REPEATS)) {
         st = AMUSANT_INVALID;
@@ -201,6 +223,46 @@ static void run_send(amusant_broker_t *b, const amusant_request_t *r)
     }
     reply(b, r, st, NULL);
 }
+
+#if AMUSANT_IR_SENDCAP
+/* The send-and-capture request (wired bench only, checked at admission): the same rate limit and record resolution as a send,
+ * then one IR transaction in two phases (amusant_ir_sendcap). The reply carries the comparison. */
+static void run_sendcap(amusant_broker_t *b, const amusant_request_t *r)
+{
+    amusant_reply_t rep;
+    memset(&rep, 0, sizeof(rep));
+    rep.request_id = r->id;
+    rep.kind = r->kind;
+    rep.source = r->source;
+    rep.appliance_state_known = false;
+    uint32_t now = now_ms(b);
+    amusant_nec_frame_t frame;
+    memset(&frame, 0, sizeof(frame));
+    amusant_status_t st;
+    if (b->tx_seen && (uint32_t)(now - b->last_tx_ms) < AMUSANT_IR_MIN_INTERVAL_MS) {
+        b->stats.rate_limited++;
+        st = AMUSANT_BUSY;
+    } else {
+        st = AMUSANT_NOT_FOUND;
+        if (b->records.resolve) {
+            st = b->records.resolve(b->records.ctx, r->arg.send.record_id, r->source, &frame);
+        }
+        if (st == AMUSANT_OK && !amusant_frame_holdable(&frame)) {
+            st = AMUSANT_INVALID;
+        }
+        if (st == AMUSANT_OK) {
+            st = amusant_ir_sendcap(b->ir, &frame, !r->arg.send.no_sample, &rep.sendcap);
+            if (st == AMUSANT_SENT || st == AMUSANT_TIMEOUT || st == AMUSANT_IO_ERROR) {
+                b->tx_seen = true;
+                b->last_tx_ms = now_ms(b);
+            }
+        }
+    }
+    rep.status = st;
+    b->stats.completed++;
+    r->done(r->done_ctx, &rep);
+}
+#endif
 
 /* A release the IR service could not finish (rail switch-off failed, lease lock timed out) is retried by the
  * worker: at most AMUSANT_BROKER_RELEASE_RETRIES times, AMUSANT_BROKER_RELEASE_RETRY_MS apart, while the broker is
@@ -307,9 +369,32 @@ bool amusant_broker_step(amusant_broker_t *b, uint32_t *wait_ms)
     } else if (r.source == AMUSANT_SRC_MUSE && (r.session_gen != gen || !remote)) {
         b->stats.stale++;
         reply(b, &r, AMUSANT_DENIED, NULL); /* stale session or opt-in turned off: never executed */
-    } else if (r.kind == AMUSANT_ACT_IR_LEARN || r.kind == AMUSANT_ACT_IR_DUMP) {
+#if CONFIG_AMUSANT_IR_EXT_RX
+    } else if (r.kind == AMUSANT_ACT_IR_LEARN_EXT) {
+        amusant_status_t st = amusant_ir_ext_learn_begin(b->ir, r.arg.learn.timeout_ms);
+        if (st == AMUSANT_PENDING) {
+            bool locked = take(b);
+            b->active = r;
+            b->has_active = true;
+            if (locked) {
+                give(b);
+            }
+            *wait_ms = AMUSANT_BROKER_POLL_MS;
+            return true;
+        }
+        reply(b, &r, st, NULL);
+#endif
+#if AMUSANT_IR_SENDCAP
+    } else if (r.kind == AMUSANT_ACT_IR_SENDCAP) {
+        run_sendcap(b, &r);
+#endif
+    } else if (r.kind == AMUSANT_ACT_IR_LEARN || IS_DUMP_KIND(r.kind)) {
         amusant_status_t st;
-#if CONFIG_AMUSANT_IR_RAW_DUMP
+#if AMUSANT_IR_EXT_DUMP
+        st = r.kind == AMUSANT_ACT_IR_DUMP_EXT ? amusant_ir_ext_dump_begin(b->ir, r.arg.learn.timeout_ms)
+             : r.kind == AMUSANT_ACT_IR_DUMP   ? amusant_ir_dump_begin(b->ir, r.arg.learn.timeout_ms)
+                                               : amusant_ir_learn_begin(b->ir, r.arg.learn.timeout_ms);
+#elif CONFIG_AMUSANT_IR_RAW_DUMP
         st = r.kind == AMUSANT_ACT_IR_DUMP ? amusant_ir_dump_begin(b->ir, r.arg.learn.timeout_ms)
                                            : amusant_ir_learn_begin(b->ir, r.arg.learn.timeout_ms);
 #else

@@ -18,6 +18,9 @@
 #include "amusant_broker.h"
 #include "amusant_records.h"
 #include "amusant_ir.h"
+#if CONFIG_AMUSANT_IR_EXT_TX
+#include "amusant_ir_ext_tx.h"
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -26,7 +29,11 @@ extern "C" {
 #define AMUSANT_IR_TX_GPIO 46 /* vendor IR example, M5Stack StickS3 pin map */
 #define AMUSANT_IR_RX_GPIO 42
 #define AMUSANT_IR_WORKER_IDLE_MS 2000u
+#if CONFIG_AMUSANT_IR_EXT_TX
+#define AMUSANT_IR_WORKER_STACK 6144u /* the send path also samples vout5 through the board's I2C driver, and a send-and-capture compares */
+#else
 #define AMUSANT_IR_WORKER_STACK 4096u
+#endif
 /* Power-up wait after EXT_5V switches on (the board's claim no longer waits). RX: the references keep the rail on
  * long before receiving (M5Unified's begin() switches it on by default, Bruce at IR menu entry), the VSOP38338
  * datasheet gives no power-up time, so the receiver gets 500 ms with the RMT channel already listening; every capture
@@ -75,6 +82,16 @@ void amusant_ir_esp_status(amusant_ir_esp_status_t *out);
 /* Bench diagnostic (CONFIG_AMUSANT_IR_BENCH only): GPIO42 level read right after the last RX open
  * (rail settled, receiver idle) and just before its close; -1 = not sampled. */
 void amusant_ir_esp_rx_pins(int *at_open, int *at_close);
+#if CONFIG_AMUSANT_IR_EXT_RX
+/* Bench diagnostic of the external receiver's learn: GPIO10 level right after the channel was armed (the module's S1 idles
+ * high) and just before it was closed; -1 = not sampled. */
+void amusant_ir_esp_ext_levels(int *at_open, int *at_close);
+#endif
+#if CONFIG_AMUSANT_IR_EXT_TX
+/* The last measured send's vout5 sampling report (amusant_ir_ext_tx.h): zeroed (valid = false) before the first one. For the
+ * wired status line only; never in a Muse reply. */
+void amusant_ir_esp_tx_last(amusant_tx_report_t *out);
+#endif
 #define AMUSANT_IR_PIN_SAMPLES 6u /* GPIO42 after rail on at 1, 10, 50, 100, 200, 500 ms */
 typedef struct {
     int8_t pu, pd, ie, fun; /* gpio_get_io_config() of GPIO42; fun = IO_MUX function; -1 = not read */

@@ -136,7 +136,7 @@
     },
     {
       "file": "patches/v2/0002-amusant-board-pmic-lock-ir-seam.patch",
-      "sha256_lf": "87a80107a01695d6a154d33c261d573ee1a3cbebc1e700449db18dac69274caf"
+      "sha256_lf": "3df625d9d76ef74e0c234723c4e366838d20f528e8eb09ce0af4a8b12f8bf269"
     },
     {
       "file": "patches/v2/0003-amusant-ir-bench-console-seam.patch",
