@@ -1,6 +1,6 @@
 # External IR emitters on Grove G9 (task 21)
 
-Status: firmware in `feat/v2-ir-ext-tx` (`BetaRail`, local images `BetaRail-extio1`, `BetaRail-extio2`, `BetaRail-extio3`). **Partial bench run (2026-12-26):** 1- and 2-emitter actuation tested (see "Bench results" below); task 21 stays **NOT CLOSED** because `4.13(b)` (needs external receiver + multimeter) and `4.13(d)` (PMIC `5VOUT` ADC too slow; needs multimeter fallback) are not yet complete. Spec: requirements 4.9 to 4.13, `design.md` sections 8.4, 8.5, 8.9 to 8.11, task 21.
+Status: firmware in `feat/v2-ir-ext-tx` (`BetaRail`, local images `BetaRail-extio1`–`extio4`). **Bench updated (2026-12-27, `BetaRail-extio4` `5c75db0`):** **`4.13(b)` waveform equivalence is `PASS` (24/24 runs: built-in LED, Emitter A, Emitter B × NEC `ir7` & AC344 `ir5`, 3 sampled + 1 `nosample` each, `fails=0`)**, and R1-1 cold-boot `sendcap ir7` auto-load is verified on hardware. Task 21 stays **NOT CLOSED** pending `4.13(a)` final items (Muse `ir.send` AC344 + per-emitter isolation) and `4.13(d)` multimeter min-hold fallback. Spec: requirements 4.9 to 4.13, `design.md` sections 8.4, 8.5, 8.9 to 8.11, task 21.
 
 ## What it is
 Passive external IR emitter modules (CIRCUS Pi IR transmitter, icshop SKU 368112100007, 3.3–5 V, 3 mm LED, 36° beam; owner-reported) let the StickS3 stay in one place while each emitter sits in front of its appliance's IR window (TV and A/C). Every send (NEC record, built-in preset / long frame, authorized Muse `ir.send`) drives the built-in LED (GPIO46) and Grove white (G9; owner's Seeed cable) from **one** RMT TX transmission via GPIO matrix fan-out (option A).
@@ -103,17 +103,32 @@ Raw logs are git-ignored under `.cache/v2/evidence/session/`; only redacted metr
 
 The `nosample` control matches the sampled runs (`worst=+97 us` vs `+96 us`), confirming the I2C `vout5` sampler does not distort the captured NEC envelope.
 
-**Requirement 4.13 status (2026-12-26):**
+**Full `4.13(b)` matrix on `BetaRail-extio4` (2026-12-27, commit `5c75db0`, `muse-gadget.bin` SHA-256 `224328a3675ff7f5ff27b80c80b53f31710f2582da79bb8d3a2ea85af033cf13`, `report_schema: 11`):**
+- Cold-boot R1-1 verified (`extio4-sendcap-emitterA-20261227-020001.raw.log`): first `>amusant.ir sendcap ir7` answered `pending (loading store; retry)` and loaded NVS asynchronously; all subsequent `sendcap ir7` and `sendcap ir5` calls resolved stored records directly.
+- Probe run (`ir1` NEC `tag=4d6d` 34/34 `worst=+70 us`, `ir4` NEC `tag=867f` 34/34 `worst=+75 us`, `ir5` AC344 346/346 `worst=+100 us`, `ir6` AC344 346/346 `worst=+100 us`, all `PASS`, `fails=0`).
+- **6-cell matrix — 24/24 `PASS`, `fails=0`, `tol = max(20%, 150 us)`** (3 sampled + 1 `nosample` per cell, ≥30 cm, other emitters covered):
+
+| Emitter | Protocol / ID | Log | Sampled (3×) `hdr` / `worst` | `nosample` `hdr` / `worst` | `vout5` `max` seen (sampled) |
+|---|---|---|---|---|---|
+| Built-in LED | NEC `ir7` (34/34, `tag=867f`) | `extio4-sendcap-builtin-nec-20261227-020216.raw.log` | `9030..9071/4431..4445`, `+76..+94 us` | `9096/4403`, `-97 us` | `926–928 mV` (no refresh) |
+| Emitter A | NEC `ir7` (34/34, `tag=867f`) | `extio4-sendcap-emitterA-20261227-020001.raw.log` | `9053..9055/4444..4446`, `-79..+101 us` | `9054/4442`, `+78 us` | `958–962 mV` (no refresh) |
+| Emitter B | NEC `ir7` (34/34, `tag=867f`) | `extio4-sendcap-emitterB-both-20261227-020738.raw.log` | `9004..9075/4425..4494`, `-58..+96 us` | `9032/4468`, `+74 us` | `934–936 mV` (no refresh) |
+| Built-in LED | AC344 `ir5` (346/346) | `extio4-sendcap-builtin-ac344-20261227-021144.raw.log` | `3346..3372/1654..1680`, `-105..+99 us` | `3344/1679`, `-106 us` | `972, 996, 5122 mV` |
+| Emitter A | AC344 `ir5` (346/346) | `extio4-sendcap-emitterA-ac344-20261227-021110.raw.log` | `3319..3371/1652..1706`, `-77..+99 us` | `3297/1704`, `-101 us` | `942, 992, 5152 mV` |
+| Emitter B | AC344 `ir5` (346/346) | `extio4-sendcap-emitterB-ac344-20261227-021028.raw.log` | `3312..3341/1685..1712`, `-79..+74 us` | `3315/1712`, `+71 us` | `5118, 5142, 5112 mV` |
+
+All 6 `nosample` controls match the sampled runs closely, confirming the I2C `vout5` sampler does not distort NEC or AC344 envelopes. This also closes the "A/C waveform NOT MEASURED" note from `docs/v2/gate-g1.md` section 6 for the encoder envelope (carrier frequency/duty and same-send synchrony remain **UNVERIFIED**).
+
+**Requirement 4.13 status (2026-12-27):**
 - **4.13(a) Actuation:** **IN PROGRESS** — Menu TV/A/C and Muse `ir.send` TV succeeded with 2 emitters attached; still open: Muse `ir.send` for AC344 and per-emitter isolation check.
-- **4.13(b) Waveform equivalence:** **IN PROGRESS** — External Emitter A NEC **PASS** (2 sampled + 1 `nosample` control, `worst=+96..97 us`, `fails=0`). Still open: built-in LED and Emitter B NEC, plus AC344 `sendcap` (requires fixing `submit_sendcap` store resolver or a long-frame bench path).
-- **4.13(c) Missing (b):** **NOT MET** (pending full (b) completion).
-- **4.13(d) Rail load:** **NOT MET** (21 sampled sends + 1 `nosample` across 1-, 2-emitter, and `sendcap` runs had `failed_reads=0`, `gap_max_us <= 14,311 us`, and zero brownout/reset, but PMIC `0x26` ADC refreshes too slowly to verify ≥4.6 V on every send; multimeter min-hold fallback still pending).
+- **4.13(b) Waveform equivalence:** **`PASS`** — 24/24 runs across built-in LED, Emitter A, and Emitter B for both NEC (`ir7`, 34/34) and AC344 (`ir5`, 346/346, all 43 bytes equal), including `nosample` controls (`fails=0`, `worst` within `-106..+101 us` vs `tol=max(20%, 150 us)`).
+- **4.13(c) Missing (b):** N/A — `(b)` ran and passed.
+- **4.13(d) Rail load:** **NOT MET** — across all runs (incl. 5 of 9 AC344 `extio4` sends catching `5112–5152 mV` and zero brownout/reset, `failed_reads=0`, `gap_max_us <= 14,311 us`), PMIC `0x26` updates too slowly to rule out transient mid-send droop on non-refreshing sends or between conversions; multimeter min-hold fallback still pending.
 
 **Note:** `rmt_tx_wait_all_done(588): flush timeout` log lines during sends are expected cosmetic output from the 10 ms `wait_slice` polling loop.
 
 ## Open items (NOT RUN / OPEN)
 - Per-emitter isolation check + Muse `ir.send` AC344 actuation (finish 4.13(a)).
-- Remaining `4.13(b)` matrix: built-in LED and Emitter B NEC, plus AC344 `sendcap` (also fix `submit_sendcap` overriding the store resolver with `bench_resolve`).
-- Rail-load verification (`4.13(d)`) — PMIC `5VOUT` ADC proven slower than a 130–520 ms send; multimeter min-hold fallback needed to prove ≥4.6 V across full load (including 3-emitter test if desired).
+- Rail-load verification (`4.13(d)`) — PMIC `5VOUT` ADC too slow to verify ≥4.6 V across every send; multimeter min-hold fallback needed to close (including 3-emitter test if desired).
 - Same-send synchrony between GPIO46 and G9 is **UNVERIFIED** (single demodulating receiver sees one path per send).
 - Carrier frequency, duty cycle, and module LED current are unmeasured.
