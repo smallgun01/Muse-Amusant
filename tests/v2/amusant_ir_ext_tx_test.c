@@ -588,6 +588,7 @@ static void test_sampler_math_and_thresholds(void)
     amusant_tx_sampler_end(&s, 31000);
     amusant_tx_sampler_report(&s, true, &rep);
     CHECK(rep.valid && rep.sampling && rep.samples == 3 && rep.vout5_min_mv == 4800 && rep.gap_max_us == 10000);
+    CHECK(rep.vout5_first_mv == 4900 && rep.vout5_max_mv == 4950 && rep.vout5_last_mv == 4950);
     CHECK(rep.pass && rep.fail == 0 && rep.gap_where == AMUSANT_TX_GAP_BETWEEN); /* the first of equal gaps keeps the label */
     /* the largest gap is rail-on to the first sample */
     amusant_tx_sampler_begin(&s, 0);
@@ -629,7 +630,8 @@ static void test_sampler_math_and_thresholds(void)
     amusant_tx_sampler_begin(&s, 0);
     amusant_tx_sampler_end(&s, 5000);
     amusant_tx_sampler_report(&s, true, &rep);
-    CHECK(rep.samples == 0 && rep.vout5_min_mv == -1 && !rep.pass && (rep.fail & AMUSANT_TX_FAIL_COUNT));
+    CHECK(rep.samples == 0 && rep.vout5_min_mv == -1 && rep.vout5_first_mv == -1 && rep.vout5_max_mv == -1 && rep.vout5_last_mv == -1 &&
+          !rep.pass && (rep.fail & AMUSANT_TX_FAIL_COUNT));
     /* a sampler that was not begun or already ended ignores samples */
     amusant_tx_sampler_t z;
     memset(&z, 0, sizeof(z));
@@ -651,7 +653,19 @@ static void test_sampler_math_and_thresholds(void)
     amusant_tx_sampler_end(&s, 30000);
     amusant_tx_sampler_report(&s, true, &rep);
     int n = amusant_tx_report_format(&rep, line, sizeof(line));
-    CHECK(n > 0 && strstr(line, "result=FAIL:gap,vmin") != NULL && strstr(line, "samples=1") != NULL);
+    CHECK(n > 0 && strstr(line, "result=FAIL:gap,vmin") != NULL && strstr(line, "samples=1") != NULL &&
+          strstr(line, "first=4500 max=4500 last=4500") != NULL);
+    /* stale pre-boost first sample followed by steady rail still reports FAIL:vmin (rule unchanged) and exposes first/max/last */
+    amusant_tx_sampler_begin(&s, 0);
+    amusant_tx_sampler_add(&s, 0, 916);
+    amusant_tx_sampler_add(&s, 10000, 5120);
+    amusant_tx_sampler_add(&s, 20000, 5130);
+    amusant_tx_sampler_end(&s, 30000);
+    amusant_tx_sampler_report(&s, true, &rep);
+    CHECK(!rep.pass && (rep.fail & AMUSANT_TX_FAIL_VMIN) && rep.vout5_min_mv == 916 &&
+          rep.vout5_first_mv == 916 && rep.vout5_max_mv == 5130 && rep.vout5_last_mv == 5130);
+    amusant_tx_report_format(&rep, line, sizeof(line));
+    CHECK(strstr(line, "vout5_min_mv=916 first=916 max=5130 last=5130") != NULL);
     char tiny[12];
     amusant_tx_report_format(&rep, tiny, sizeof(tiny));
     CHECK(strlen(tiny) < sizeof(tiny)); /* bounded */

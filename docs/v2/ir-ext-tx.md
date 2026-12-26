@@ -12,12 +12,14 @@ Passive external IR emitter modules (CIRCUS Pi IR transmitter, icshop SKU 368112
 - Off: no code is linked, no `sendcap` string is in the image, and GPIO9 is never touched.
 
 ## Wiring
-| StickS3 Grove (HY2.0-4P) | Wire color (INFERRED) | Connects to |
+| StickS3 Grove (HY2.0-4P) | Wire color (owner-verified on Seeed cable) | Connects to |
 |---|---|---|
 | 5V (`EXT_5V`) | Red | `V` on each emitter module |
 | GND | Black | `G` on each emitter module |
-| G9 (GPIO9, fixed) | Yellow | `S1` on each emitter module |
-| G10 (GPIO10, fixed) | White | **Not connected to emitters** (insulate). Reserved for external receiver (task 23, `docs/v2/ir-ext-rx.md`) |
+| G9 (GPIO9, fixed) | White | `S1` on each emitter module (yellow on CIRCUS Pi emitter cable; cross-connect via Dupont leads) |
+| G10 (GPIO10, fixed) | Yellow | **Not connected to emitters** (insulate). Reserved for external receiver (task 23, `docs/v2/ir-ext-rx.md`) |
+
+*(Note: wire colors can vary across cables; always trace from the StickS3 `PORT.A` pinout and the module PCB silkscreen rather than color alone.)*
 
 - Check Grove cable continuity before applying power.
 - Do not power external emitters from another supply; `EXT_5V` powers them only while a send (or built-in-receiver learn) holds the rail claim (ADR-6).
@@ -42,7 +44,8 @@ Passive external IR emitter modules (CIRCUS Pi IR transmitter, icshop SKU 368112
 - Reads PMIC register pair `0x26` (`5VOUT`, read-only, under the board lock, lock wait ≤5 ms via `amusant_board_vout5_sample`).
 - Runs from immediately after `EXT_5V` claim succeeds, during settle and TX wait (10 ms slices), and stops **just before** `amusant_board_rail_release()`.
 - Reports one bounded wired-only line after every measured send (from any source; never in Muse replies or BLE/Link):
-  `@amusant.ir.tx sample samples=<N> vout5_min_mv=<M> gap_max_us=<G> where=<on_first|between|last_off> failed_reads=<F> result=PASS|FAIL:<reasons>`
+  `@amusant.ir.tx sample samples=<N> vout5_min_mv=<M> first=<F> max=<X> last=<L> gap_max_us=<G> where=<on_first|between|last_off> failed_reads=<F> result=PASS|FAIL:<reasons>`
+- `first`, `max`, and `last` are diagnostic-only (do not change the pass rule) to distinguish a stale pre-boost ADC read at rail-on from an actual mid-send droop.
 - Pass rule: `samples > 0`, `gap_max_us <= 20000` (20 ms, covering rail-on→first, consecutive samples, last→rail-off), and `vout5_min_mv >= 4600` (4.6 V). A gap >20 ms or a count of 0 is a **failed measurement**, never a silent pass.
 
 ## Send-and-capture bench command (requirement 4.13(b))
