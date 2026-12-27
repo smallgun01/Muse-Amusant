@@ -1728,7 +1728,8 @@ class PresetGateTests(unittest.TestCase):
                 kept, count, depth = [], 0, 0
                 for line in text.splitlines(keepends=True):
                     s = line.strip()
-                    if depth == 0 and s == "#if CONFIG_AMUSANT_IR_PRESETS":
+                    if depth == 0 and s in ("#if CONFIG_AMUSANT_IR_PRESETS",
+                                            "#if CONFIG_AMUSANT_IR_PRESETS || CONFIG_AMUSANT_IR_LEARN_LONG"):
                         depth, count = 1, count + 1
                     elif depth:
                         depth += s.startswith(("#if", "#ifdef", "#ifndef")) - s.startswith("#endif")
