@@ -1,6 +1,6 @@
 # Learned long IR frames on the device (task 24)
 
-Status: **DONE — implemented and formally hardware-bench verified on `BetaRail-learnlong1` (commit `1eeae9b`, 2026-12-27).** Real A/C actuation (Menu ON, Muse `ir.send` OFF ×2, 25°C pre-test) is **OWNER-REPORTED PASS**. Cold-boot NVS persistence, schema 1→2 upgrade (`records: 5 -> 9`, `unusable: 0`), and slot reclamation (`ir8..ir11` deleted → `ir12..ir15` saved, `gen:29`) are **VERIFIED**. Formal `requirements.md` 4.19 (26°C): **C1 PASS**, **C2 PASS** *(owner-approved 2026-12-27 narrow clock-field exception for RF09T1 minute-of-day bytes `(39, 40)` and `(41, 42)`)*, **C3 PASS**, **C4 PASS (`diffs=[]` on all 4 frames)**, **C5 recorded**. Spec: requirements 4.16 to 4.19, `design.md` section 11, task 24.
+Status: **DONE — implemented and formally hardware-bench verified on `BetaRail-learnlong1` (commit `1eeae9b`, 2026-12-27).** Formal 26°C real A/C actuation (Menu `ir12` ON, Muse `ir.send` `ir13` OFF — 2/2 PASS; plus earlier 25°C pre-test 3/3 PASS) is **OWNER-REPORTED PASS**. Cold-boot NVS persistence, schema 1→2 upgrade (`records: 5 -> 9`, `unusable: 0`), and slot reclamation (`ir8..ir11` deleted → `ir12..ir15` saved, `gen:29`) are **VERIFIED**. Formal `requirements.md` 4.19 (26°C): **C1 PASS**, **C2 PASS** *(owner-approved 2026-12-27 narrow clock-field exception for RF09T1 minute-of-day bytes `(39, 40)` and `(41, 42)`)*, **C3 PASS**, **C4 PASS (`diffs=[]` on all 4 frames)**, **C5 recorded**. Spec: requirements 4.16 to 4.19, `design.md` section 11, task 24.
 
 ## Architecture & gate
 - **Gate:** `CONFIG_AMUSANT_IR_LEARN_LONG` (default `n`, `depends on AMUSANT_IR_EXT_RX && AMUSANT_IR_STORE`), enabled only in `config/sdkconfig.muse-amusant-v2-rail` (`BetaRail` only; no new variant, `AGENTS.md` invariants 4 and 11 unchanged). Owns no GPIO pin (captures on G10 under `CONFIG_AMUSANT_IR_EXT_RX`).
@@ -42,6 +42,7 @@ Raw logs remain git-ignored under `.cache/v2/evidence/session/`. Redacted per-ru
 | `t24-learn2-20261227-142818.raw.log` | Actuation sends: Menu ON + Muse `ir.send` OFF ×2 (3/3 PASS) | `0a81f1305e86121eb35ff4c4e331e5cef4d64f8ae76f972dc375c71e83612347` |
 | `t24-26c-learn-20261227-163655.raw.log` | 4× AC344 external learns, formal 26°C (`ir12..ir15`) | `38800114c291cc49c93c35cd36c4265f191766b9a84743d2aaac2ee5480d0453` |
 | `t24-26c-20261227-163933.raw.log` | Cold-boot readback, formal 26°C (`ir12..ir15`, `records:9`, `gen:29`) | `fa7fc85b564567cec7fa3bdaeea65fd13a19b8c148472792940e915e03b3ddc1` |
+| `t24-26c-actuate-20261227-171513.raw.log` | Formal 26°C actuation sends: Menu `ir12` ON + Muse `ir.send` `ir13` OFF (2/2 PASS) | `8f62c58bf666d727ffc1b142ee6af5ff0becd1872bfc4bf81bbb0fd583686bba` |
 
 ### Summary by step
 1. **Boot & schema 1 compatibility (`t24-status-20261227-140521.raw.log`):** `reset:"poweron"`, `link:"connected"`, `app.len=3411968`, `slot=4063232`, `free=651264`, `rail_allowed:true`, `rail_claims:0`, `rail_fault:false`, `store:"ready", records:5, unusable:0, gen:15, slot_invalid:0`, `int free=77591 / largest=59392 / min=69287`, `dma free=69859 / largest=59392 / min=61555`, `psram free=2792216 / largest=2752512 / min=2517916`. Owner visually confirmed all 5 existing records intact.
@@ -71,13 +72,22 @@ Raw logs remain git-ignored under `.cache/v2/evidence/session/`. Redacted per-ru
      - `ir15` (`proto=1 len=43`): `01100040BFFF00CC33926D13EC689700FF00FF00FF00FF00FF53ACE11E00FF00FF807F03FC00FF04FB10EF`
    - Compared against `scripts/v2/ir/hitachi_ac344.py` (`build(True/False)`, 26°C): `ir12..ir15` match every C4 must-match byte (`diffs=[]`) and differ from the reference only at the C5 clock pairs `(39,40)=04/FB` and `(41,42)=0F/F0` or `10/EF` (ref `00/FF`).
 
-4. **Per-run actuation sends (25°C pre-test, `t24-learn2-20261227-142818.raw.log`):** zero reset/brownout, `failed_reads=0` on every send; `Muse IR access ON (this boot only)` logged at `14:29:24`. (`result=FAIL:vmin` reflects the pre-existing `4.13(d)` PMIC `vout5` sample artifact tracked under Task 21 / `docs/v2/ir-ext-tx.md`, not an actuation failure.)
+4. **Per-run actuation sends (`t24-26c-actuate-20261227-171513.raw.log` formal 26°C; `t24-learn2-20261227-142818.raw.log` 25°C pre-test):** zero reset/brownout, `failed_reads=0` and continuous `ws=up`, `ble=off` on every send. (`result=FAIL:vmin` reflects the pre-existing `4.13(d)` PMIC `vout5` sample artifact tracked under Task 21 / `docs/v2/ir-ext-tx.md`, not an actuation failure.)
 
-   | # | Time (PC) | Source | `samples` | `vout5_min_mv` | `first`/`max`/`last` (mV) | `gap_max_us` (`where`) | `failed_reads` | A/C actuation (owner) |
-   |---|---|---|---:|---:|---|---|---:|---|
-   | 1 | `14:28:55` | Menu `Send` (ON) | `52` | `934` | `934`/`5124`/`5124` | `12205` (`between`) | `0` | **PASS** |
-   | 2 | `14:29:53` | Muse `ir.send` (OFF) | `51` | `916` | `916`/`5126`/`5126` | `14141` (`between`) | `0` | **PASS** |
-   | 3 | `14:30:50` | Muse `ir.send` (OFF) | `52` | `908` | `908`/`908`/`908` | `13269` (`between`) | `0` | **PASS** |
+   - **Formal 26°C (`t24-26c-actuate-20261227-171513.raw.log`, 143 lines):** `Muse IR access ON (this boot only)` logged at `17:16:10`; `link.noise_ctrl: invoke request: command=ir.send` logged at `17:16:41`; owner confirmed A/C turned ON then OFF (**2/2 PASS**).
+
+     | # | Time (PC) | Source | `samples` | `vout5_min_mv` | `first`/`max`/`last` (mV) | `gap_max_us` (`where`) | `failed_reads` | A/C actuation (owner) |
+     |---|---|---|---:|---:|---|---|---:|---|
+     | 1 | `17:15:26` | Menu `Send` (`ir12`, 26°C ON) | `51` | `914` | `914`/`5126`/`5126` | `12235` (`between`) | `0` | **PASS** |
+     | 2 | `17:16:41–42` | Muse `ir.send` (`ir13`, 26°C OFF) | `51` | `896` | `898`/`5124`/`5124` | `12165` (`between`) | `0` | **PASS** |
+
+   - **Earlier 25°C pre-test (`t24-learn2-20261227-142818.raw.log`):** `Muse IR access ON (this boot only)` logged at `14:29:24`; owner confirmed all 3 sends (**3/3 PASS**).
+
+     | # | Time (PC) | Source | `samples` | `vout5_min_mv` | `first`/`max`/`last` (mV) | `gap_max_us` (`where`) | `failed_reads` | A/C actuation (owner) |
+     |---|---|---|---:|---:|---|---|---:|---|
+     | 1 | `14:28:55` | Menu `Send` (ON) | `52` | `934` | `934`/`5124`/`5124` | `12205` (`between`) | `0` | **PASS** |
+     | 2 | `14:29:53` | Muse `ir.send` (OFF) | `51` | `916` | `916`/`5126`/`5126` | `14141` (`between`) | `0` | **PASS** |
+     | 3 | `14:30:50` | Muse `ir.send` (OFF) | `52` | `908` | `908`/`908`/`908` | `13269` (`between`) | `0` | **PASS** |
 
 ### Formal `requirements.md` 4.19 C1–C5 verification (26°C, `ir12..ir15`) — **PASS**
 | Check | Result | Detail |
