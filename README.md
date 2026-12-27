@@ -9,7 +9,7 @@ with a targeted BLE memory-pressure fix, Traditional Chinese captions,
 optional speech and a custom animated hedgehog.
 
 
-> **v2 (experimental, in progress).** A separate, opt-in line of work, "Jellii Unleashed" (Amusant v2), is being added under `components/amusant/`, `patches/v2/`, `scripts/v2/` and `docs/v2/`. It does not change the v1 build described below. Every v2 feature is off by default. See the [v2 section](#v2-jellii-unleashed-experimental), [`docs/v2/`](docs/v2/) and [`AGENTS.md`](AGENTS.md).
+> **v2 (experimental; frozen v2 scope complete).** A separate, opt-in line of work, "Jellii Unleashed" (Amusant v2), lives under `components/amusant/`, `patches/v2/`, `scripts/v2/` and `docs/v2/`. It does not change the v1 build described below. Every v2 feature is off by default. See the [v2 section](#v2-jellii-unleashed-experimental), [`docs/v2/`](docs/v2/) and [`AGENTS.md`](AGENTS.md).
 
 ## Scope
 
@@ -285,28 +285,32 @@ by newer firmware. Flash only after the recovery gate; full-flash restore has
 | --- | --- | --- |
 | `Diag` | The wired-console diagnostic snapshot | `CONFIG_AMUSANT_DIAG` |
 | `Beta` | Diag plus IR service, learned-signal store, Tools menu, Muse `ir.list` / `ir.send` and the five ported v1 companion patches. The EXT_5V rail is not allowed, so every learn or send is refused before any hardware access | `CONFIG_AMUSANT_IR*`, `CONFIG_AMUSANT_TOOLS`, `CONFIG_AMUSANT_COMPANION_*` |
-| `BetaRail` | Beta plus the EXT_5V rail switch, the built-in transmit presets and the raw IR dump | `CONFIG_AMUSANT_IR_RAIL_ALLOWED`, `CONFIG_AMUSANT_IR_PRESETS` (depends on the rail switch) |
+| `BetaRail` | Beta plus the EXT_5V rail switch, built-in transmit presets, raw IR dump, external Grove IR RX (G10) / TX (G9), `sendcap`, and learned long frames (store schema 2) | `CONFIG_AMUSANT_IR_RAIL_ALLOWED`, `CONFIG_AMUSANT_IR_PRESETS`, `CONFIG_AMUSANT_IR_EXT_RX`, `CONFIG_AMUSANT_IR_EXT_TX`, `CONFIG_AMUSANT_IR_SENDCAP`, `CONFIG_AMUSANT_IR_LEARN_LONG` |
 
 The other variants (`Upstream`, `FeatureOff`, `IrOn`, `IrTools`, `IrMuse`) are build stages that document each step. Muse remote access to IR is off at every boot and needs a local opt-in plus a per-record permission.
 
 **What works (G1, hardware).** Details and labels are in [`docs/v2/gate-g1.md`](docs/v2/gate-g1.md).
 
-- **IR transmit presets: PASS** (image `BetaRail-tx2`). Built-in presets sent from the device menu actuated a TV (NEC) and an air conditioner (Hitachi AC344 long frame). The air-conditioner waveform itself was not measured.
+- **IR transmit presets: PASS** (image `BetaRail-tx2`). Built-in presets sent from the device menu actuated a TV (NEC) and an air conditioner (Hitachi AC344 long frame). The air-conditioner waveform was not measured at G1 (device-side encoder envelope later closed by task 21 `4.13(b)`, PR #12 `e308569`).
 - **Muse send: PASS** (image `BetaRail-tx2`). Three authorized Muse `ir.send` calls actuated the target. A send reports that a signal was sent, never the appliance state.
 - **Companion parity:** PASS in the owner's session on the `Beta` image (display OWNER-REPORTED, PTT path VERIFIED in logs), with partial and not-run items listed in the gate record.
 
 **Test image and evidence grade for the two PASS lines above.** The transmit presets and the Muse send were tested on image `BetaRail-tx2` (commit `7238894`). The grade is two-part: the appliance reaction is OWNER-REPORTED (the owner watched the TV and the air conditioner) and the log counters are VERIFIED (`sent` 10 to 17, `send_failed` 0, EXT_5V rail released, no reset). The label definitions are in [`docs/v2/gate-g1.md`](docs/v2/gate-g1.md) section 0. The merged head of PR #7, `BetaRail-tx3` (commit `279d264`), has offline verification only (host tests and build); there is no hardware run of it. Details: [`docs/v2/ir-tx-presets.md`](docs/v2/ir-tx-presets.md) section 10 and [`docs/v2/gate-g1.md`](docs/v2/gate-g1.md).
-- **IR receive and learn: DEGRADED, follow-up.** On the tested unit the receiver path delivers only short end-of-mark pulses, so the standard NEC learn fails. A wired raw dump plus offline interval decoding recovered a TV code. On-device interval-decode learning is a separate follow-up and is not merged; learn is not closed.
+- **IR receive and learn (G1 built-in RX): DEGRADED, superseded on `BetaRail`.** On the tested unit the built-in receiver path delivers only short end-of-mark pulses, so standard NEC learn on the built-in receiver fails (interval-decode fallback, task 20, remains pending on a separate branch). Daily NEC and A/C AC344 learning now run through the **external Grove IR receiver** (tasks 23 and 24, merged in PR #13 and PR #15 below).
 - **v2 goal (owner, 2026-12-23): Muse's home-appliance IR bridge.** The StickS3 stays in one place and lets Muse control the owner's appliances over IR. The local UI is the setup, consent and fallback console. The v2 scope is frozen here; later ideas go into a v3.
 - **Cancelled (owner, 2026-12-23):** the BMI270 motion service and its Muse commands and gate (tasks 8, 11 and 12; the task 22 investigation found no supported device-to-Muse event path in the pinned SDK (`6649734`) and the v2 configuration (the Muse server side is UNVERIFIED), [`docs/v2/muse-device-events.md`](docs/v2/muse-device-events.md)), Motion Lab and timer (task 9), profiles and rules (task 13), scenes (task 14), gate G3 (task 15) and the temporary WASM app (task 18).
 - **OUT OF v2 SCOPE (owner, confirmed 2026-12-23; v2 scope frozen; candidate for v3):** BLE HID (task 16), a Grove sensor (task 17) and gate G4 (task 19). The owner confirmed this on 2026-12-23.
 
-**Next (owner scope, 2026-12-23).** Spec only, nothing built: task 21 adds external IR emitters on the Grove port, task 23 an external IR receiver (Hat2 3V3 and Grove G10), and task 24 learned A/C long frames stored on the device. With task 20 (NEC learn by interval decoding, pending) these four are the remaining v2 work. Task 22 (device-initiated events) is done; tasks 8, 9, 11-15 and 18 are cancelled and 16, 17 and 19 are out of v2 scope. See [`.kiro/specs/jellii-unleashed/tasks.md`](.kiro/specs/jellii-unleashed/tasks.md).
+**Status after PR #12, #13, #14 and #15 (2026-12-27; frozen v2 scope complete).**
+- **External IR receiver (task 23, PR #13 `8eeb495`, [`docs/v2/ir-ext-rx.md`](docs/v2/ir-ext-rx.md)):** core bench **PASS** (1-press NEC learn at 30 / 50 / 100 cm, cancel, idle 10 s, AC344 dump). Multimeter voltage/current readings and optional checklist items remain **NOT RUN**.
+- **External IR emitters (task 21, PR #12 `e308569`, [`docs/v2/ir-ext-tx.md`](docs/v2/ir-ext-tx.md)):** `4.13(b)` waveform equivalence **PASS** (24/24 on `BetaRail-extio4`); `4.13(a)` actuation follow-ups and `4.13(d)` multimeter min-hold (merged with owner waiver 2026-12-27) remain tracked.
+- **Learned A/C long frames (task 24, PR #15 `460dd11`, [`docs/v2/ir-learn-long.md`](docs/v2/ir-learn-long.md)):** **DONE** — store schema 1→2 (`868 B`), formal 26°C `requirements.md` 4.19 **C1–C4 PASS** (`diffs=[]` on all 4 frames; owner-approved RF09T1 live clock exception for `(39,40)/(41,42)`), C5 recorded, cold-boot NVS readback and slot reclamation verified, Menu `ir12` ON + Muse `ir.send` `ir13` OFF real A/C actuation **PASS** (2/2, plus earlier 25°C pre-test 3/3). **Rollback note:** deleting learned records does not shrink the schema-2 blob or downgrade `buf[4]`; restore a pre-upgrade flash backup (or wipe and re-learn) when rolling back to schema-1 firmware.
+- **Task 20 (built-in RX interval decoding):** superseded for daily use by the external receiver (task 23), still pending on a separate branch as fallback. Task 22 (device-initiated events) is done; tasks 8, 9, 11-15 and 18 are cancelled and 16, 17 and 19 are out of v2 scope. See [`.kiro/specs/jellii-unleashed/tasks.md`](.kiro/specs/jellii-unleashed/tasks.md).
 **Safety rules** (the full list is in [`AGENTS.md`](AGENTS.md)).
 
 - The EXT_5V rail is off by default, released on every path, and allowed only in `BetaRail` (ADR-6: PMIC read-modify-write under the board lock).
 - Every feature gate defaults off. v1 behavior is unchanged.
-- IR accepts no raw timings or bytes from a remote party and never sweeps addresses. Besides NEC and built-in fixed long frames, long frames learned on the device from the owner's own remote through the device's own receiver may be stored and sent (owner-approved 2026-12-23, task 24, not built yet), from the device menu or an authorized Muse `ir.send` of a stored record. Nothing remote-supplied is ever replayed.
+- IR accepts no raw timings or bytes from a remote party and never sweeps addresses. Besides NEC and built-in fixed long frames, long frames learned on the device from the owner's own remote through the device's own receiver may be stored and sent (owner-approved 2026-12-23, task 24; merged in PR #15 `460dd11`), from the device menu or an authorized Muse `ir.send` of a stored record. Nothing remote-supplied is ever replayed.
 - Flashing, erasing and partition changes need the owner's explicit approval of that operation, after a fresh verified backup. The build scripts never flash.
 - No secrets, Wi-Fi names, device identifiers or serial logs in the repository. A secret scan runs before each commit.
 
@@ -329,6 +333,10 @@ The Traditional Chinese font for `Beta` and `BetaRail` is generated by `scripts\
 | Store and Tools menu | [`ir-store-ui.md`](docs/v2/ir-store-ui.md) |
 | Muse `ir.list` / `ir.send` | [`ir-muse.md`](docs/v2/ir-muse.md) |
 | Transmit presets and long frames | [`ir-tx-presets.md`](docs/v2/ir-tx-presets.md) |
+| External IR receiver (task 23) | [`ir-ext-rx.md`](docs/v2/ir-ext-rx.md) |
+| External IR emitters (task 21) | [`ir-ext-tx.md`](docs/v2/ir-ext-tx.md) |
+| Learned long IR frames (task 24) | [`ir-learn-long.md`](docs/v2/ir-learn-long.md) |
+| Device-to-Muse events investigation (task 22) | [`muse-device-events.md`](docs/v2/muse-device-events.md) |
 | Raw dump (wired console) | [`ir-raw-dump.md`](docs/v2/ir-raw-dump.md) |
 | Companion patches port | [`companion-beta.md`](docs/v2/companion-beta.md) |
 | Build, pins, toolchain | [`build-baseline.md`](docs/v2/build-baseline.md), [`build-g1-ir.md`](docs/v2/build-g1-ir.md), [`toolchain.md`](docs/v2/toolchain.md) |

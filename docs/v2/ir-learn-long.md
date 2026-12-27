@@ -1,6 +1,6 @@
 # Learned long IR frames on the device (task 24)
 
-Status: **DONE — implemented and formally hardware-bench verified on `BetaRail-learnlong1` (commit `1eeae9b`, 2026-12-27).** Formal 26°C real A/C actuation (Menu `ir12` ON, Muse `ir.send` `ir13` OFF — 2/2 PASS; plus earlier 25°C pre-test 3/3 PASS) is **OWNER-REPORTED PASS**. Cold-boot NVS persistence, schema 1→2 upgrade (`records: 5 -> 9`, `unusable: 0`), and slot reclamation (`ir8..ir11` deleted → `ir12..ir15` saved, `gen:29`) are **VERIFIED**. Formal `requirements.md` 4.19 (26°C): **C1 PASS**, **C2 PASS** *(owner-approved 2026-12-27 narrow clock-field exception for RF09T1 minute-of-day bytes `(39, 40)` and `(41, 42)`)*, **C3 PASS**, **C4 PASS (`diffs=[]` on all 4 frames)**, **C5 recorded**. Spec: requirements 4.16 to 4.19, `design.md` section 11, task 24.
+Status: **DONE — merged via PR #15 (`460dd11`, 2026-12-27); implemented and formally hardware-bench verified on `BetaRail-learnlong1` (commit `1eeae9b`).** Formal 26°C real A/C actuation (Menu `ir12` ON, Muse `ir.send` `ir13` OFF — 2/2 PASS; plus earlier 25°C pre-test 3/3 PASS) is **OWNER-REPORTED PASS**. Cold-boot NVS persistence, schema 1→2 upgrade (`records: 5 -> 9`, `unusable: 0`), and slot reclamation (`ir8..ir11` deleted → `ir12..ir15` saved, `gen:29`) are **VERIFIED**. Formal `requirements.md` 4.19 (26°C): **C1 PASS**, **C2 PASS** *(owner-approved 2026-12-27 narrow clock-field exception for RF09T1 minute-of-day bytes `(39, 40)` and `(41, 42)`)*, **C3 PASS**, **C4 PASS (`diffs=[]` on all 4 frames)**, **C5 recorded**. Spec: requirements 4.16 to 4.19, `design.md` section 11, task 24.
 
 ## Architecture & gate
 - **Gate:** `CONFIG_AMUSANT_IR_LEARN_LONG` (default `n`, `depends on AMUSANT_IR_EXT_RX && AMUSANT_IR_STORE`), enabled only in `config/sdkconfig.muse-amusant-v2-rail` (`BetaRail` only; no new variant, `AGENTS.md` invariants 4 and 11 unchanged). Owns no GPIO pin (captures on G10 under `CONFIG_AMUSANT_IR_EXT_RX`).
@@ -114,5 +114,5 @@ Comparing the 2026-12-26 dumps (`docs/v2/ir-ext-rx.md`) with the 2026-12-27 lear
 
 ## Minor / residual notes
 - **Cosmetic log line:** during a valid AC344 learn, `amusant_ir_learn_poll` emits one `@amusant.ir.rx n=346 ... reason=bad_length` line from the preceding NEC length check before routing into `amusant_learnlong_decode()`. Harmless; left unchanged here so `BetaRail-learnlong1` matches the exact tested commit `1eeae9b`.
-- **Optional follow-up:** re-learn everyday 25°C ON/OFF frames on the device once PR #15 closes (the formal 26°C C4 match `ir12..ir15` is already complete above).
+- **Optional follow-up:** re-learn everyday 25°C ON/OFF frames on the device now that PR #15 is merged (the formal 26°C C4 match and actuation `ir12..ir15` are complete above).
 - `4.13(d)` rail-load multimeter min-hold check remains tracked under Task 21 (`docs/v2/ir-ext-tx.md`).

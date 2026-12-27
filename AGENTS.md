@@ -1,9 +1,9 @@
 # AGENTS.md
 Rules for any agent or reviewer working on this repository. They apply to the
-v2 work ("Jellii Unleashed", experimental, in progress). Details and evidence:
+v2 work ("Jellii Unleashed", experimental; frozen v2 scope complete). Details and evidence:
 [`docs/v2/`](docs/v2/).
 
-PR numbers in this file are GitHub numbers. Older documents under `docs/v2/` that say "PR 1" to "PR 5" use the internal plan numbers: plan PR 1 = #2, PR 2 = #3, PR 3 = #5, PR 4 = #6, session toolkit and G1 = #8 ("PR 5" in those documents). Also: presets = #7, docs alignment = #9.
+PR numbers in this file are GitHub numbers. Older documents under `docs/v2/` that say "PR 1" to "PR 5" use the internal plan numbers: plan PR 1 = #2, PR 2 = #3, PR 3 = #5, PR 4 = #6, session toolkit and G1 = #8 ("PR 5" in those documents). Also: presets = #7, docs alignment = #9, external IR TX = #12, external IR RX = #13, post-PR#12 docs alignment = #14, learned long IR frames = #15.
 ## Invariants
 1. **v1 behavior is unchanged.** Do not edit v1 files: `scripts/Build-StickS3.ps1`, `patches/*.patch`,
    `config/sdkconfig.muse-amusant-poc`, `tests/` (outside `tests/v2/`), the v1 docs and workflows.
@@ -19,8 +19,9 @@ PR numbers in this file are GitHub numbers. Older documents under `docs/v2/` tha
    - `.github/workflows/docs-check.yml`: the whitespace check excludes `*.patch` (a blank context line of a unified diff
      is one space by format; the v1 patches have them).
    - `README.md`, `README.zh-TW.md`: a three-line note that v2 exists and does not change the v1 build. `README.md` also
-     carries a `v2: Jellii Unleashed (experimental)` section (owner-approved, docs alignment PR #9) that links to `docs/v2/`;
-     `README.zh-TW.md` keeps the note only.
+     carries a `v2: Jellii Unleashed (experimental)` section (owner-approved, docs alignment PR #9) that links to `docs/v2/`,
+     and `README.zh-TW.md` carries a matching Traditional Chinese `v2: Jellii Unleashed（實驗性）` section (owner-approved,
+     2026-12-27, post-PR#15 docs alignment).
    - `.gitignore`: one added line, `__pycache__/` (Python bytecode from the v2 tests and scripts). The `.cache/` entry
      for the local SDK checkout, builds and evidence already exists on `main`.
    - `.github/workflows/v2-host-tests.yml` is new and v2-owned (it is not a change to a v1 workflow).

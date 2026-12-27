@@ -28,7 +28,7 @@ A result with two parts carries one label per part, for example "the appliance r
 | v1 companion parity | PASS in Session A on the combined-tree `Beta` image, with partial and not-run items | sections 4.1-4.4, [`companion-beta.md`](companion-beta.md) |
 | Open observations | Brownout **UNRESOLVED**; A/C waveform **NOT MEASURED** at G1 (encoder envelope later closed by Task 21 `4.13(b)`, PR #12 `e308569`) | section 6 |
 
-RX/learn follow-up: on-device interval-merge learning is in progress on a separate branch. It needs about 8 to 10 presses in dim light and will be a separate PR. Until it is merged and run on the device, learn stays NOT CLOSED.
+RX/learn follow-up: on-device interval-merge learning is in progress on a separate branch. It needs about 8 to 10 presses in dim light and will be a separate PR. Until it is merged and run on the device, learn stays NOT CLOSED. **Post-G1 update (2026-12-27):** external NEC RX (`PR #13`, `8eeb495`, [`ir-ext-rx.md`](ir-ext-rx.md)), external TX + `4.13(b)` (`PR #12`, `e308569`, [`ir-ext-tx.md`](ir-ext-tx.md)), and learned AC344 long frames (`PR #15`, `460dd11`, [`ir-learn-long.md`](ir-learn-long.md)) are now merged and verified on hardware on `BetaRail`.
 
 ## 2. Bench rules and safety
 
@@ -129,7 +129,7 @@ Images `BetaRail-rx1` to `-rx3` and an isolation probe (a separate diagnostic ap
 
 **Cause (INFERRED, schematic values and datasheet typicals).** The receiver output reaches GPIO42 through a 10 k / 20 k divider and idles near 1.7 V with no pull, below the ESP32-S3 input-high threshold, so the pad reads 0. With the internal pull-up it idles near 2.0 V, a marginal high, and marks merge into 2 to 4 ms lows. The built-in receiver path therefore delivers only short (about 80 us) end-of-mark pulses on this unit, and the standard NEC learn fails. Our firmware is ruled out (the probe behaves the same); ambient noise is ruled out (the line is quiet with no remote). Unit-to-unit variance is INFERRED, not tested. Details: [`ir-service.md`](ir-service.md) section 13.
 
-**What works instead.** The raw dump ([`ir-raw-dump.md`](ir-raw-dump.md)) plus offline interval decoding recovered the TV code ([`ir-tx-presets.md`](ir-tx-presets.md) section 3). On-device interval-merge learning is in progress on a separate branch (about 8 to 10 presses in dim light) and will be a separate PR. **Status: NOT CLOSED, follow-up.** The earlier judgement "the remote is not NEC" is INVALID, because the receive path was broken.
+**What works instead.** The raw dump ([`ir-raw-dump.md`](ir-raw-dump.md)) plus offline interval decoding recovered the TV code ([`ir-tx-presets.md`](ir-tx-presets.md) section 3). On-device interval-merge learning is in progress on a separate branch (about 8 to 10 presses in dim light) and will be a separate PR. **Status at G1: NOT CLOSED, follow-up.** The earlier judgement "the remote is not NEC" is INVALID, because the receive path was broken. **Post-G1 update (2026-12-27):** external NEC RX (task 23, `PR #13` `8eeb495`) and learned AC344 long frames (task 24, `PR #15` `460dd11`) replaced the blocked built-in RX path on `BetaRail` ([`ir-ext-rx.md`](ir-ext-rx.md), [`ir-learn-long.md`](ir-learn-long.md)); the built-in receiver remains degraded hardware.
 
 ### 4.7 TX presets on hardware (2026-12-21)
 
