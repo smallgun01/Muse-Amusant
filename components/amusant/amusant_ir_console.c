@@ -296,6 +296,14 @@ static void on_reply(void *ctx, const amusant_reply_t *r)
     ) {
         /* the per-learn summary comes from the IR service (amusant_ir_bench_rx_summary), for every source */
         if (r->status == AMUSANT_OK) {
+#if CONFIG_AMUSANT_IR_LEARN_LONG
+            if (r->have_long) {
+                printf("@" AMUSANT_IR_WORD " learn ok kind=long proto=%u len=%u rejected=%u%s (RAM only; not saved)\n",
+                       (unsigned)r->long_frame.proto, (unsigned)r->long_frame.len, (unsigned)r->rejected, EXT_TAG);
+                fflush(stdout);
+                return;
+            }
+#endif
             portENTER_CRITICAL(&s_mux);
             s_frame = r->frame;
             s_have_frame = true;
@@ -521,6 +529,38 @@ static void submit_sendcap(const char *arg)
 }
 #endif
 
+#if CONFIG_AMUSANT_IR_LEARN_LONG
+/* ">amusant.ir long <id>" (req 4.19): wired-only readback of a stored learned long frame for C1-C5 comparison.
+ * Never exposed on BLE, Link, or Muse ir.list. */
+static void print_long(const char *arg)
+{
+    if (!arg || !arg[0] || !amusant_record_id_valid(arg)) {
+        printf("@" AMUSANT_IR_WORD " error usage: long <record id>\n");
+        return;
+    }
+    amusant_store_esp_status_t ss;
+    amusant_store_esp_status(&ss);
+    if (ss.state == AMUSANT_STORE_UNLOADED) {
+        static const amusant_store_job_t k_load = {.kind = AMUSANT_STORE_JOB_LOAD};
+        amusant_status_t lst = amusant_store_esp_submit(&k_load, NULL, NULL);
+        printf("@" AMUSANT_IR_WORD " long %s (loading store; retry)\n", amusant_status_name(lst));
+        return;
+    }
+    amusant_learnlong_frame_t lf;
+    amusant_status_t st = amusant_store_esp_read_long(arg, AMUSANT_SRC_BENCH, &lf);
+    if (st != AMUSANT_OK) {
+        printf("@" AMUSANT_IR_WORD " long %s %s\n", arg, amusant_status_name(st));
+        return;
+    }
+    char hex[192];
+    if (amusant_learnlong_format_hex(&lf, hex, sizeof(hex)) < 0) {
+        printf("@" AMUSANT_IR_WORD " long %s invalid\n", arg);
+        return;
+    }
+    printf("@" AMUSANT_IR_WORD " long %s %s\n", arg, hex);
+}
+#endif
+
 bool amusant_ir_bench_console(const char *line, bool not_wireless)
 {
     const size_t wl = sizeof(AMUSANT_IR_WORD) - 1;
@@ -550,6 +590,10 @@ bool amusant_ir_bench_console(const char *line, bool not_wireless)
 #if AMUSANT_IR_EXT_DUMP
     } else if (!strncmp(arg, "dump ext", 8) && (arg[8] == '\0' || arg[8] == ' ')) {
         submit_dump(arg[8] ? arg + 9 : arg + 8, true); /* capture-only G10 dump (task 24 go/no-go), wired only */
+#endif
+#if CONFIG_AMUSANT_IR_LEARN_LONG
+    } else if (!strncmp(arg, "long", 4) && (arg[4] == '\0' || arg[4] == ' ')) {
+        print_long(arg[4] ? arg + 5 : arg + 4); /* wired-only readback (req 4.19) */
 #endif
 #if CONFIG_AMUSANT_IR_RAW_DUMP
     } else if (!strncmp(arg, "dump", 4) && (arg[4] == '\0' || arg[4] == ' ')) {

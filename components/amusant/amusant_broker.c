@@ -186,6 +186,12 @@ static void reply(amusant_broker_t *b, const amusant_request_t *r, amusant_statu
         rep.last_reject = learn->last_reject;
         if (st == AMUSANT_OK) {
             rep.frame = learn->frame;
+#if CONFIG_AMUSANT_IR_LEARN_LONG
+            if (learn->have_long) {
+                rep.have_long = true;
+                rep.long_frame = learn->long_frame;
+            }
+#endif
         }
         rep.dump_captures = learn->dump_captures;
         rep.dump_dropped = learn->dump_dropped;

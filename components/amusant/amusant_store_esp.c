@@ -318,6 +318,28 @@ void amusant_store_esp_status(amusant_store_esp_status_t *out)
     }
 }
 
+#if CONFIG_AMUSANT_IR_LEARN_LONG
+amusant_status_t amusant_store_esp_read_long(const char *record_id, amusant_source_t source,
+                                             amusant_learnlong_frame_t *out)
+{
+    if (s_closed) {
+        return AMUSANT_DENIED;
+    }
+    if (s_init != 2) {
+        return AMUSANT_UNAVAILABLE;
+    }
+    return amusant_store_read_long(s_st, record_id, source, out);
+}
+
+bool amusant_store_esp_load_long_slot(uint8_t proto, uint8_t slot_id, amusant_learnlong_frame_t *out)
+{
+    if (s_closed || s_init != 2) {
+        return false;
+    }
+    return amusant_store_load_long_slot(s_st, proto, slot_id, out);
+}
+#endif
+
 bool amusant_owner_forget(const char *why)
 {
     s_closed = true; /* first: nothing reads or writes the store from here on */

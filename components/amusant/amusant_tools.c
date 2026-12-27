@@ -131,6 +131,10 @@ static void drop_preview(amusant_tools_t *t)
 {
     t->have_preview = false;
     t->preview_label[0] = '\0';
+#if CONFIG_AMUSANT_IR_LEARN_LONG
+    t->have_long_preview = false;
+    memset(&t->long_preview, 0, sizeof(t->long_preview));
+#endif
 }
 static void refresh_store(amusant_tools_t *t)
 {
@@ -274,7 +278,16 @@ static void start_store(amusant_tools_t *t, amusant_store_job_kind_t kind, uint1
     job.record = record;
     job.remote_allowed = allowed;
     if (kind == AMUSANT_STORE_JOB_SAVE) {
+#if CONFIG_AMUSANT_IR_LEARN_LONG
+        if (t->have_long_preview) {
+            job.is_long = true;
+            job.long_frame = t->long_preview;
+        } else {
+            job.frame = t->preview;
+        }
+#else
         job.frame = t->preview;
+#endif
         copy_trunc(job.label, AMUSANT_STORE_LABEL_MAX, t->preview_label); /* empty: the store's default label */
     }
     amusant_status_t r = t->port.store_submit(t->port.ctx, &job);
@@ -366,6 +379,23 @@ static void build(amusant_tools_t *t, view_t *v)
     }
     case AMUSANT_TOOLS_PREVIEW:
         set_title(v, "NEW SIGNAL");
+#if CONFIG_AMUSANT_IR_LEARN_LONG
+        if (t->have_long_preview) {
+            /* design 11.3: show only protocol and length, never an address or bytes */
+            info(v, "AC344 learned");
+            snprintf(line, sizeof(line), "%u bytes", (unsigned)t->long_preview.len);
+            info(v, line);
+            if (t->n_entries >= AMUSANT_STORE_CAPACITY) {
+                info(v, "Store full");
+                item(v, "Replace...", "Pick", A_REPLACE, 0);
+            } else {
+                item(v, "Save", "Save", A_SAVE, 0);
+            }
+            item(v, "Discard", "Discard", A_DISCARD, 0);
+            v->back = A_DISCARD;
+            break;
+        }
+#endif
         info(v, t->preview.variant == AMUSANT_FRAME_LONG_REF ? "Built-in long frame"
                  : t->preview.variant == AMUSANT_NEC_EXTENDED ? "NEC extended" : "NEC standard");
         snprintf(line, sizeof(line), "Tag %04X", (unsigned)amusant_nec_fingerprint(&t->preview));
@@ -695,6 +725,17 @@ void amusant_tools_ir_result(amusant_tools_t *t, const amusant_reply_t *r)
     amusant_tools_screen_t ret = t->working_return;
     end_op(t);
     if (op == AMUSANT_TOOLS_OP_LEARN) {
+#if CONFIG_AMUSANT_IR_LEARN_LONG
+        if (r->status == AMUSANT_OK && r->have_long) {
+            t->have_preview = true;
+            t->have_long_preview = true;
+            t->long_preview = r->long_frame;
+            t->preview_label[0] = '\0';
+            refresh_store(t);
+            go(t, AMUSANT_TOOLS_PREVIEW);
+            return;
+        }
+#endif
         if (r->status == AMUSANT_OK && amusant_nec_frame_valid(&r->frame)) {
             t->preview = r->frame;
             t->have_preview = true;

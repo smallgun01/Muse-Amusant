@@ -30,6 +30,9 @@
 #include "amusant_lease.h"
 #include "amusant_nec.h"
 #include "amusant_types.h"
+#if CONFIG_AMUSANT_IR_LEARN_LONG
+#include "amusant_ir_learn_long.h"
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -37,11 +40,19 @@ extern "C" {
 
 #define AMUSANT_STORE_CAPACITY 16u
 #define AMUSANT_STORE_LABEL_MAX 24u          /* bytes of UTF-8, NUL-padded in the record */
-#define AMUSANT_STORE_SCHEMA 1u
 #define AMUSANT_STORE_MAGIC 0x31524941u      /* "AIR1" little-endian */
 #define AMUSANT_STORE_HEADER_BYTES 16u
 #define AMUSANT_STORE_RECORD_BYTES 36u
-#define AMUSANT_STORE_IMAGE_BYTES (AMUSANT_STORE_HEADER_BYTES + AMUSANT_STORE_CAPACITY * AMUSANT_STORE_RECORD_BYTES + 4u)
+#define AMUSANT_STORE_SCHEMA1_BYTES (AMUSANT_STORE_HEADER_BYTES + AMUSANT_STORE_CAPACITY * AMUSANT_STORE_RECORD_BYTES + 4u)
+#if CONFIG_AMUSANT_IR_LEARN_LONG
+#define AMUSANT_STORE_SCHEMA 2u              /* reads schema 1 (596 B) and writes schema 2 (868 B) */
+#define AMUSANT_STORE_LONG_SLOTS AMUSANT_LONG_LEARN_MAX_RECORDS /* 4 learned long frames max (req 4.17) */
+#define AMUSANT_STORE_LONG_SLOT_BYTES (4u + AMUSANT_LONG_LEARN_MAX_PAYLOAD) /* proto, len, rsv[2], bytes[64] = 68 B */
+#define AMUSANT_STORE_IMAGE_BYTES (AMUSANT_STORE_SCHEMA1_BYTES + AMUSANT_STORE_LONG_SLOTS * AMUSANT_STORE_LONG_SLOT_BYTES)
+#else
+#define AMUSANT_STORE_SCHEMA 1u
+#define AMUSANT_STORE_IMAGE_BYTES AMUSANT_STORE_SCHEMA1_BYTES
+#endif
 #define AMUSANT_STORE_ID_MAX 65535u
 #define AMUSANT_STORE_KEY_A "a"
 #define AMUSANT_STORE_KEY_B "b"
@@ -95,6 +106,10 @@ typedef struct {
     uint16_t next_id;
     uint8_t count;
     amusant_store_record_t rec[AMUSANT_STORE_CAPACITY];
+#if CONFIG_AMUSANT_IR_LEARN_LONG
+    /* 1-based slot_id maps to index (slot_id - 1); empty slot has proto == 0 && len == 0. */
+    amusant_learnlong_frame_t long_slot[AMUSANT_STORE_LONG_SLOTS];
+#endif
 } amusant_store_image_t;
 
 /* Key-value port on one namespace. Statuses: OK, NOT_FOUND (get, erase),
@@ -160,6 +175,17 @@ amusant_status_t amusant_store_save(amusant_store_t *st, amusant_source_t source
 amusant_status_t amusant_store_save_labeled(amusant_store_t *st, amusant_source_t source, bool confirmed,
                                             const amusant_nec_frame_t *frame, const char *label, uint16_t replace_id,
                                             uint16_t *out_id);
+#if CONFIG_AMUSANT_IR_LEARN_LONG
+/* Saves a validated learned long frame (task 24, req 4.17): local UI + confirmed only, max 4 slots, default remote off. */
+amusant_status_t amusant_store_save_long(amusant_store_t *st, amusant_source_t source, bool confirmed,
+                                         const amusant_learnlong_frame_t *lf, const char *label, uint16_t replace_id,
+                                         uint16_t *out_id);
+/* RAM-only lookup of a learned long frame by record ID (enforces remote_allowed for Muse; bench/local UI allowed). */
+amusant_status_t amusant_store_read_long(amusant_store_t *st, const char *record_id, amusant_source_t source,
+                                         amusant_learnlong_frame_t *out);
+/* RAM-only slot read for the TX path after amusant_store_resolve already authorized the record for the caller's source. */
+bool amusant_store_load_long_slot(amusant_store_t *st, uint8_t proto, uint8_t slot_id, amusant_learnlong_frame_t *out);
+#endif
 amusant_status_t amusant_store_delete(amusant_store_t *st, amusant_source_t source, bool confirmed, uint16_t id);
 amusant_status_t amusant_store_set_remote(amusant_store_t *st, amusant_source_t source, bool confirmed, uint16_t id,
                                           bool allowed);
@@ -212,7 +238,11 @@ typedef struct {
     amusant_store_job_kind_t kind;
     amusant_source_t source;
     bool confirmed;
-    amusant_nec_frame_t frame; /* SAVE */
+    amusant_nec_frame_t frame; /* SAVE (NEC / long_ref) */
+#if CONFIG_AMUSANT_IR_LEARN_LONG
+    bool is_long;              /* SAVE: save long_frame instead of frame */
+    amusant_learnlong_frame_t long_frame;
+#endif
     char label[AMUSANT_STORE_LABEL_MAX + 1]; /* SAVE: empty = default "IR <id>"; else the record's label */
     uint16_t record;           /* SAVE: 0 new, else overwrite; DELETE / SET_REMOTE: target */
     bool remote_allowed;       /* SET_REMOTE */

@@ -83,6 +83,10 @@ typedef struct {
     /* AMUSANT_ACT_IR_SENDCAP with AMUSANT_SENT: the comparison of the capture with the frame sent (amusant_ir_sendcap.h) */
     amusant_sendcap_result_t sendcap;
 #endif
+#if CONFIG_AMUSANT_IR_LEARN_LONG
+    bool have_long;
+    amusant_learnlong_frame_t long_frame;
+#endif
 } amusant_reply_t;
 
 typedef void (*amusant_reply_fn)(void *ctx, const amusant_reply_t *reply);

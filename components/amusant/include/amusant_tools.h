@@ -136,6 +136,10 @@ typedef struct {
     bool have_preview;
     amusant_nec_frame_t preview;
     char preview_label[AMUSANT_STORE_LABEL_MAX + 1]; /* a preset's label; empty for a learned frame */
+#if CONFIG_AMUSANT_IR_LEARN_LONG
+    bool have_long_preview;
+    amusant_learnlong_frame_t long_preview;
+#endif
     uint16_t sel_id; /* RECORD, CONFIRM */
     amusant_tools_confirm_t confirm;
     /* the one operation in flight */

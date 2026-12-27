@@ -261,9 +261,35 @@ static amusant_status_t learn_end(amusant_ir_t *ir, amusant_ir_learn_result_t *o
     cleanup(ir);
     amusant_ir_learn_result_t s = *out;
     memset(&s.frame, 0, sizeof(s.frame)); /* the diagnostic never gets the decoded frame */
+#if CONFIG_AMUSANT_IR_LEARN_LONG
+    memset(&s.long_frame, 0, sizeof(s.long_frame));
+    s.have_long = false;
+#endif
     learn_summary(ir, &s);
     return st;
 }
+#if CONFIG_AMUSANT_IR_LEARN_LONG
+static amusant_status_t learn_end_long(amusant_ir_t *ir, amusant_ir_learn_result_t *out,
+                                       const amusant_learnlong_frame_t *lf)
+{
+    out->status = AMUSANT_OK;
+    out->rejected = ir->rejected;
+    out->last_reject = ir->last_reject;
+#if CONFIG_AMUSANT_IR_EXT_RX
+    out->ext = ir->ext;
+#endif
+    out->have_long = true;
+    out->long_frame = *lf;
+    ir->stats.learn_ok++;
+    cleanup(ir);
+    amusant_ir_learn_result_t s = *out;
+    memset(&s.frame, 0, sizeof(s.frame));
+    memset(&s.long_frame, 0, sizeof(s.long_frame));
+    s.have_long = false;
+    learn_summary(ir, &s);
+    return AMUSANT_OK;
+}
+#endif
 
 #if CONFIG_AMUSANT_IR_RAW_DUMP
 void amusant_ir_set_dump_port(amusant_ir_t *ir, const amusant_ir_dump_port_t *port)
@@ -461,12 +487,26 @@ amusant_status_t amusant_ir_learn_poll(amusant_ir_t *ir, amusant_ir_learn_result
         ir->port.rx_diag(ir->port.ctx, words, n, r);
     }
 #if CONFIG_AMUSANT_IR_EXT_RX
-    /* A long frame (an A/C-style state frame) is not learnable here (task 24): say so at once instead of waiting for
-     * the deadline. Short or glitch-led captures are ordinary rejects. */
+    /* A long frame (an A/C-style state frame). */
+#if CONFIG_AMUSANT_IR_LEARN_LONG
+    if (ir->ext && r == AMUSANT_NEC_BAD_LENGTH && words && n > AMUSANT_NEC_FRAME_PAIRS &&
+        (words[0] & 0x7FFFu) >= AMUSANT_IR_EXT_LONG_HEADER_MIN_US) {
+        /* Note: amusant_ir_rx_to_pulses caps at AMUSANT_IR_RX_MAX_WORDS (64) and returns pairs=0 for >64-symbol captures,
+         * so inspect the raw symbol count and leader mark duration directly before decoding. */
+        amusant_learnlong_frame_t lf;
+        amusant_learnlong_result_t lr = amusant_learnlong_decode(words, n, ir->policy.rx_mark_level, &lf);
+        if (lr == AMUSANT_LEARNLONG_OK) {
+            return learn_end_long(ir, out, &lf);
+        }
+        return learn_end(ir, out,
+                         lr == AMUSANT_LEARNLONG_UNSUPPORTED_CARRIER ? AMUSANT_UNSUPPORTED : AMUSANT_INVALID, NULL);
+    }
+#else
     if (ir->ext && r == AMUSANT_NEC_BAD_LENGTH && pairs > AMUSANT_NEC_FRAME_PAIRS &&
         pulses[0].mark_us >= AMUSANT_IR_EXT_LONG_HEADER_MIN_US) {
         return learn_end(ir, out, AMUSANT_UNSUPPORTED, NULL);
     }
+#endif
 #endif
     if (ir->rejected >= AMUSANT_IR_LEARN_MAX_CAPTURES) {
         return learn_end(ir, out, AMUSANT_INVALID, NULL);
@@ -602,6 +642,23 @@ amusant_status_t amusant_ir_send(amusant_ir_t *ir, const amusant_nec_frame_t *fr
     uint32_t words[AMUSANT_IR_TX_MAX_WORDS];
     int n = 0;
     const bool is_long = amusant_frame_is_long_ref(frame);
+#if CONFIG_AMUSANT_IR_LEARN_LONG
+    const bool is_learned_long = amusant_frame_is_long_learned(frame);
+    amusant_learnlong_frame_t learned_lf;
+    memset(&learned_lf, 0, sizeof(learned_lf));
+    if (is_learned_long) {
+        uint8_t proto = (uint8_t)(frame->address >> 8);
+        uint8_t slot_id = (uint8_t)(frame->address & 0xFFu);
+        if (!ir->port.tx_send_long_bytes || !ir->port.long_slot_load ||
+            !ir->port.long_slot_load(ir->port.ctx, proto, slot_id, &learned_lf) ||
+            learned_lf.len != frame->command) {
+            return AMUSANT_UNSUPPORTED;
+        }
+        if (repeats != 0) {
+            return AMUSANT_INVALID;
+        }
+    } else
+#endif
     if (is_long) {
         if (!ir->port.tx_send_long || !ir->port.tx_long_known || !ir->port.tx_long_known(ir->port.ctx, frame->address)) {
             /* No encoder in this image, or a reference that is not in its built-in table (an id from a newer or other
@@ -637,6 +694,12 @@ amusant_status_t amusant_ir_send(amusant_ir_t *ir, const amusant_nec_frame_t *fr
     }
     ir->have |= AMUSANT_IR_HAVE_TX;
     ir->state = AMUSANT_IR_TX_SEND;
+#if CONFIG_AMUSANT_IR_LEARN_LONG
+    if (is_learned_long) {
+        st = ir->port.tx_send_long_bytes(ir->port.ctx, learned_lf.proto, learned_lf.bytes, learned_lf.len,
+                                         AMUSANT_IR_TX_LONG_TIMEOUT_MS);
+    } else
+#endif
     st = is_long ? ir->port.tx_send_long(ir->port.ctx, frame->address, AMUSANT_IR_TX_LONG_TIMEOUT_MS)
                  : ir->port.tx_send(ir->port.ctx, words, (size_t)n, AMUSANT_IR_TX_TIMEOUT_MS);
     if (st == AMUSANT_OK) {

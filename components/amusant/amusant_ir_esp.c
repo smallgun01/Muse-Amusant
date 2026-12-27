@@ -18,8 +18,11 @@
 
 #include "amusant_board.h"
 #include "amusant_records.h"
-#if CONFIG_AMUSANT_IR_PRESETS
+#if CONFIG_AMUSANT_IR_PRESETS || CONFIG_AMUSANT_IR_LEARN_LONG
 #include "amusant_ir_long.h"
+#endif
+#if CONFIG_AMUSANT_IR_LEARN_LONG
+#include "amusant_store_esp.h"
 #endif
 #if CONFIG_AMUSANT_IR_BENCH
 #include "amusant_ir_bench.h"
@@ -604,8 +607,17 @@ static amusant_status_t port_rx_open(void *ctx)
 static amusant_status_t port_rx_open_ext(void *ctx)
 {
     (void)ctx;
+#if CONFIG_AMUSANT_IR_LEARN_LONG
+    /* Task 24: transient RX buffer large enough for AC344 (<=400 pairs), freed on every path by port_rx_close. */
+    if (s_rx_cap < AMUSANT_LONG_LEARN_RX_WORDS) {
+        s_rx_cap = AMUSANT_LONG_LEARN_RX_WORDS;
+    }
+#endif
     s_rx_buf = heap_caps_calloc(s_rx_cap, sizeof(rmt_symbol_word_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     if (!s_rx_buf) {
+#if CONFIG_AMUSANT_IR_LEARN_LONG
+        s_rx_cap = AMUSANT_IR_RX_MAX_WORDS;
+#endif
         return AMUSANT_RESOURCE_LOW;
     }
     s_rx_done = false;
@@ -614,6 +626,9 @@ static amusant_status_t port_rx_open_ext(void *ctx)
     if (st != AMUSANT_OK) {
         heap_caps_free(s_rx_buf);
         s_rx_buf = NULL;
+#if CONFIG_AMUSANT_IR_LEARN_LONG
+        s_rx_cap = AMUSANT_IR_RX_MAX_WORDS;
+#endif
     }
     return st;
 }
@@ -853,10 +868,10 @@ static amusant_status_t port_tx_send(void *ctx, const uint32_t *words, size_t n,
 #endif
 }
 
-#if CONFIG_AMUSANT_IR_PRESETS
-/* ---- built-in long frames (amusant_ir_long.h): one composite encoder = header copy encoder + bytes encoder + stop copy
+#if CONFIG_AMUSANT_IR_PRESETS || CONFIG_AMUSANT_IR_LEARN_LONG
+/* ---- long frames (amusant_ir_long.h): one composite encoder = header copy encoder + bytes encoder + stop copy
  * encoder, so no symbol buffer is needed. Allocated internal RAM only for the send (the payload copy, 43 bytes, and
- * the composite, about 80 bytes), released on every path by amusant_long_tx_run. No DMA. */
+ * the composite, about 80 bytes), released on every path by amusant_long_tx_run_bytes. No DMA. */
 typedef struct {
     rmt_encoder_t base;
     rmt_encoder_t *hdr, *bytes, *stop;
@@ -1004,22 +1019,23 @@ static void lo_del_encoder(void *c, void *enc)
     (void)c;
     rmt_del_encoder((rmt_encoder_handle_t)enc);
 }
+static const amusant_long_tx_ops_t k_long_ops = {
+    .set_carrier = lo_set_carrier,
+    .alloc = lo_alloc,
+    .release = lo_release,
+    .new_copy = lo_new_copy,
+    .new_bytes = lo_new_bytes,
+    .new_composite = lo_new_composite,
+    .transmit = lo_transmit,
+    .wait = lo_wait,
+    .stop = lo_stop,
+    .del_encoder = lo_del_encoder,
+};
+#if CONFIG_AMUSANT_IR_PRESETS
 static amusant_status_t port_tx_send_long(void *ctx, uint16_t ref, uint32_t timeout_ms)
 {
-    static const amusant_long_tx_ops_t ops = {
-        .set_carrier = lo_set_carrier,
-        .alloc = lo_alloc,
-        .release = lo_release,
-        .new_copy = lo_new_copy,
-        .new_bytes = lo_new_bytes,
-        .new_composite = lo_new_composite,
-        .transmit = lo_transmit,
-        .wait = lo_wait,
-        .stop = lo_stop,
-        .del_encoder = lo_del_encoder,
-    };
     (void)ctx;
-    return amusant_long_tx_run(&ops, ref, timeout_ms);
+    return amusant_long_tx_run(&k_long_ops, ref, timeout_ms);
 }
 /* Pure table lookup (no hardware): amusant_ir_send refuses an unknown reference before any lease or rail claim. */
 static bool port_tx_long_known(void *ctx, uint16_t ref)
@@ -1027,6 +1043,19 @@ static bool port_tx_long_known(void *ctx, uint16_t ref)
     (void)ctx;
     return amusant_long_find(ref) != NULL;
 }
+#endif
+#if CONFIG_AMUSANT_IR_LEARN_LONG
+static amusant_status_t port_tx_send_long_bytes(void *ctx, uint8_t proto, const uint8_t *bytes, size_t len, uint32_t timeout_ms)
+{
+    (void)ctx;
+    return amusant_long_tx_run_bytes(&k_long_ops, proto, bytes, len, timeout_ms);
+}
+static bool port_long_slot_load(void *ctx, uint8_t proto, uint8_t slot_id, amusant_learnlong_frame_t *out)
+{
+    (void)ctx;
+    return amusant_store_esp_load_long_slot(proto, slot_id, out);
+}
+#endif
 #endif
 static uint32_t port_now(void *ctx)
 {
@@ -1053,6 +1082,10 @@ static const amusant_ir_port_t k_port = {
 #endif
 #if CONFIG_AMUSANT_IR_EXT_RX
     .rx_open_ext = port_rx_open_ext,
+#endif
+#if CONFIG_AMUSANT_IR_LEARN_LONG
+    .tx_send_long_bytes = port_tx_send_long_bytes,
+    .long_slot_load = port_long_slot_load,
 #endif
 #if AMUSANT_IR_SENDCAP
     .rx_open_cap = port_rx_open_cap,

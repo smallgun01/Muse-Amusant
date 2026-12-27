@@ -46,9 +46,32 @@ amusant_nec_frame_t amusant_frame_make_long_ref(uint8_t protocol, uint8_t id)
     amusant_nec_frame_t f = {.address = (uint16_t)((uint16_t)protocol << 8 | id), .command = 0, .variant = AMUSANT_FRAME_LONG_REF};
     return f;
 }
+#if CONFIG_AMUSANT_IR_LEARN_LONG
+#define AMUSANT_NEC_LONG_LEARNED_SLOTS 4u
+bool amusant_frame_is_long_learned(const amusant_nec_frame_t *f)
+{
+    uint8_t slot = f ? (uint8_t)(f->address & 0xFFu) : 0u;
+    uint8_t proto = f ? (uint8_t)(f->address >> 8) : 0u;
+    return f && f->variant == AMUSANT_FRAME_LONG_LEARNED && proto == AMUSANT_LONG_PROTO_HITACHI_AC344 &&
+           slot >= 1u && slot <= AMUSANT_NEC_LONG_LEARNED_SLOTS && f->command > 0u && f->command <= 64u;
+}
+amusant_nec_frame_t amusant_frame_make_long_learned(uint8_t protocol, uint8_t slot_id, uint8_t len)
+{
+    amusant_nec_frame_t f = {
+        .address = (uint16_t)((uint16_t)protocol << 8 | slot_id),
+        .command = len,
+        .variant = AMUSANT_FRAME_LONG_LEARNED,
+    };
+    return f;
+}
+#endif
 bool amusant_frame_holdable(const amusant_nec_frame_t *f)
 {
+#if CONFIG_AMUSANT_IR_LEARN_LONG
+    return amusant_nec_frame_valid(f) || amusant_frame_is_long_ref(f) || amusant_frame_is_long_learned(f);
+#else
     return amusant_nec_frame_valid(f) || amusant_frame_is_long_ref(f);
+#endif
 }
 static uint32_t frame_bits(const amusant_nec_frame_t *f)
 {

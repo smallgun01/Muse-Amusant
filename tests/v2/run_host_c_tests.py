@@ -34,9 +34,9 @@ CJSON_DIR = ROOT / ".cache" / "v2" / "sdk" / "esp32" / "managed_components" / "e
 CJSON_TESTS = {"amusant_muse_test"}
 # Tests that build the sources with the preset gate on (the other tests build them with it off, as the default image does).
 PRESET_DEFINE = "-DCONFIG_AMUSANT_IR_PRESETS=1"
-PRESET_TESTS = {"amusant_presets_test", "amusant_long_test", "amusant_ir_learn_long_test"}
+PRESET_TESTS = {"amusant_presets_test", "amusant_long_test", "amusant_ir_learn_long_test", "amusant_store_learn_long_test"}
 LEARN_LONG_DEFINE = "-DCONFIG_AMUSANT_IR_LEARN_LONG=1"
-LEARN_LONG_TESTS = {"amusant_ir_learn_long_test"}
+LEARN_LONG_TESTS = {"amusant_ir_learn_long_test", "amusant_store_learn_long_test"}
 # The raw dump test builds them with the dump gate on (CONFIG_AMUSANT_IR_RAW_DUMP); the others build with it off.
 DUMP_DEFINE = "-DCONFIG_AMUSANT_IR_RAW_DUMP=1"
 DUMP_TESTS = {"amusant_ir_dump_test"}

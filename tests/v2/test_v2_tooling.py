@@ -2378,6 +2378,15 @@ class LearnLongGateTests(unittest.TestCase):
             else:
                 self.assertEqual(v2.link_problems(name, dict(counts, amusant_ir_learn_long=0), diag, ir, muse, tts), [], name)
                 self.assertTrue(v2.link_problems(name, dict(counts, amusant_ir_learn_long=1), diag, ir, muse, tts), name)
+    def test_console_long_readback_is_wired_only_and_not_in_muse(self):
+        console = self.src("amusant_ir_console.c")
+        body = c_function_body(console, "bool amusant_ir_bench_console(")
+        self.assertIn("print_long(", body)
+        self.assertLess(body.index("amusant_diag_wired_source("), body.index("print_long("))
+        for name in ("amusant_muse.c", "amusant_muse_esp.c", "amusant_muse_json.c"):
+            text = self.src(name)
+            self.assertNotIn("LEARN_LONG", text, name)
+            self.assertNotIn("learnlong", text, name)
 class PinOwnershipDocTests(unittest.TestCase):
     """docs/v2/ir-ext-rx.md carries the wiring table and the warnings of the spec."""
     doc = (ROOT / "docs" / "v2" / "ir-ext-rx.md")
