@@ -189,7 +189,7 @@ py -m pip install esptool
 | --- | --- | --- |
 | `Diag` | 有線序列埠診斷快照 | `CONFIG_AMUSANT_DIAG` |
 | `Beta` | Diag + IR 服務、訊號儲存區、Tools 選單、Muse `ir.list` / `ir.send` 與五份移植的 v1 伴侶 Patch；**不啟用 EXT_5V 供電**，所有學習與發射在硬體存取前一律拒絕 | `CONFIG_AMUSANT_IR*`、`CONFIG_AMUSANT_TOOLS`、`CONFIG_AMUSANT_COMPANION_*` |
-| `BetaRail` | Beta + EXT_5V 供電開關、內建發射預設集、raw IR dump、外接 Grove IR 接收（G10）/ 發射（G9）、`sendcap` 與實機學習長指令（store schema 2） | `CONFIG_AMUSANT_IR_RAIL_ALLOWED`、`CONFIG_AMUSANT_IR_PRESETS`、`CONFIG_AMUSANT_IR_EXT_RX`、`CONFIG_AMUSANT_IR_EXT_TX`、`CONFIG_AMUSANT_IR_SENDCAP`、`CONFIG_AMUSANT_IR_LEARN_LONG` |
+| `BetaRail` | Beta + EXT_5V 供電開關、內建發射預設集、raw IR dump、外接 Grove IR 接收（G10）/ 發射（G9）、`sendcap`（由 `EXT_TX && EXT_RX` 衍生）與實機學習長指令（store schema 2） | `CONFIG_AMUSANT_IR_RAIL_ALLOWED`、`CONFIG_AMUSANT_IR_PRESETS`、`CONFIG_AMUSANT_IR_RAW_DUMP`、`CONFIG_AMUSANT_IR_EXT_RX`、`CONFIG_AMUSANT_IR_EXT_TX`、`CONFIG_AMUSANT_IR_LEARN_LONG` |
 
 其餘變體（`Upstream`、`FeatureOff`、`IrOn`、`IrTools`、`IrMuse`）為各階段的建置檢查點。Muse 遠端 IR 存取每次開機預設皆為關閉，需在本機開啟總開關並逐筆授權。
 

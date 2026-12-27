@@ -285,7 +285,7 @@ by newer firmware. Flash only after the recovery gate; full-flash restore has
 | --- | --- | --- |
 | `Diag` | The wired-console diagnostic snapshot | `CONFIG_AMUSANT_DIAG` |
 | `Beta` | Diag plus IR service, learned-signal store, Tools menu, Muse `ir.list` / `ir.send` and the five ported v1 companion patches. The EXT_5V rail is not allowed, so every learn or send is refused before any hardware access | `CONFIG_AMUSANT_IR*`, `CONFIG_AMUSANT_TOOLS`, `CONFIG_AMUSANT_COMPANION_*` |
-| `BetaRail` | Beta plus the EXT_5V rail switch, built-in transmit presets, raw IR dump, external Grove IR RX (G10) / TX (G9), `sendcap`, and learned long frames (store schema 2) | `CONFIG_AMUSANT_IR_RAIL_ALLOWED`, `CONFIG_AMUSANT_IR_PRESETS`, `CONFIG_AMUSANT_IR_EXT_RX`, `CONFIG_AMUSANT_IR_EXT_TX`, `CONFIG_AMUSANT_IR_SENDCAP`, `CONFIG_AMUSANT_IR_LEARN_LONG` |
+| `BetaRail` | Beta plus the EXT_5V rail switch, built-in transmit presets, raw IR dump, external Grove IR RX (G10) / TX (G9), `sendcap` (derived when `EXT_TX && EXT_RX`), and learned long frames (store schema 2) | `CONFIG_AMUSANT_IR_RAIL_ALLOWED`, `CONFIG_AMUSANT_IR_PRESETS`, `CONFIG_AMUSANT_IR_RAW_DUMP`, `CONFIG_AMUSANT_IR_EXT_RX`, `CONFIG_AMUSANT_IR_EXT_TX`, `CONFIG_AMUSANT_IR_LEARN_LONG` |
 
 The other variants (`Upstream`, `FeatureOff`, `IrOn`, `IrTools`, `IrMuse`) are build stages that document each step. Muse remote access to IR is off at every boot and needs a local opt-in plus a per-record permission.
 

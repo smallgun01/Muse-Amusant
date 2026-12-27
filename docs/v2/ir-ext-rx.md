@@ -10,10 +10,11 @@ a result). The built-in receiver and the task 20 interval decoder (not on `main`
 - `CONFIG_AMUSANT_IR_EXT_RX`: default `n`, `depends on AMUSANT_IR_RAIL_ALLOWED`, turned on only in
   `config/sdkconfig.muse-amusant-v2-rail`, so `BetaRail` only. No new variant (`AGENTS.md` invariants 4 and 11 unchanged).
 - `scripts/v2/v2_tools.py check-config` rejects it in every other variant (the exact Amusant symbol set of the variant) and
-  anywhere without the rail switch. The link report (schema 11 at PR #12/#13; now **schema 12** after PR #15 `460dd11` added the disjoint `amusant_ir_learn_long` bucket) tracks four non-overlapping buckets:
+  anywhere without the rail switch. The link report (schema 11 at PR #12/#13; now **schema 12** after PR #15 `460dd11`) tracks **five** non-overlapping buckets:
   `amusant_ir_ext_rx` (`amusant_ir_(ext_rx_|ext_learn_|esp_ext_)`), `amusant_ir_ext_dump` (`amusant_ir_ext_dump_`,
   `RAW_DUMP && EXT_RX`), `amusant_ir_ext_tx` (`amusant_(ir_ext_tx_|tx_sampler_|tx_report_|tx_gap_|ir_esp_tx_|ir_bench_tx_|board_vout5_)`,
-  `EXT_TX`), and `amusant_ir_sendcap` (`amusant_(sendcap_|ir_sendcap)`, `EXT_TX && EXT_RX`). Each must be non-zero when
+  `EXT_TX`), `amusant_ir_sendcap` (`amusant_(sendcap_|ir_sendcap)`, `EXT_TX && EXT_RX`), and
+  `amusant_ir_learn_long` (`amusant_learnlong_`, `LEARN_LONG`). Each must be non-zero when
   its gate(s) are on and zero when off.
 - Off: behavior and symbol parity — zero `amusant_ir_ext_rx` and zero `amusant_ir_ext_dump` symbols linked, no `learn ext` or `dump ext` command strings/handling compiled in (guarded with `#if`), original built-in console format strings preserved, and GPIO10 untouched (`ExtRxGateTests.test_off_build_links_no_external_receiver_code` and `link_problems`).
 
