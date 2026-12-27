@@ -286,9 +286,9 @@ Do not mechanically apply all v1 patches to newer upstream. Retain stable v1 unc
 
 Upstream #310/404 realtime admission is server-dependent, not G0–G3 a blocker. Do not spoof identity or change server admission. Preserve tested voice-note path. Upstream #575/#686 affect stored node IDs/owner setup; verify migration/re-pair and owner-data behavior on actual hardware with owner consent. Fixed revision may have known open follow-ups: document, don't cherry-pick without approval.
 
-### 8. External IR emitters on the Grove port (task 21, proposed)
+### 8. External IR emitters on the Grove port (task 21)
 
-Requirements 4.9 to 4.13. Nothing in this section is built. Labels: VERIFIED (read in a file or on a vendor page named here), INFERRED, OWNER-REPORTED, UNVERIFIED (not established; a bench step or a document is needed).
+Requirements 4.9 to 4.13. **Merged via PR #12 (`e308569`, `BetaRail` only):** `4.13(b)` **PASS** (24/24 on `BetaRail-extio4`), `4.13(a)` in progress, `4.13(d)` **`NOT MET`** (owner waiver 2026-12-27; [`ir-ext-tx.md`](../../../docs/v2/ir-ext-tx.md)). Labels: VERIFIED (read in a file or on a vendor page named here), INFERRED, OWNER-REPORTED, UNVERIFIED (not established; a bench step or a document is needed).
 
 **8.1 Why.** The built-in emitter reaches about 5 m and has to be aimed at the appliance (OWNER-REPORTED). Fixed external emitters, one in front of each appliance's IR window, let the StickS3 stay where it is. The first target is two emitters: the TV and the air conditioner.
 
