@@ -286,9 +286,9 @@ Do not mechanically apply all v1 patches to newer upstream. Retain stable v1 unc
 
 Upstream #310/404 realtime admission is server-dependent, not G0–G3 a blocker. Do not spoof identity or change server admission. Preserve tested voice-note path. Upstream #575/#686 affect stored node IDs/owner setup; verify migration/re-pair and owner-data behavior on actual hardware with owner consent. Fixed revision may have known open follow-ups: document, don't cherry-pick without approval.
 
-### 8. External IR emitters on the Grove port (task 21, proposed)
+### 8. External IR emitters on the Grove port (task 21)
 
-Requirements 4.9 to 4.13. Nothing in this section is built. Labels: VERIFIED (read in a file or on a vendor page named here), INFERRED, OWNER-REPORTED, UNVERIFIED (not established; a bench step or a document is needed).
+Requirements 4.9 to 4.13. **Merged via PR #12 (`e308569`, `BetaRail` only):** `4.13(b)` **PASS** (24/24 on `BetaRail-extio4`), `4.13(a)` in progress, `4.13(d)` **`NOT MET`** (owner waiver 2026-12-27; [`ir-ext-tx.md`](../../../docs/v2/ir-ext-tx.md)). Labels: VERIFIED (read in a file or on a vendor page named here), INFERRED, OWNER-REPORTED, UNVERIFIED (not established; a bench step or a document is needed).
 
 **8.1 Why.** The built-in emitter reaches about 5 m and has to be aimed at the appliance (OWNER-REPORTED). Fixed external emitters, one in front of each appliance's IR window, let the StickS3 stay where it is. The first target is two emitters: the TV and the air conditioner.
 
@@ -421,7 +421,7 @@ The deliverable is [`docs/v2/muse-device-events.md`](../../../docs/v2/muse-devic
 
 ### 10. External IR receiver on Hat2 3V3 and Grove G10 (task 23)
 
-Requirements 4.14 and 4.15. **Built on `feat/v2-ir-ext-rx` (`BetaRail` only; core bench PASS on `BetaRail-extio3`, commit `02b387a`, which also includes task 21 TX; RX-only firmware build NOT RUN yet).** Remaining NOT RUN items: multimeter readings (steps 1, 2, 13; wired by housing silkscreen, owner-accepted risk), ~10 cm contrast, learn with speaker amp active (`busy`), full 10x replay checklist, and non-rail gate-off check (`docs/v2/ir-ext-rx.md`). Labels as in section 8. "OWNER-REPORTED" covers the product listing and photo the owner supplied. The words "schematic" and "K150 V0.6" below mean the vendor schematic named in `docs/v2/ir-service.md` section 2.1.
+Requirements 4.14 and 4.15. **Merged via PR #13 (`8eeb495`, `BetaRail` only; task 21 external TX subsequently merged via PR #12 `e308569`).** Core bench PASS on `BetaRail-extio3` (commit `02b387a`, which also includes task 21 TX; no separate RX-only firmware build was run). Remaining NOT RUN items: multimeter readings (steps 1, 2, 13; wired by housing silkscreen, owner-accepted risk), ~10 cm contrast, learn with speaker amp active (`busy`), full 10x replay checklist, and non-rail gate-off check (`docs/v2/ir-ext-rx.md`). Labels as in section 8. "OWNER-REPORTED" covers the product listing and photo the owner supplied. The words "schematic" and "K150 V0.6" below mean the vendor schematic named in `docs/v2/ir-service.md` section 2.1.
 
 **10.1 Why.** The built-in receiver path has a marginal output level (a 10 k / 20 k divider after the receiver, `docs/v2/ir-service.md` 2.1 and 13), so standard NEC learn fails on the tested unit and task 20 recovers codes from pulse intervals over about 8 to 10 presses. An external module with a clean 3.3 V demodulated output should decode standard NEC in one or two presses. It is also the instrument for the waveform check of task 21 (section 8.10), because the owner has no logic analyzer or oscilloscope.
 

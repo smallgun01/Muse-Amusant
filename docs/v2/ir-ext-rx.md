@@ -1,5 +1,5 @@
 # External IR receiver on Hat2 3V3 and Grove G10 (task 23)
-Status: firmware built (`BetaRail`). **Task 23 merged in PR #13 (`8eeb495`).** **Core bench verified (2026-12-26, `BetaRail-extio3`):** idle 10 s, 1-press NEC learn at 30 / 50 / 100 cm, cancel, and AC344 long-frame rejection/dump **PASS**; **Task 24 go/no-go verdict: GO (owner, 2026-12-26)**. Multimeter readings (steps 1, 2, 13; wired by StickS3 silkscreen, owner-accepted risk) and remaining checklist items (10 cm, amp-busy, full 10x replay, non-rail gate-off) remain **NOT RUN**. Task 21 external emitters (`CONFIG_AMUSANT_IR_EXT_TX`) and `sendcap` are added in PR #12 ([`ir-ext-tx.md`](ir-ext-tx.md)). Spec: requirements 4.14 and 4.15, `design.md` sections 8.11 and 10, task 23.
+Status: firmware built (`BetaRail`). **Task 23 merged in PR #13 (`8eeb495`).** **Core bench verified (2026-12-26, `BetaRail-extio3`):** idle 10 s, 1-press NEC learn at 30 / 50 / 100 cm, cancel, and AC344 long-frame rejection/dump **PASS**; **Task 24 go/no-go verdict: GO (owner, 2026-12-26)**. Multimeter readings (steps 1, 2, 13; wired by StickS3 silkscreen, owner-accepted risk) and remaining checklist items (10 cm, amp-busy, full 10x replay, non-rail gate-off) remain **NOT RUN**. Task 21 external emitters (`CONFIG_AMUSANT_IR_EXT_TX`) and `sendcap` are merged in PR #12 (`e308569`, [`ir-ext-tx.md`](ir-ext-tx.md)). Spec: requirements 4.14 and 4.15, `design.md` sections 8.11 and 10, task 23.
 
 ## What it is
 One 38 kHz receiver module (CIRCUS Pi IR receiver, IRM-3638N3, silkscreen S1, V, G; owner-reported) gives a clean 3.3 V
@@ -65,10 +65,10 @@ assertion that they differ. This gate owns G10 only; its code never names G9. Ta
 |---|---|---|---|
 | off | off | accepted in every non-rail variant; no symbol of either gate linked | G9, G10 untouched in every phase |
 | on | off | Kconfig/CMake allow independent build; rejected by `check_config` for all declared variants (no declared variant enables TX without RX) | G9 output-low, RMT TX during a send; G10 untouched |
-| off | on | Kconfig/CMake allow independent build (as merged in PR #13); rejected by `check_config` on PR #12 because `BetaRail` now declares both TX and RX on | G9 untouched; G10 as in the table above |
+| off | on | Kconfig/CMake allow independent build (as merged in PR #13); rejected by `check_config` since PR #12 (`e308569`) because `BetaRail` now declares both TX and RX on | G9 untouched; G10 as in the table above |
 | on | on | **accepted in `BetaRail` only** (both gates enabled together, `sendcap` active) | G9 as above, G10 as above, no call crosses over |
 
-Kconfig and CMake allow `EXT_TX` and `EXT_RX` independently (with `AMUSANT_IR_SENDCAP` gated on both). In the declared build variants on PR #12, `BetaRail` enables both together (enforced by `check_config` against `config/sdkconfig.muse-amusant-v2-rail`), while all other variants keep both off.
+Kconfig and CMake allow `EXT_TX` and `EXT_RX` independently (with `AMUSANT_IR_SENDCAP` gated on both). In the declared build variants (since PR #12, `e308569`), `BetaRail` enables both together (enforced by `check_config` against `config/sdkconfig.muse-amusant-v2-rail`), while all other variants keep both off.
 
 ## Power, leases and the amplifier
 - The module is fed from `3V3_L2`, not EXT_5V. An external learn makes **no rail claim and no rail release**, takes no
@@ -145,7 +145,7 @@ The owner runs every flash command, after a fresh verified backup and with the d
 Record each step as PASS, FAIL, NOT RUN or NOT MET in `docs/v2/gate-g1.md` or its successor. The feature stays NOT RUN until then.
 
 ## Bench results (2026-12-26, `BetaRail-extio3`)
-**Image attribution:** all hardware runs below were collected on **`BetaRail-extio3`** (built from PR #12 history commit `02b387a`, `muse-gadget.bin` SHA-256 `8e8f797feaad3f13ae8423d6b11e23cfc5fb27795dce7aa47c36cb9a1c71d3b9`), which includes `CONFIG_AMUSANT_IR_EXT_TX` (task 21) in addition to `EXT_RX` + `dump ext`. The standalone RX-only split in PR #13 (`b1072f3`, merged as `8eeb495`) had offline host/Python verification only (no separate RX-only firmware build was run). PR #12 subsequently adds Task 21 (`BetaRail-extio4`, `5c75db0`).
+**Image attribution:** all hardware runs below were collected on **`BetaRail-extio3`** (built from PR #12 history commit `02b387a`, `muse-gadget.bin` SHA-256 `8e8f797feaad3f13ae8423d6b11e23cfc5fb27795dce7aa47c36cb9a1c71d3b9`), which includes `CONFIG_AMUSANT_IR_EXT_TX` (task 21) in addition to `EXT_RX` + `dump ext`. The standalone RX-only split in PR #13 (`b1072f3`, merged as `8eeb495`) had offline host/Python verification only (no separate RX-only firmware build was run). Task 21 (`BetaRail-extio4`, `5c75db0`) was subsequently merged in PR #12 (`e308569`).
 
 Raw logs are git-ignored under `.cache/v2/evidence/session/`; only redacted metrics appear below (no remote address/command hex, no network or device identifiers). The owner connected `V` directly to Hat2 `3V3` by housing silkscreen **without a multimeter voltage reading** (steps 1, 2, 13 remain **NOT RUN**; owner-accepted risk).
 
@@ -178,6 +178,6 @@ Raw logs are git-ignored under `.cache/v2/evidence/session/`; only redacted metr
 - Task 24 firmware implementation is not part of this PR.
 
 ## Not done here (open items)
-- The send-and-capture bench step of design 8.10 (G10 armed before a send on G9) is implemented in task 21 ([`ir-ext-tx.md`](ir-ext-tx.md), PR #12).
+- The send-and-capture bench step of design 8.10 (G10 armed before a send on G9) is implemented in task 21 ([`ir-ext-tx.md`](ir-ext-tx.md), merged in PR #12 `e308569`).
 - The learn screen of the built-in receiver is unchanged.
 - Internal pull-up on G10: not used; idle test (`g10_open=1 g10_close=1`) confirmed `S1` idles high on its own.
