@@ -108,11 +108,11 @@ size_t amusant_long_expand(const amusant_long_frame_t *f, uint32_t *words, size_
     }
     return n;
 }
-amusant_status_t amusant_long_tx_run(const amusant_long_tx_ops_t *ops, uint16_t ref, uint32_t timeout_ms)
+amusant_status_t amusant_long_tx_run_bytes(const amusant_long_tx_ops_t *ops, uint8_t proto, const uint8_t *bytes,
+                                           size_t len, uint32_t timeout_ms)
 {
-    const amusant_long_frame_t *f = amusant_long_find(ref);
-    const amusant_long_proto_t *p = f ? amusant_long_proto(f->proto) : NULL;
-    if (!ops || !p || p->payload_len > AMUSANT_LONG_PAYLOAD_MAX) {
+    const amusant_long_proto_t *p = amusant_long_proto(proto);
+    if (!ops || !p || !bytes || len != p->payload_len || p->payload_len > AMUSANT_LONG_PAYLOAD_MAX) {
         return AMUSANT_INVALID;
     }
     amusant_long_plan_t plan;
@@ -128,7 +128,7 @@ amusant_status_t amusant_long_tx_run(const amusant_long_tx_ops_t *ops, uint16_t 
     if (!plan.payload) {
         return AMUSANT_RESOURCE_LOW;
     }
-    memcpy(plan.payload, f->bytes, p->payload_len);
+    memcpy(plan.payload, bytes, p->payload_len);
     plan.len = p->payload_len;
     plan.header_word = amusant_long_header_word(p);
     plan.n_stop = amusant_long_stop_words(p, plan.stop_words);
@@ -168,4 +168,13 @@ amusant_status_t amusant_long_tx_run(const amusant_long_tx_ops_t *ops, uint16_t 
     }
     ops->release(ops->ctx, plan.payload);
     return st;
+}
+amusant_status_t amusant_long_tx_run(const amusant_long_tx_ops_t *ops, uint16_t ref, uint32_t timeout_ms)
+{
+    const amusant_long_frame_t *f = amusant_long_find(ref);
+    const amusant_long_proto_t *p = f ? amusant_long_proto(f->proto) : NULL;
+    if (!p) {
+        return AMUSANT_INVALID;
+    }
+    return amusant_long_tx_run_bytes(ops, f->proto, f->bytes, p->payload_len, timeout_ms);
 }

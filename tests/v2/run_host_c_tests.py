@@ -28,13 +28,15 @@ INCLUDE = ROOT / "components" / "amusant" / "include"
 SOURCES = [ROOT / "components" / "amusant" / name for name in (
     "amusant_diag_format.c", "amusant_nec.c", "amusant_lease.c", "amusant_records.c", "amusant_ir.c", "amusant_broker.c",
     "amusant_store.c", "amusant_tools.c", "amusant_muse.c", "amusant_ir_presets.c", "amusant_ir_long.c", "amusant_ir_dump.c",
-    "amusant_ir_ext_rx.c", "amusant_ir_ext_tx.c", "amusant_ir_sendcap.c")]
+    "amusant_ir_ext_rx.c", "amusant_ir_ext_tx.c", "amusant_ir_sendcap.c", "amusant_ir_learn_long.c")]
 # The Muse adapter parses and builds JSON: its test uses the SDK's own cJSON (the copy the device links).
 CJSON_DIR = ROOT / ".cache" / "v2" / "sdk" / "esp32" / "managed_components" / "espressif__cjson" / "cJSON"
 CJSON_TESTS = {"amusant_muse_test"}
 # Tests that build the sources with the preset gate on (the other tests build them with it off, as the default image does).
 PRESET_DEFINE = "-DCONFIG_AMUSANT_IR_PRESETS=1"
-PRESET_TESTS = {"amusant_presets_test", "amusant_long_test"}
+PRESET_TESTS = {"amusant_presets_test", "amusant_long_test", "amusant_ir_learn_long_test", "amusant_store_learn_long_test"}
+LEARN_LONG_DEFINE = "-DCONFIG_AMUSANT_IR_LEARN_LONG=1"
+LEARN_LONG_TESTS = {"amusant_ir_learn_long_test", "amusant_store_learn_long_test"}
 # The raw dump test builds them with the dump gate on (CONFIG_AMUSANT_IR_RAW_DUMP); the others build with it off.
 DUMP_DEFINE = "-DCONFIG_AMUSANT_IR_RAW_DUMP=1"
 DUMP_TESTS = {"amusant_ir_dump_test"}
@@ -101,7 +103,8 @@ def run_host() -> int:
             defs = ([PRESET_DEFINE] if test.stem in PRESET_TESTS else []) + ([DUMP_DEFINE] if test.stem in DUMP_TESTS else []) \
                    + ([EXT_RX_DEFINE] if test.stem in EXT_RX_TESTS else []) \
                    + ([DUMP_DEFINE, EXT_RX_DEFINE] if test.stem in EXT_DUMP_TESTS else []) \
-                   + ([EXT_RX_DEFINE, EXT_TX_DEFINE, PRESET_DEFINE] if test.stem in EXT_TX_TESTS else [])
+                   + ([EXT_RX_DEFINE, EXT_TX_DEFINE, PRESET_DEFINE] if test.stem in EXT_TX_TESTS else []) \
+                   + ([EXT_RX_DEFINE, LEARN_LONG_DEFINE] if test.stem in LEARN_LONG_TESTS else [])
             cmd = [cc, *FLAGS, *defs, f"-I{INCLUDE}", f"-I{STUBS}", f"-I{tmp}", str(test), *map(str, SOURCES), *extra, "-o", str(exe)]
             print("+", " ".join(cmd))
             if subprocess.run(cmd).returncode != 0:

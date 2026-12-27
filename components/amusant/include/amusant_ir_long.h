@@ -77,6 +77,10 @@ typedef struct {
  * path (a failed step releases exactly what the earlier steps made). AMUSANT_OK when the transmission finished,
  * AMUSANT_INVALID for an unknown ref, AMUSANT_RESOURCE_LOW for an allocation failure, else the failing call's status. */
 amusant_status_t amusant_long_tx_run(const amusant_long_tx_ops_t *ops, uint16_t ref, uint32_t timeout_ms);
+/* Shared encoder path for both built-in frames and task 24 learned long frames: validates proto/length before any RMT
+ * call, then runs carrier, payload copy, composite encoder, transmit, wait and cleanup. */
+amusant_status_t amusant_long_tx_run_bytes(const amusant_long_tx_ops_t *ops, uint8_t proto, const uint8_t *bytes,
+                                           size_t len, uint32_t timeout_ms);
 #ifdef __cplusplus
 }
 #endif

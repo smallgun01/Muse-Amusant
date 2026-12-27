@@ -26,6 +26,9 @@
 #include "amusant_lease.h"
 #include "amusant_nec.h"
 #include "amusant_types.h"
+#if CONFIG_AMUSANT_IR_LEARN_LONG
+#include "amusant_ir_learn_long.h"
+#endif
 #if CONFIG_AMUSANT_IR_RAW_DUMP && CONFIG_AMUSANT_IR_EXT_RX
 #define AMUSANT_IR_EXT_DUMP 1 /* capture-only raw dump on G10 (task 24 go/no-go, design 11.7): no rail, no store, no send */
 #else
@@ -94,6 +97,11 @@ typedef struct {
      * receiver: rx_close closes whichever receiver is open. A failed open releases the pin itself (no rx_close follows). */
     amusant_status_t (*rx_open_ext)(void *ctx);
 #endif
+#if CONFIG_AMUSANT_IR_LEARN_LONG
+    /* Task 24: shared encoder path for a stored learned long frame, and RAM-only slot loader called before any lease/rail claim. */
+    amusant_status_t (*tx_send_long_bytes)(void *ctx, uint8_t proto, const uint8_t *bytes, size_t len, uint32_t timeout_ms);
+    bool (*long_slot_load)(void *ctx, uint8_t proto, uint8_t slot_id, amusant_learnlong_frame_t *out);
+#endif
 #if AMUSANT_IR_SENDCAP
     /* Send-and-capture bench step (both Grove gates on; NULL = unsupported before any admission). rx_open_cap is rx_open_ext with a
      * receive buffer of AMUSANT_IR_SENDCAP_RX_WORDS symbols (a failed open releases the pin itself); rx_arm and rx_close are the
@@ -160,6 +168,10 @@ typedef struct amusant_ir_learn_result {
     amusant_ir_dump_reason_t dump_reason;
 #if CONFIG_AMUSANT_IR_EXT_RX
     bool ext; /* the learn used the external receiver (amusant_ir_ext_learn_begin); false: the built-in receiver */
+#endif
+#if CONFIG_AMUSANT_IR_LEARN_LONG
+    bool have_long;                        /* true when status == AMUSANT_OK and a long frame was learned */
+    amusant_learnlong_frame_t long_frame;  /* validated decoded bytes; never passed to rx_summary */
 #endif
 } amusant_ir_learn_result_t;
 

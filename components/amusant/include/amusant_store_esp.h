@@ -45,6 +45,14 @@ typedef struct {
 
 void amusant_store_esp_status(amusant_store_esp_status_t *out);
 
+#if CONFIG_AMUSANT_IR_LEARN_LONG
+/* RAM-only lookup of a learned long frame for wired-only bench readback (req 4.19). */
+amusant_status_t amusant_store_esp_read_long(const char *record_id, amusant_source_t source,
+                                             amusant_learnlong_frame_t *out);
+/* RAM-only slot lookup for the TX path after amusant_store_resolve authorized the record. */
+bool amusant_store_esp_load_long_slot(uint8_t proto, uint8_t slot_id, amusant_learnlong_frame_t *out);
+#endif
+
 /* owner_data.c seam (0005), on the forget's caller: closes the store at once
  * (every later access refused until the restart), then erases its records
  * and Muse permissions and reads them back. false: they could not all be

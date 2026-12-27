@@ -36,7 +36,7 @@ SIG_VERSION_RSA = 0x02
 # 2 reserved, image_digest[32], RSA-3072 key (776), signature[384], block_crc, 16 padding = 1216 B.
 SIG_DIGEST_OFF = 4
 SIG_CRC_OFF = 1196
-REPORT_SCHEMA = 11  # 2: signature CRC/digest checks; 3: rmt / amusant_ir symbol counts and the amusant.ir word (IR core);
+REPORT_SCHEMA = 12  # 2: signature CRC/digest checks; 3: rmt / amusant_ir symbol counts and the amusant.ir word (IR core);
                     # 4: store / tools symbol counts; 5: Muse command counts and words, device guide size;
                     # 6: companion symbol counts and the tts provisioning words;
                     # 7: curated transmit preset symbol count (CONFIG_AMUSANT_IR_PRESETS)
@@ -44,6 +44,7 @@ REPORT_SCHEMA = 11  # 2: signature CRC/digest checks; 3: rmt / amusant_ir symbol
                     # 9: external IR receiver symbol count (CONFIG_AMUSANT_IR_EXT_RX)
                     # 10: capture-only external raw dump symbol count (AMUSANT_IR_EXT_DUMP)
                     # 11: external IR emitter (CONFIG_AMUSANT_IR_EXT_TX) and sendcap (AMUSANT_IR_SENDCAP) symbol counts
+                    # 12: learned long-frame decoder (CONFIG_AMUSANT_IR_LEARN_LONG) symbol count
 
 
 # --------------------------------------------------------------------------- patches
@@ -266,6 +267,7 @@ PRESETS_SYMBOL = "CONFIG_AMUSANT_IR_PRESETS"
 RAIL_SYMBOL = "CONFIG_AMUSANT_IR_RAIL_ALLOWED"
 EXT_RX_SYMBOL = "CONFIG_AMUSANT_IR_EXT_RX"
 EXT_TX_SYMBOL = "CONFIG_AMUSANT_IR_EXT_TX"
+LEARN_LONG_SYMBOL = "CONFIG_AMUSANT_IR_LEARN_LONG"
 
 
 def check_config(cfg: dict[str, str], variant: str) -> list[str]:
@@ -315,6 +317,12 @@ def check_config(cfg: dict[str, str], variant: str) -> list[str]:
         # and 8.11). Which variants may turn it on is the exact symbol set above: the rail overlay's.
         if is_on(cfg, EXT_TX_SYMBOL) and not is_on(cfg, RAIL_SYMBOL):
             problems.append(f"{EXT_TX_SYMBOL}=y needs {RAIL_SYMBOL}=y (the external emitters are BetaRail only)")
+        # Kconfig: AMUSANT_IR_LEARN_LONG depends on AMUSANT_IR_EXT_RX && AMUSANT_IR_STORE (task 24, design 11.7).
+        if is_on(cfg, LEARN_LONG_SYMBOL):
+            if not is_on(cfg, EXT_RX_SYMBOL):
+                problems.append(f"{LEARN_LONG_SYMBOL}=y needs {EXT_RX_SYMBOL}=y (learned long frames require external RX)")
+            if not is_on(cfg, "CONFIG_AMUSANT_IR_STORE"):
+                problems.append(f"{LEARN_LONG_SYMBOL}=y needs CONFIG_AMUSANT_IR_STORE=y (learned long frames require the store)")
         if COMPANION_SYMBOL in want_on:
             for key, want in COMPANION_REQUIRED.items():
                 got = cfg.get(key)
@@ -420,6 +428,8 @@ SYMBOL_PATTERNS = {
     # link only with CONFIG_AMUSANT_IR_EXT_TX; sendcap links separately when both EXT_TX and EXT_RX are on (schema 11).
     "amusant_ir_ext_tx": re.compile(r"^amusant_(ir_ext_tx_|tx_sampler_|tx_report_|tx_gap_|ir_esp_tx_|ir_bench_tx_|board_vout5_)"),
     "amusant_ir_sendcap": re.compile(r"^amusant_(sendcap_|ir_sendcap)"),
+    # Learned long-frame decoder (task 24, schema 12). Uses amusant_learnlong_ to stay disjoint from amusant_ir_ and amusant_long_.
+    "amusant_ir_learn_long": re.compile(r"^amusant_learnlong_"),
     # The Muse command core, its cJSON adapter and its ESP binding link only with CONFIG_AMUSANT_IR_MUSE.
     "amusant_muse": re.compile(r"^amusant_muse_"),
     # The ported companion patches. Each links only with its gate (companion variants only).
@@ -534,6 +544,13 @@ def link_problems(variant: str, counts: dict[str, int] | None, has_diag_word: bo
                 problems.append(f"{variant} build links no external raw dump symbol (both gates on)")
         elif counts["amusant_ir_ext_dump"]:
             problems.append(f"{variant} build links {counts['amusant_ir_ext_dump']} external raw dump symbols (gate off must link none)")
+    # The learned long-frame decoder only with its gate (schema 12); checked whenever present.
+    if "amusant_ir_learn_long" in counts:
+        if LEARN_LONG_SYMBOL in symbols:
+            if not counts["amusant_ir_learn_long"]:
+                problems.append(f"{variant} build links no learned long-frame symbol (gate on)")
+        elif counts["amusant_ir_learn_long"]:
+            problems.append(f"{variant} build links {counts['amusant_ir_learn_long']} learned long-frame symbols (gate off must link none)")
     # The Muse command code and the two registered command names only with the Muse gate (schema 5).
     if "amusant_muse" in counts or has_muse_words is not None:
         if "CONFIG_AMUSANT_IR_MUSE" in symbols:

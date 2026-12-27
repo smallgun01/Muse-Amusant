@@ -69,6 +69,9 @@ typedef enum {
     AMUSANT_NEC_STANDARD = 1, /* address byte + its inverse; address <= 0xFF */
     AMUSANT_NEC_EXTENDED = 2, /* 16-bit address whose high byte is not the inverse of the low byte */
     AMUSANT_FRAME_LONG_REF = 3, /* not a NEC frame: a reference to a built-in fixed long frame (see below) */
+#if CONFIG_AMUSANT_IR_LEARN_LONG
+    AMUSANT_FRAME_LONG_LEARNED = 4, /* task 24: reference to a device-learned long-frame slot (1..4) in store schema 2 */
+#endif
 } amusant_nec_variant_t;
 
 typedef struct {
@@ -111,6 +114,10 @@ const char *amusant_nec_result_name(amusant_nec_result_t r);
 /* A well-formed reference (protocol known, id in range, command 0). Whether the image has the frame is not checked here. */
 bool amusant_frame_is_long_ref(const amusant_nec_frame_t *f);
 amusant_nec_frame_t amusant_frame_make_long_ref(uint8_t protocol, uint8_t id);
+#if CONFIG_AMUSANT_IR_LEARN_LONG
+bool amusant_frame_is_long_learned(const amusant_nec_frame_t *f);
+amusant_nec_frame_t amusant_frame_make_long_learned(uint8_t protocol, uint8_t slot_id, uint8_t len);
+#endif
 /* A frame the store and the broker may hold: a valid NEC frame or a well-formed long-frame reference. */
 bool amusant_frame_holdable(const amusant_nec_frame_t *f);
 /* True for a canonical frame: STANDARD with address <= 0xFF, or EXTENDED
