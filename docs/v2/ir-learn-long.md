@@ -1,6 +1,6 @@
 # Learned long IR frames on the device (task 24)
 
-Status: **implemented and hardware-bench verified (`BetaRail-learnlong1`, commit `1eeae9b`).** Real A/C actuation (Menu ON, Muse `ir.send` OFF ×2) is **OWNER-REPORTED PASS** (2026-12-27). Cold-boot NVS persistence and schema 1→2 upgrade (`records: 5 -> 9`, `unusable: 0`) are **VERIFIED**. Official `requirements.md` 4.19 verification: **C1 PASS**, **C2 PASS** *(owner-approved 2026-12-27 narrow clock-field exception for RF09T1 minute-of-day bytes `(39, 40)` and `(41, 42)`)*, **C3 PASS**, **C4 NOTE: measured at 25°C (`64/9B`) vs reference 26°C (`68/97`)** (all other must-match bytes equal), **C5 recorded**. Spec: requirements 4.16 to 4.19, `design.md` section 11, task 24.
+Status: **DONE — implemented and formally hardware-bench verified on `BetaRail-learnlong1` (commit `1eeae9b`, 2026-12-27).** Real A/C actuation (Menu ON, Muse `ir.send` OFF ×2, 25°C pre-test) is **OWNER-REPORTED PASS**. Cold-boot NVS persistence, schema 1→2 upgrade (`records: 5 -> 9`, `unusable: 0`), and slot reclamation (`ir8..ir11` deleted → `ir12..ir15` saved, `gen:29`) are **VERIFIED**. Formal `requirements.md` 4.19 (26°C): **C1 PASS**, **C2 PASS** *(owner-approved 2026-12-27 narrow clock-field exception for RF09T1 minute-of-day bytes `(39, 40)` and `(41, 42)`)*, **C3 PASS**, **C4 PASS (`diffs=[]` on all 4 frames)**, **C5 recorded**. Spec: requirements 4.16 to 4.19, `design.md` section 11, task 24.
 
 ## Architecture & gate
 - **Gate:** `CONFIG_AMUSANT_IR_LEARN_LONG` (default `n`, `depends on AMUSANT_IR_EXT_RX && AMUSANT_IR_STORE`), enabled only in `config/sdkconfig.muse-amusant-v2-rail` (`BetaRail` only; no new variant, `AGENTS.md` invariants 4 and 11 unchanged). Owns no GPIO pin (captures on G10 under `CONFIG_AMUSANT_IR_EXT_RX`).
@@ -13,7 +13,7 @@ Status: **implemented and hardware-bench verified (`BetaRail-learnlong1`, commit
 - **Shared TX path:** `amusant_long_tx_run_bytes()` extracted in [`amusant_ir_long.c`](../../components/amusant/amusant_ir_long.c) so built-in presets and learned long frames use the exact same composite RMT encoder, leases, rate limit, `EXT_5V` rail rules (ADR-6), and G9 external emitters. Missing slot or `repeats != 0` refuses before any lease or rail claim.
 - **UI & privacy:** `AMUSANT_TOOLS_PREVIEW` shows only `AC344 learned` and `43 bytes` (no address, tag, or hex). Muse `ir.list` exposes no payload bytes.
 - **Wired-only readback:** `>amusant.ir long <id>` (`amusant_ir_console.c`, behind `amusant_diag_wired_source()`, cold-boot auto-load guard; absent from Muse and BLE allow-lists).
-- **Rollback:** pre-schema-2 firmware refuses schema 2 as `AMUSANT_UNSUPPORTED` rather than corrupting it; delete learned records before rolling back to pre-PR #7 firmware (`ir-tx-presets.md` 6.6).
+- **Rollback (corrected per schema 2 code):** once any write runs under `CONFIG_AMUSANT_IR_LEARN_LONG=y`, the NVS blob is upgraded from schema 1 (`596 B`, `buf[4] == 1`) to schema 2 (`868 B`, `buf[4] == 2`). Deleting individual learned long records clears their sidecar slots **but does not downgrade `buf[4]` back to `1`**. Schema-1 firmware with `buf[4] > AMUSANT_STORE_SCHEMA` checks (`main`, PR #12, PR #13) marks it `AMUSANT_STORE_INCOMPATIBLE` (`Store newer`) and refuses read and overwrite; older firmware that judges it `DAMAGED` will overwrite existing NEC records on a fresh save. Roll back by **restoring the pre-upgrade flash backup** (e.g. `pre-learnlong1.bin`) or wiping and re-learning on the older firmware (`docs/v2/ir-store-ui.md` top note).
 
 ## Build evidence (`BetaRail-learnlong1`, commit `1eeae9b`)
 - ESP-IDF v6.0.3, `report_schema: 12`, `config_problems: []`, `signature_problems: []`, `link_problems: []`, `dependencies.lock` unchanged (`88b8e37b...`).
@@ -36,16 +36,19 @@ Raw logs remain git-ignored under `.cache/v2/evidence/session/`.
 2. **4× AC344 external learns (`t24-learn2-20261227-141126.raw.log`):** remote ≥ 30 cm from `IRM-3638N3` on `3V3_L2` + G10 (earlier `t24-learn-20261227-140809.raw.log` had unpowered receiver `g10_open=0 toggles=0`, immediately fixed by restoring power):
    - `14:11:34` (`ir8`, ON), `14:11:44` (`ir9`, OFF), `14:12:43` (`ir10`, ON, **+69 s**), `14:12:52` (`ir11`, OFF): all 4 **`status=ok`**, `rmt_syms=346`, `g10_open=1 g10_close=1`, **`rail_held=0 rail_fault=0`**, continuous `ws=up`, `int=76K/58K min=67K`.
 3. **Cold-boot persistence & auto-load (`t24-readback-20261227-141539.raw.log`):** started `store:"unloaded"`, first `>amusant.ir long ir8` returned `pending (loading store; retry)`, subsequent readbacks returned all 4 records (`ir8..ir11`), `ir12..ir16` returned `not_found`, `store:"ready", records:9, unusable:0, gen:19, slot_invalid:0`.
-4. **Actuation (`t24-learn2-20261227-142818.raw.log`):** 1 Menu `Send` (ON, `14:28:54`, `samples=52`, `vout5 max=5124 mV`) + `Muse IR access ON` (`14:29:24`) + 2 Muse `ir.send` (OFF, `14:29:52`, `samples=51`, `vout5 max=5126 mV`; `14:30:49`, `samples=52`). All `failed_reads=0`, `gap_max_us=12,205–14,141 us`, zero reset/brownout. **Owner confirmed A/C actuated on all 3 sends (3/3 PASS).**
+4. **Actuation (25°C pre-test, `t24-learn2-20261227-142818.raw.log`):** 1 Menu `Send` (ON, `14:28:54`, `samples=52`, `vout5 max=5124 mV`) + `Muse IR access ON` (`14:29:24`) + 2 Muse `ir.send` (OFF, `14:29:52`, `samples=51`, `vout5 max=5126 mV`; `14:30:49`, `samples=52`). All `failed_reads=0`, `gap_max_us=12,205–14,141 us`, zero reset/brownout. **Owner confirmed A/C actuated on all 3 sends (3/3 PASS).**
+5. **Formal 26°C acceptance & slot reclamation (`t24-26c-learn-20261227-163655.raw.log`, `t24-26c-20261227-163933.raw.log`):** deleted `ir8..ir11` via Menu (reclaiming all 4 long slots), switched remote to **cool / 26°C / auto fan / default swing**, learned `ir12` ON (`16:37:01`), `ir13` OFF (`16:37:10`), `ir14` ON (`16:38:21`, **+80 s**), `ir15` OFF (`16:38:30`) — all 4 `status=ok`, `rmt_syms=346`, `g10_open=1 g10_close=1`, `rail_held=0 rail_fault=0`. Cold-reboot readback (`store:"unloaded"` → auto-load) returned exact `ir12..ir15`, `ir16..ir17` `not_found`, `store:"ready", records:9, unusable:0, gen:29, slot_invalid:0`.
 
-### Official `requirements.md` 4.19 C1–C5 verification
+### Formal `requirements.md` 4.19 C1–C5 verification (26°C, `ir12..ir15`) — **PASS**
 | Check | Result | Detail |
 |---|---|---|
-| C1 (integrity) | **PASS** | All 4 frames length 43; every inverse pair `(3,4)..(41,42)` satisfies `a ^ b == 0xFF` |
-| C2 (stability, +69 s) | **PASS** *(amended)* | Only bytes `(41, 42)` changed (`7D/82` → `7E/81`, +1/min live clock); all other 41 bytes identical. Owner approved narrow clock-field exception (2026-12-27) in `requirements.md` 4.19 |
-| C3 (ON vs OFF) | **PASS** | Both pairs differ **only** at `(27, 28)` (`F1/0E` vs `E1/1E`) |
-| C4 (reference match) | **25°C note** | Only `(13, 14)` differed (`64/9B` 25°C vs built-in `68/97` 26°C); all other must-match bytes identical |
-| C5 (unobserved range) | Recorded | `(39, 40) = 03/FC` (ref `00/FF`), `(41, 42) = 7D/82` and `7E/81` (ref `00/FF`) |
+| C1 (integrity) | **PASS** | All 4 frames length 43; every inverse pair `(3,4)..(41,42)` satisfies `a ^ b == 0xFF` (`bad_pairs=[]`) |
+| C2 (stability, +80 s) | **PASS** *(amended)* | Only bytes `(41, 42)` changed (`0F/F0` → `10/EF`, +1/min live clock); all other 41 bytes identical. Owner approved narrow clock-field exception (2026-12-27) in `requirements.md` 4.19 |
+| C3 (ON vs OFF) | **PASS** | Both pairs differ **only** at `(27, 28)` (`F1/0E` vs `E1/1E`); clock bytes match within each ON/OFF pair |
+| C4 (reference match, 26°C) | **PASS** | **`diffs=[]`** on all 4 frames (`L_on`, `L_off`, `L_on2`, `L_off2`) against `hitachi_ac344.build(True/False)` |
+| C5 (unobserved range) | Recorded | `(39, 40) = 04/FB` (ref `00/FF`); `(41, 42) = 0F/F0` (`ir12`/`ir13`) and `10/EF` (`ir14`/`ir15`) (ref `00/FF`; governed by C1/C2/C3 clock rule) |
+
+*(Earlier 25°C pre-test `ir8..ir11`: C1 PASS, C2 PASS `7D/82`→`7E/81` [+69 s], C3 PASS, 25°C `(13,14)=64/9B` vs 26°C ref `68/97` with all other must-match bytes equal; owner-confirmed 3/3 A/C actuation.)*
 
 ### RF09T1 live minute-of-day clock evidence
 Comparing the 2026-12-26 dumps (`docs/v2/ir-ext-rx.md`) with the 2026-12-27 learned frames shows bytes `(39, 41)` encode big-endian `minutes_since_midnight` (with bitwise complements in `(40, 42)`), running consistently **+42 min** ahead of the PC clock across an ~18 h span:
@@ -56,6 +59,8 @@ Comparing the 2026-12-26 dumps (`docs/v2/ir-ext-rx.md`) with the 2026-12-27 lear
 | `2026-12-26 20:03` (dump OFF) | `04 DD` | `1245` | `20:45` | **+42 min** |
 | `2026-12-27 14:11` (`ir8`/`ir9`) | `03 7D` | `893` | `14:53` | **+42 min** |
 | `2026-12-27 14:12` (`ir10`/`ir11`) | `03 7E` | `894` | `14:54` | **+42 min** |
+| `2026-12-27 16:37` (`ir12`/`ir13`, 26°C) | `04 0F` | `1039` | `17:19` | **+42 min** |
+| `2026-12-27 16:38` (`ir14`/`ir15`, 26°C) | `04 10` | `1040` | `17:20` | **+42 min** |
 
 ## Minor / residual notes
 - **Cosmetic log line:** during a valid AC344 learn, `amusant_ir_learn_poll` emits one `@amusant.ir.rx n=346 ... reason=bad_length` line from the preceding NEC length check before routing into `amusant_learnlong_decode()`. Harmless; left unchanged here so `BetaRail-learnlong1` matches the exact tested commit `1eeae9b`.
