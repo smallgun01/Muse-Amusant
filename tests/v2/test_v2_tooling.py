@@ -27,6 +27,8 @@ import unittest
 import zlib
 from pathlib import Path
 
+from _ps_runner import WarmPowerShell
+
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("v2_tools", ROOT / "scripts" / "v2" / "v2_tools.py")
 v2 = importlib.util.module_from_spec(spec)
@@ -147,18 +149,21 @@ class VariantContractTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "win32" and shutil.which("powershell"), "Windows PowerShell 5.1 only (NOT RUN elsewhere)")
     def test_scripts_refuse_a_variant_not_in_the_manifest(self):
-        for name in SCRIPTS:
-            for bad in ("NoSuchVariant", "x" + next(iter(MANIFEST["variants"]))):
-                r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-                                    str(ROOT / "scripts" / "v2" / name), "-Variant", bad],
-                                   capture_output=True, text=True, timeout=120)
-                self.assertNotEqual(r.returncode, 0, f"{name} -Variant {bad}")
-                self.assertTrue("not declared in config/v2/sources.json" in r.stdout + r.stderr, f"{name} -Variant {bad}")
-                if name == "Build-AmusantV2.ps1":  # the refusal lists what the manifest declares, with descriptions
-                    shown = re.sub(r"\s+", " ", r.stdout + r.stderr)
-                    for vname, vspec in MANIFEST["variants"].items():
-                        self.assertIn(vname, shown)
-                        self.assertIn(re.sub(r"\s+", "", vspec["description"])[:40], re.sub(r"\s+", "", shown))   # the console wraps lines
+        ps = WarmPowerShell("powershell")
+        try:
+            first = next(iter(MANIFEST["variants"]))
+            for name in SCRIPTS:
+                for bad in ("NoSuchVariant", "x" + first):
+                    r = ps.run_file(ROOT / "scripts" / "v2" / name, ["-Variant", bad])
+                    self.assertNotEqual(r.returncode, 0, f"{name} -Variant {bad}")
+                    self.assertTrue("not declared in config/v2/sources.json" in r.stdout + r.stderr, f"{name} -Variant {bad}")
+                    if name == "Build-AmusantV2.ps1":  # the refusal lists what the manifest declares, with descriptions
+                        shown = re.sub(r"\s+", " ", r.stdout + r.stderr)
+                        for vname, vspec in MANIFEST["variants"].items():
+                            self.assertIn(vname, shown)
+                            self.assertIn(re.sub(r"\s+", "", vspec["description"])[:40], re.sub(r"\s+", "", shown))   # the console wraps lines
+        finally:
+            ps.close()
 
     def test_build_script_serializes_builds_on_the_shared_sdk_cache(self):
         text = SCRIPTS["Build-AmusantV2.ps1"]
@@ -176,6 +181,13 @@ class FontToolCleanupTests(unittest.TestCase):
     """Prepare-NotoTcFont.ps1 -CleanupOnly and the existing-font check. Each test runs a COPY of the script inside a fake
     repository in the OS temp dir (the script derives its repo root from its own location), so no real repository, no
     network and no tools are involved. Junction cases put a 'victim' tree with sentinel files behind the link."""
+    @classmethod
+    def setUpClass(cls):
+        cls._ps = WarmPowerShell("powershell") if (sys.platform == "win32" and shutil.which("powershell")) else None
+    @classmethod
+    def tearDownClass(cls):
+        if cls._ps is not None:
+            cls._ps.close()
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="prep-font-test-"))
         self.links: list[Path] = []
@@ -208,8 +220,8 @@ class FontToolCleanupTests(unittest.TestCase):
     def _files(root: Path) -> list[str]:
         return sorted(str(p.relative_to(root)) for p in root.rglob("*") if p.is_file())
     def _run(self, script: Path, *args: str):
-        return subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), *args],
-                              capture_output=True, text=True, timeout=120)
+        assert self._ps is not None
+        return self._ps.run_file(script, list(args))
     def _victim(self) -> tuple[Path, list[str]]:
         victim = self.tmp / "victim"
         self._layout(victim)
@@ -768,22 +780,34 @@ SEAM_BASE = "".join(f"line {i}\n" for i in range(1, 41))
 class SdkTreeGuardTests(unittest.TestCase):
     """v2_tools.sdk_tree_problems on a scratch repository (real git, no fakes)."""
 
+    @classmethod
+    def setUpClass(cls):
+        cls._tmpl_tmp = tempfile.TemporaryDirectory()
+        cls._tmpl_root = Path(cls._tmpl_tmp.name) / "sdk"
+        (cls._tmpl_root / "main").mkdir(parents=True)
+        git(cls._tmpl_root, "init", "-q")
+        (cls._tmpl_root / ".gitignore").write_bytes(b"build-*/\n")
+        (cls._tmpl_root / "main" / "glue.c").write_bytes(SEAM_BASE.encode())
+        (cls._tmpl_root / "main" / "other.c").write_bytes(b"int other;\n")
+        git(cls._tmpl_root, "add", "-A")
+        git(cls._tmpl_root, "commit", "-q", "-m", "base")
+        # The seam: one added line near the top of glue.c, taken as a patch.
+        glue = cls._tmpl_root / "main" / "glue.c"
+        glue.write_bytes(SEAM_BASE.replace("line 5\n", "line 5\n#if SEAM\n#endif\n").encode())
+        cls._tmpl_patch = Path(cls._tmpl_tmp.name) / "seam.patch"
+        cls._tmpl_patch.write_bytes(git(cls._tmpl_root, "diff").encode())
+        git(cls._tmpl_root, "checkout", "-q", "--", ".")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmpl_tmp.cleanup()
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name) / "sdk"
-        (self.root / "main").mkdir(parents=True)
-        git(self.root, "init", "-q")
-        (self.root / ".gitignore").write_bytes(b"build-*/\n")
-        (self.root / "main" / "glue.c").write_bytes(SEAM_BASE.encode())
-        (self.root / "main" / "other.c").write_bytes(b"int other;\n")
-        git(self.root, "add", "-A")
-        git(self.root, "commit", "-q", "-m", "base")
-        # The seam: one added line near the top of glue.c, taken as a patch.
-        glue = self.root / "main" / "glue.c"
-        glue.write_bytes(SEAM_BASE.replace("line 5\n", "line 5\n#if SEAM\n#endif\n").encode())
+        shutil.copytree(self._tmpl_root, self.root)
         self.patch = Path(self.tmp.name) / "seam.patch"
-        self.patch.write_bytes(git(self.root, "diff").encode())
-        git(self.root, "checkout", "-q", "--", ".")
+        shutil.copyfile(self._tmpl_patch, self.patch)
 
     def tearDown(self):
         self.tmp.cleanup()
