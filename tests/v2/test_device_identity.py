@@ -18,6 +18,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from _ps_runner import WarmPowerShell
+
 ROOT = Path(__file__).resolve().parents[2]
 RESTORE = ROOT / "scripts" / "v2" / "restore"
 spec = importlib.util.spec_from_file_location("device_identity", RESTORE / "device_identity.py")
@@ -191,17 +193,27 @@ class CommandLineTests(unittest.TestCase):
 class RestoreImageGateTests(unittest.TestCase):
     """Restore-Image.ps1 stops on the identity record before it reads the image, looks for esptool or touches a port."""
 
+    @classmethod
+    def setUpClass(cls):
+        cls._ps = WarmPowerShell("powershell")
+        cls._ps.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._ps.close()
+
     def run_restore(self, *extra):
         with tempfile.TemporaryDirectory() as logs:
-            return subprocess.run(
-                ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(RESTORE / "Restore-Image.ps1"),
-                 "-Image", "missing.bin", "-ExpectedSha256", SHA, "-LogDir", logs, *extra],
-                capture_output=True, text=True, timeout=120)
+            return self._ps.run_file(
+                RESTORE / "Restore-Image.ps1",
+                ["-Image", "missing.bin", "-ExpectedSha256", SHA, "-LogDir", logs, *extra],
+            )
 
     def test_missing_record_refuses_even_with_yes(self):
         with tempfile.TemporaryDirectory() as tmp:
+            rec = str(Path(tmp) / "none.json")
             for flags in ([], ["-Yes"], ["-DryRun"], ["-Yes", "-DryRun"]):
-                r = self.run_restore("-IdentityFile", str(Path(tmp) / "none.json"), *flags)
+                r = self.run_restore("-IdentityFile", rec, *flags)
                 self.assertEqual(r.returncode, 1, flags)
                 self.assertTrue("identity record not found" in r.stdout, flags)
                 self.assertFalse("RESULT: PASS" in r.stdout, flags)

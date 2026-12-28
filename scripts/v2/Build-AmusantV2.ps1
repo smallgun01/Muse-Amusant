@@ -282,6 +282,10 @@ if (Test-Path $repoLock) { Copy-Item -LiteralPath $repoLock -Destination $projec
 $ccacheArgs = @()
 if (-not $NoCcache) {
     $env:CCACHE_DIR = Join-Path $repoRoot ($manifest.build.ccache_dir -replace "/", "\")
+    # No __DATE__/__TIME__/__TIMESTAMP__ in components/amusant or patches/v2; skipping
+    # mtime/ctime checks keeps ccache in fast Direct mode instead of falling back to gcc -E.
+    # Content hashes remain strictly checked by ccache.
+    $env:CCACHE_SLOPPINESS = "include_file_mtime,include_file_ctime"
     $ccacheArgs = @("--ccache")
 }
 $evidence = Join-Path $repoRoot (($manifest.build.evidence_dir -replace "/", "\") + "\$Variant")

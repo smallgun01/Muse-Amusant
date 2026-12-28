@@ -9,6 +9,8 @@ import unittest
 from datetime import datetime
 from pathlib import Path
 
+from _ps_runner import WarmPowerShell
+
 ROOT = Path(__file__).resolve().parents[2]
 SESSION = ROOT / "scripts" / "v2" / "session"
 
@@ -107,16 +109,27 @@ class Summary(unittest.TestCase):
 PS_EXE = shutil.which("pwsh") or shutil.which("powershell")
 
 
+def build_parse_command(paths) -> str:
+    """Build a single PowerShell command that parses every path and exits 1 on any error."""
+    quoted = ",".join(f"'{p}'" for p in paths)
+    return (
+        f"$bad=0; foreach($f in @({quoted})) {{ "
+        "$e=$null; "
+        "[void][System.Management.Automation.Language.Parser]::ParseFile($f,[ref]$null,[ref]$e); "
+        "if($e){ $bad=1; $f; $e | ForEach-Object { $_.Message } } "
+        "}; exit $bad"
+    )
+
+
 @unittest.skipUnless(PS_EXE, "needs pwsh or Windows PowerShell")
 class PowerShellParse(unittest.TestCase):
     """Runs wherever a PowerShell exists (pwsh is preinstalled on GitHub ubuntu-24.04 runners)."""
 
     def test_scripts_parse(self):
-        for name in ("Backup-Flash.ps1", "Flash-Image.ps1", "Capture.ps1"):
-            cmd = ("$e=$null;[void][System.Management.Automation.Language.Parser]::ParseFile("
-                   f"'{SESSION / name}',[ref]$null,[ref]$e);if($e){{$e|%{{$_.Message}};exit 1}}")
-            r = subprocess.run([PS_EXE, "-NoProfile", "-Command", cmd], capture_output=True, text=True)
-            self.assertEqual(r.returncode, 0, name + r.stdout)
+        names = ("Backup-Flash.ps1", "Flash-Image.ps1", "Capture.ps1")
+        cmd = build_parse_command([SESSION / name for name in names])
+        r = subprocess.run([PS_EXE, "-NoProfile", "-Command", cmd], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
 # Round 2 (R2-1): the four rejections that guard the flash. One entry per rule: the script, the check that
@@ -191,6 +204,18 @@ class RejectionRulesStatic(unittest.TestCase):
                      "needs Windows PowerShell (or V2_PS_BEHAVIOUR=1 with pwsh)")
 class PowerShellScripts(unittest.TestCase):
 
+    @classmethod
+    def setUpClass(cls):
+        cls._ps = WarmPowerShell(PS_EXE)
+        cls._ps.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._ps.close()
+
+    def _run_ps(self, script, *args):
+        return self._ps.run_file(script, list(args))
+
     def _flash(self, tmp, sizes, hash_override=None, args_text=None, backup=None, log_dir=None, extra=None):
         """Run Flash-Image.ps1 -DryRun on a synthetic build dir; checks fail before any tool or port is used."""
         import hashlib, json
@@ -202,11 +227,10 @@ class PowerShellScripts(unittest.TestCase):
             "flash_files": names}), encoding="utf-8")
         h = {o: hashlib.sha256(Path(tmp, n).read_bytes()).hexdigest() for o, n in names.items()}
         h.update(hash_override or {})
-        cmd = [PS_EXE, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(SESSION / "Flash-Image.ps1"),
-               "-BuildDir", tmp, "-ExpectedAppSha256", h["0x20000"], "-ExpectedBootloaderSha256", h["0x0"],
-               "-ExpectedPartitionTableSha256", h["0x10000"], "-ExpectedOtadataSha256", h["0x1d000"],
-               "-Backup", backup or os.path.join(tmp, "none.bin"), "-LogDir", log_dir or tmp, "-DryRun"] + list(extra or [])
-        return subprocess.run(cmd, capture_output=True, text=True)
+        args = ["-BuildDir", tmp, "-ExpectedAppSha256", h["0x20000"], "-ExpectedBootloaderSha256", h["0x0"],
+                "-ExpectedPartitionTableSha256", h["0x10000"], "-ExpectedOtadataSha256", h["0x1d000"],
+                "-Backup", backup or os.path.join(tmp, "none.bin"), "-LogDir", log_dir or tmp, "-DryRun"] + list(extra or [])
+        return self._run_ps(SESSION / "Flash-Image.ps1", *args)
 
     def test_flash_image_rejects_bad_flasher_args(self):
         import tempfile
@@ -227,19 +251,21 @@ class PowerShellScripts(unittest.TestCase):
                 self.assertIn(msg, r.stdout, label)
 
     def test_flash_image_sidecar_fails_closed(self):
-        import tempfile, time
+        import tempfile
         good_hex = "a" * 64
-        for label, body, msg in [
+        cases = [
             ("no sha256 line", "bytes=8388608\n", "exactly one sha256="),
             ("short value", "sha256=" + "a" * 63 + "\n", "64 hex"),
             ("long value", "sha256=" + "a" * 65 + "\n", "64 hex"),
             ("non hex", "sha256=" + "g" * 64 + "\n", "64 hex"),
             ("empty value", "sha256=\n", "64 hex"),
             ("two lines", f"sha256={good_hex}\nsha256={good_hex}\n", "exactly one sha256="),
-        ]:
+        ]
+        zero_backup = bytes(8388608)
+        for label, body, msg in cases:
             with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as bdir:
                 bk = Path(bdir, "b.bin")
-                bk.write_bytes(bytes(8388608))
+                bk.write_bytes(zero_backup)
                 Path(bdir, "b.sha256.txt").write_text(body, encoding="ascii")
                 r = self._flash(tmp, self.OK_SIZES, backup=str(bk))
                 self.assertEqual(r.returncode, 1, label + r.stdout + r.stderr)
@@ -254,17 +280,16 @@ class PowerShellScripts(unittest.TestCase):
 
     def test_backup_flash_and_capture_refuse_unsafe_names(self):
         import tempfile
-        bad = ["..\\x", "../x", "a/b", "C:x", "-x", "x..y", "a b", "x.", "x" * 65, "a\nb"]
+        bad_names = ["..\\x", "../x", "a/b", "C:x", "-x", "x..y", "a b", "x.", "x" * 65, "a\nb"]
+        bad_tags = ["..\\x", "../../x", "-x", "C:x", "a/b"]
         with tempfile.TemporaryDirectory() as out:
-            for name in bad:
-                r = subprocess.run([PS_EXE, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(SESSION / "Backup-Flash.ps1"),
-                                    "-OutDir", out, f"-Name:{name}", "-DryRun"], capture_output=True, text=True)
+            for name in bad_names:
+                r = self._run_ps(SESSION / "Backup-Flash.ps1", "-OutDir", out, f"-Name:{name}", "-DryRun")
                 self.assertEqual(r.returncode, 1, repr(name) + r.stdout + r.stderr)
                 self.assertIn("is not allowed", r.stdout, repr(name))
             self.assertEqual(os.listdir(out), [])
-        for tag in ["..\\x", "../../x", "-x", "C:x", "a/b"]:
-            r = subprocess.run([PS_EXE, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(SESSION / "Capture.ps1"),
-                                f"-Tag:{tag}", "-DryRun"], capture_output=True, text=True)
+        for tag in bad_tags:
+            r = self._run_ps(SESSION / "Capture.ps1", f"-Tag:{tag}", "-DryRun")
             self.assertEqual(r.returncode, 1, repr(tag) + r.stdout + r.stderr)
             self.assertIn("is not allowed", r.stdout, repr(tag))
 
@@ -353,8 +378,7 @@ class PowerShellScripts(unittest.TestCase):
         self.assertFalse(out.exists())
         for sub in ("", "nested"):
             target = out / sub if sub else out
-            r = subprocess.run([PS_EXE, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(SESSION / "Backup-Flash.ps1"),
-                                "-OutDir", str(target), "-Name", "r2test", "-DryRun"], capture_output=True, text=True)
+            r = self._run_ps(SESSION / "Backup-Flash.ps1", "-OutDir", str(target), "-Name", "r2test", "-DryRun")
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             self.assertIn("FAIL: " + render("outdir in repo", outFull=os.path.normpath(str(target))), r.stdout)
             self.assertIn("RESULT: FAIL", r.stdout)
@@ -365,8 +389,7 @@ class PowerShellScripts(unittest.TestCase):
         import tempfile
         with tempfile.TemporaryDirectory() as out:
             for name in ("", "   "):
-                r = subprocess.run([PS_EXE, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(SESSION / "Backup-Flash.ps1"),
-                                    "-OutDir", out, "-Name", name, "-DryRun"], capture_output=True, text=True)
+                r = self._run_ps(SESSION / "Backup-Flash.ps1", "-OutDir", out, "-Name", name, "-DryRun")
                 self.assertEqual(r.returncode, 1, repr(name) + r.stdout + r.stderr)
                 self.assertIn("is not allowed", r.stdout, repr(name))
                 self.assertNotIn("esptool:", r.stdout, repr(name))
