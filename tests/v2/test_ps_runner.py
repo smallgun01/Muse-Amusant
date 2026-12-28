@@ -67,6 +67,7 @@ class WarmPowerShellTests(unittest.TestCase):
             ("native_noexit.ps1", f"{native_fail}\n"),
             ("native_exit_last.ps1", f"{native_fail}\nexit $LASTEXITCODE\n"),
             ("native_exit0.ps1", f"{native_fail}\nexit 0\n"),
+            ("unreached_exit_native_fail.ps1", f"if ($false) {{ exit 7 }}\n{native_fail}\n"),
             ("writehost.ps1", "Write-Host 'hostline'\nWrite-Output 'outline'\n'x' | Out-Host\n"),
         ]
         for fname, body in cases:

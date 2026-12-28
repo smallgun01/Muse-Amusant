@@ -1,15 +1,24 @@
 """Persistent PowerShell Runspace runner for fast script behaviour tests.
 
 Keeps one PowerShell host process warm per test class and runs each script
-invocation inside a fresh [System.Management.Automation.Runspaces.Runspace].
+invocation inside a fresh isolated [System.Management.Automation.Runspaces.Runspace].
 
 Isolation guarantees:
 - Script scope, variables, functions, and current working directory are
   isolated per Runspace.
 - Process-scope environment variables are snapshotted before each invocation
-  and restored in ``finally`` (added keys removed; changed/deleted restored).
+  and restored in ``finally`` with case-sensitive comparison (``-cne``; added
+  keys removed, changed/deleted keys restored).
 - Filesystem changes and static .NET state inside the host process are NOT
   isolated across calls.
+
+Exit-code parity with ``powershell -File``:
+- Uses a minimal ``PSHost`` subclass (``AmusantCapHost``) so explicit ``exit N``
+  statements fire ``SetShouldExit(N)`` while non-zero native commands that fall
+  off the end of the script leave ``ExitCode`` unset and return ``0``.
+- ``$PSScriptRoot`` and ``$MyInvocation.MyCommand.Path`` AST references are
+  bound to the real script path via exact AST offsets (comments and single-
+  quoted strings untouched), keeping ``param(...)`` splatting intact.
 
 Every call enforces ``timeout`` via a queue-based reader with continuous
 background draining of both ``stdout`` and ``stderr`` (preventing pipe
@@ -19,7 +28,6 @@ deadlocks). On timeout the host process is killed, pipes are closed,
 from __future__ import annotations
 
 import json
-import os
 import queue
 import subprocess
 import threading
@@ -32,6 +40,61 @@ $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 [Console]::InputEncoding = [System.Text.Encoding]::UTF8
+
+Add-Type -TypeDefinition '
+using System;
+using System.Globalization;
+using System.Management.Automation.Host;
+public class AmusantCapHost : PSHost {
+    public int? ExitCode = null;
+    private Guid _id = Guid.NewGuid();
+    public override CultureInfo CurrentCulture { get { return CultureInfo.CurrentCulture; } }
+    public override CultureInfo CurrentUICulture { get { return CultureInfo.CurrentUICulture; } }
+    public override Guid InstanceId { get { return _id; } }
+    public override string Name { get { return "AmusantCapHost"; } }
+    public override PSHostUserInterface UI { get { return null; } }
+    public override Version Version { get { return new Version(1, 0); } }
+    public override void EnterNestedPrompt() {}
+    public override void ExitNestedPrompt() {}
+    public override void NotifyBeginApplication() {}
+    public override void NotifyEndApplication() {}
+    public override void SetShouldExit(int exitCode) { ExitCode = exitCode; }
+}
+'
+
+function Convert-ScriptForHost([string]$path) {
+    $tokens = $null; $errs = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errs)
+    $text = $ast.Extent.Text
+    $edits = New-Object System.Collections.Generic.List[object]
+    # Replace $MyInvocation.MyCommand.Path (MemberExpressionAst) before bare $PSScriptRoot.
+    $invNodes = $ast.FindAll({
+        param($n)
+        ($n -is [System.Management.Automation.Language.MemberExpressionAst]) -and
+        ($n.Extent.Text -eq '$MyInvocation.MyCommand.Path')
+    }, $true)
+    foreach ($n in $invNodes) {
+        [void]$edits.Add(@{ Start = $n.Extent.StartOffset; End = $n.Extent.EndOffset; Repl = '$__AMUSANT_SCRIPT_PATH' })
+    }
+    $rootNodes = $ast.FindAll({
+        param($n)
+        ($n -is [System.Management.Automation.Language.VariableExpressionAst]) -and
+        ($n.VariablePath.UserPath -eq 'PSScriptRoot')
+    }, $true)
+    foreach ($n in $rootNodes) {
+        [void]$edits.Add(@{ Start = $n.Extent.StartOffset; End = $n.Extent.EndOffset; Repl = '$__AMUSANT_SCRIPT_DIR' })
+    }
+    $sorted = $edits | Sort-Object -Property { $_.Start } -Descending
+    $lastStart = [int]::MaxValue
+    foreach ($e in $sorted) {
+        if ($e.End -le $lastStart) {
+            $text = $text.Substring(0, $e.Start) + $e.Repl + $text.Substring($e.End)
+            $lastStart = $e.Start
+        }
+    }
+    return $text
+}
+
 while (($line = [Console]::In.ReadLine()) -ne $null) {
     if ($line -eq '__QUIT__') { break }
     $req = $line | ConvertFrom-Json
@@ -41,7 +104,8 @@ while (($line = [Console]::In.ReadLine()) -ne $null) {
         $savedEnv[[string]$entry.Key] = [string]$entry.Value
     }
     $savedCwd = [System.IO.Directory]::GetCurrentDirectory()
-    $rs = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace()
+    $capHost = New-Object AmusantCapHost
+    $rs = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace($capHost)
     $rs.Open()
     $ps = [powershell]::Create()
     $ps.Runspace = $rs
@@ -49,48 +113,49 @@ while (($line = [Console]::In.ReadLine()) -ne $null) {
     $errBuf = New-Object System.Collections.Generic.List[string]
     $rc = 0
     try {
-        $splat = @{}
-        $pos = New-Object System.Collections.Generic.List[object]
-        foreach ($arg in $req.args) {
-            if ($arg.kind -eq 'switch') {
-                $splat[$arg.name] = $true
-            } elseif ($arg.kind -eq 'named') {
-                $splat[$arg.name] = $arg.value
-            } else {
-                [void]$pos.Add($arg.value)
-            }
-        }
-        $rs.SessionStateProxy.SetVariable('__S', $req.script)
-        $rs.SessionStateProxy.SetVariable('__P', $splat)
-        $rs.SessionStateProxy.SetVariable('__A', $pos.ToArray())
+        $scriptPath = [System.IO.Path]::GetFullPath($req.script)
+        $scriptDir = [System.IO.Path]::GetDirectoryName($scriptPath)
+        $scriptText = Convert-ScriptForHost $scriptPath
+        $rs.SessionStateProxy.SetVariable('__AMUSANT_SCRIPT_PATH', $scriptPath)
+        $rs.SessionStateProxy.SetVariable('__AMUSANT_SCRIPT_DIR', $scriptDir)
         $rs.SessionStateProxy.SetVariable('__O', $outBuf)
         $rs.SessionStateProxy.SetVariable('LASTEXITCODE', $null)
-        # Override Out-Host inside this Runspace so Tee-Object | Out-Host is captured,
-        # and redirect stream 6 (Write-Host) into the output buffer.
-        $shim = "function Out-Host { param([Parameter(ValueFromPipeline=`$true)]`$InputObject) process { if (`$null -ne `$InputObject) { [void]`$__O.Add(`$InputObject.ToString()) } } }; & `$__S @__P @__A 6>&1"
-        [void]$ps.AddScript($shim)
+        # Capture Out-Host (e.g. Tee-Object | Out-Host) in this Runspace without changing scripts.
+        # Add it as a separate pre-command so the script's own param(...) stays at top level.
+        [void]$ps.AddScript('function global:Out-Host { param([Parameter(ValueFromPipeline=$true)]$InputObject) process { if ($null -ne $InputObject) { [void]$__O.Add($InputObject.ToString()) } } }')
+        [void]$ps.Invoke()
+        $ps.Commands.Clear()
+        $ps.Streams.ClearStreams()
+
+        [void]$ps.AddScript($scriptText)
+        foreach ($arg in $req.args) {
+            if ($arg.kind -eq 'switch') {
+                [void]$ps.AddParameter($arg.name)
+            } elseif ($arg.kind -eq 'named') {
+                [void]$ps.AddParameter($arg.name, $arg.value)
+            } else {
+                [void]$ps.AddArgument($arg.value)
+            }
+        }
         $invoked = @($ps.Invoke())
         foreach ($item in $invoked) {
             if ($null -ne $item) { [void]$outBuf.Add($item.ToString()) }
+        }
+        if ($ps.Streams.Information) {
+            foreach ($info in $ps.Streams.Information) {
+                if ($null -ne $info -and $null -ne $info.MessageData) {
+                    [void]$outBuf.Add($info.MessageData.ToString())
+                }
+            }
         }
         if ($ps.Streams.Error) {
             foreach ($er in $ps.Streams.Error) {
                 if ($null -ne $er) { [void]$errBuf.Add($er.ToString()) }
             }
         }
-        # Match `powershell -File` exit-code semantics:
-        # - A script with NO `exit` statement always exits 0 on normal completion,
-        #   even if a native command left a non-zero $LASTEXITCODE.
-        # - An explicit `exit <N>` sets $LASTEXITCODE (note: $null if no exit/native call).
-        # - Known limit: a script containing an unreachable `exit` statement that falls
-        #   off the end after a non-zero native command reports $LASTEXITCODE instead of 0.
-        # - A non-terminating error without an explicit `exit` exits 0 under `-File`.
-        $last = $rs.SessionStateProxy.GetVariable('LASTEXITCODE')
-        if ($null -ne $last) {
-            $ast = [System.Management.Automation.Language.Parser]::ParseFile($req.script, [ref]$null, [ref]$null)
-            $hasExit = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.ExitStatementAst] }, $true)
-            if ($null -ne $hasExit) { $rc = [int]$last }
-        }
+        # Match `powershell -File`: only an explicit `exit <N>` triggers SetShouldExit(N).
+        # Native commands returning non-zero without `exit` leave ExitCode null -> 0.
+        if ($null -ne $capHost.ExitCode) { $rc = [int]$capHost.ExitCode }
     } catch {
         [void]$errBuf.Add($_.Exception.Message)
         $rc = 1
