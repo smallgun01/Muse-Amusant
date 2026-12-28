@@ -1,5 +1,5 @@
 # External IR receiver on Hat2 3V3 and Grove G10 (task 23)
-Status: firmware built (`BetaRail`). **Task 23 merged in PR #13 (`8eeb495`).** **Core bench verified (2026-12-26, `BetaRail-extio3`):** idle 10 s, 1-press NEC learn at 30 / 50 / 100 cm, cancel, and AC344 long-frame rejection/dump **PASS**; **Task 24 go/no-go verdict: GO (owner, 2026-12-26)**. Multimeter readings (steps 1, 2, 13; wired by StickS3 silkscreen, owner-accepted risk) and remaining checklist items (10 cm, amp-busy, full 10x replay, non-rail gate-off) remain **NOT RUN**. Task 21 external emitters (`CONFIG_AMUSANT_IR_EXT_TX`) and `sendcap` are merged in PR #12 (`e308569`, [`ir-ext-tx.md`](ir-ext-tx.md)). Spec: requirements 4.14 and 4.15, `design.md` sections 8.11 and 10, task 23.
+Status: firmware built (`BetaRail`). **Task 23 merged in PR #13 (`8eeb495`).** **Core bench verified (2026-12-26, `BetaRail-extio3`):** idle 10 s, 1-press NEC learn at 30 / 50 / 100 cm, cancel, and AC344 long-frame rejection/dump **PASS**; **Task 24 go/no-go verdict: GO (owner, 2026-12-26)**. Multimeter readings (steps 1, 2, 13; wired by StickS3 silkscreen, owner-accepted risk) and remaining checklist items (10 cm, amp-busy, full 10x replay, non-rail gate-off) remain **NOT RUN**. Task 21 external emitters (`CONFIG_AMUSANT_IR_EXT_TX`) and `sendcap` are merged in PR #12 (`e308569`, [`ir-ext-tx.md`](ir-ext-tx.md)). Task 24 learned long frames (`CONFIG_AMUSANT_IR_LEARN_LONG`) are merged in PR #15 (`460dd11`, [`ir-learn-long.md`](ir-learn-long.md)). Spec: requirements 4.14 and 4.15, `design.md` sections 8.11 and 10, task 23.
 
 ## What it is
 One 38 kHz receiver module (CIRCUS Pi IR receiver, IRM-3638N3, silkscreen S1, V, G; owner-reported) gives a clean 3.3 V
@@ -10,10 +10,11 @@ a result). The built-in receiver and the task 20 interval decoder (not on `main`
 - `CONFIG_AMUSANT_IR_EXT_RX`: default `n`, `depends on AMUSANT_IR_RAIL_ALLOWED`, turned on only in
   `config/sdkconfig.muse-amusant-v2-rail`, so `BetaRail` only. No new variant (`AGENTS.md` invariants 4 and 11 unchanged).
 - `scripts/v2/v2_tools.py check-config` rejects it in every other variant (the exact Amusant symbol set of the variant) and
-  anywhere without the rail switch. The link report (**schema 11**) tracks four non-overlapping buckets:
+  anywhere without the rail switch. The link report (schema 11 at PR #12/#13; now **schema 12** after PR #15 `460dd11`) tracks **five** non-overlapping buckets:
   `amusant_ir_ext_rx` (`amusant_ir_(ext_rx_|ext_learn_|esp_ext_)`), `amusant_ir_ext_dump` (`amusant_ir_ext_dump_`,
   `RAW_DUMP && EXT_RX`), `amusant_ir_ext_tx` (`amusant_(ir_ext_tx_|tx_sampler_|tx_report_|tx_gap_|ir_esp_tx_|ir_bench_tx_|board_vout5_)`,
-  `EXT_TX`), and `amusant_ir_sendcap` (`amusant_(sendcap_|ir_sendcap)`, `EXT_TX && EXT_RX`). Each must be non-zero when
+  `EXT_TX`), `amusant_ir_sendcap` (`amusant_(sendcap_|ir_sendcap)`, `EXT_TX && EXT_RX`), and
+  `amusant_ir_learn_long` (`amusant_learnlong_`, `LEARN_LONG`). Each must be non-zero when
   its gate(s) are on and zero when off.
 - Off: behavior and symbol parity — zero `amusant_ir_ext_rx` and zero `amusant_ir_ext_dump` symbols linked, no `learn ext` or `dump ext` command strings/handling compiled in (guarded with `#if`), original built-in console format strings preserved, and GPIO10 untouched (`ExtRxGateTests.test_off_build_links_no_external_receiver_code` and `link_problems`).
 
@@ -86,7 +87,7 @@ Kconfig and CMake allow `EXT_TX` and `EXT_RX` independently (with `AMUSANT_IR_SE
 - The standard NEC decoder, the same rejects and reasons (`repeat_only`, `bad_length`, `bad_leader`, `bad_bit`, `bad_stop`,
   `bad_check`, `bad_level`), the same 16-capture bound and the same save path as the built-in learn.
 - A capture of more than 34 pairs whose first mark is 2 ms or longer is a **long frame** (an A/C-style state frame). The learn
-  ends at once with `unsupported`; nothing is stored. Learned long frames are task 24. A longer capture that starts with a
+  ends at once with `unsupported`; nothing is stored. Learned long frames are task 24 (merged in PR #15 `460dd11`, [`ir-learn-long.md`](ir-learn-long.md)). A longer capture that starts with a
   shorter mark is an ordinary reject and the learn keeps listening.
 - Muse, rules and every remote party cannot start it: the broker admits the action only for the local UI and the wired bench.
 
@@ -175,7 +176,7 @@ Raw logs are git-ignored under `.cache/v2/evidence/session/`; only redacted metr
   - `(39, 40)`: `04/FB` vs `00/FF` (RF09T1-specific extra pair).
   - `(41, 42)`: ON `DC/23`, OFF `DD/22` vs `00/FF` (RF09T1-specific extra pair, differs by 1 between ON and OFF).
   - Power pair `(27, 28)` matches exactly: ON `F1/0E`, OFF `E1/1E`. Bytes `0..1`, `11=0x13` (POWER), `25=0x53` (COOL+AUTO), `35=0x03` (SWING_H), `37=0x00` all match.
-- Task 24 firmware implementation is not part of this PR.
+- Task 24 was subsequently implemented, formally hardware-bench verified, and merged in PR #15 (`460dd11`, [`ir-learn-long.md`](ir-learn-long.md)).
 
 ## Not done here (open items)
 - The send-and-capture bench step of design 8.10 (G10 armed before a send on G9) is implemented in task 21 ([`ir-ext-tx.md`](ir-ext-tx.md), merged in PR #12 `e308569`).
