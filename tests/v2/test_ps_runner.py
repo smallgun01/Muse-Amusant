@@ -1,6 +1,7 @@
 """Unit tests for tests/v2/_ps_runner.py (runs on Windows PS 5.1 and CI pwsh)."""
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import tempfile
@@ -8,6 +9,7 @@ import unittest
 from pathlib import Path
 
 from _ps_runner import WarmPowerShell, _parse_args
+from test_session_tools import build_parse_command
 
 PS_EXE = shutil.which("pwsh") or shutil.which("powershell")
 
@@ -56,11 +58,15 @@ class WarmPowerShellTests(unittest.TestCase):
         self.assertIn("recovered", r.stdout)
 
     def test_exit_code_parity_with_minus_file(self):
+        native_fail = "cmd /c 'exit 5'" if os.name == "nt" else "sh -c 'exit 5'"
         cases = [
             ("exit0.ps1", "Write-Output 'ok'\nexit 0\n"),
             ("exit7.ps1", "Write-Output 'seven'\nexit 7\n"),
             ("throw.ps1", "throw 'boom'\n"),
             ("nonterm.ps1", "Write-Error 'oops'\nWrite-Output 'after'\n"),
+            ("native_noexit.ps1", f"{native_fail}\n"),
+            ("native_exit_last.ps1", f"{native_fail}\nexit $LASTEXITCODE\n"),
+            ("native_exit0.ps1", f"{native_fail}\nexit 0\n"),
             ("writehost.ps1", "Write-Host 'hostline'\nWrite-Output 'outline'\n'x' | Out-Host\n"),
         ]
         for fname, body in cases:
@@ -75,33 +81,36 @@ class WarmPowerShellTests(unittest.TestCase):
         self.assertIn("x", wh.stdout)
 
     def test_process_env_and_cwd_do_not_leak_across_runspaces(self):
+        os.environ["AMUSANT_RUNNER_CASE"] = "abc"
+        self.addCleanup(os.environ.pop, "AMUSANT_RUNNER_CASE", None)
+        ps = WarmPowerShell(PS_EXE)
+        self.addCleanup(ps.close)
         mut = self._script(
             "mut.ps1",
             "$env:AMUSANT_RUNNER_LEAK = 'yes'\n"
+            "$env:AMUSANT_RUNNER_CASE = 'ABC'\n"
             "[System.IO.Directory]::SetCurrentDirectory([System.IO.Path]::GetTempPath())\n"
-            "Write-Output $env:AMUSANT_RUNNER_LEAK\n",
+            "Write-Output $env:AMUSANT_RUNNER_LEAK\n"
+            "Write-Output $env:AMUSANT_RUNNER_CASE\n",
         )
         chk = self._script(
             "chk.ps1",
             "Write-Output ('LEAK=' + [string]$env:AMUSANT_RUNNER_LEAK)\n"
+            "Write-Output ('CASE=' + [string]$env:AMUSANT_RUNNER_CASE)\n"
             "Write-Output ('CWD=' + [System.IO.Directory]::GetCurrentDirectory())\n",
         )
-        before = self._ps.run_file(chk, [], timeout=30)
-        m = self._ps.run_file(mut, [], timeout=30)
-        after = self._ps.run_file(chk, [], timeout=30)
+        before = ps.run_file(chk, [], timeout=30)
+        m = ps.run_file(mut, [], timeout=30)
+        after = ps.run_file(chk, [], timeout=30)
         self.assertIn("yes", m.stdout)
+        self.assertIn("ABC", m.stdout)
         self.assertIn("LEAK=\n", after.stdout)
+        self.assertIn("CASE=abc\n", after.stdout)
         self.assertEqual(after.stdout, before.stdout)
 
     def test_batch_parse_command_fails_on_syntax_error(self):
         bad = self._script("bad.ps1", "function Broken {\n  if ($true { 'unclosed'\n")
-        cmd = (
-            f"$bad=0; foreach($f in @('{bad}')) {{ "
-            "$e=$null; "
-            "[void][System.Management.Automation.Language.Parser]::ParseFile($f,[ref]$null,[ref]$e); "
-            "if($e){ $bad=1; $f; $e | ForEach-Object { $_.Message } } "
-            "}; exit $bad"
-        )
+        cmd = build_parse_command([bad])
         r = subprocess.run([PS_EXE, "-NoProfile", "-Command", cmd], capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertTrue(r.stdout.strip(), "expected parse error message")

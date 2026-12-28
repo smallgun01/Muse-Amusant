@@ -109,20 +109,25 @@ class Summary(unittest.TestCase):
 PS_EXE = shutil.which("pwsh") or shutil.which("powershell")
 
 
+def build_parse_command(paths) -> str:
+    """Build a single PowerShell command that parses every path and exits 1 on any error."""
+    quoted = ",".join(f"'{p}'" for p in paths)
+    return (
+        f"$bad=0; foreach($f in @({quoted})) {{ "
+        "$e=$null; "
+        "[void][System.Management.Automation.Language.Parser]::ParseFile($f,[ref]$null,[ref]$e); "
+        "if($e){ $bad=1; $f; $e | ForEach-Object { $_.Message } } "
+        "}; exit $bad"
+    )
+
+
 @unittest.skipUnless(PS_EXE, "needs pwsh or Windows PowerShell")
 class PowerShellParse(unittest.TestCase):
     """Runs wherever a PowerShell exists (pwsh is preinstalled on GitHub ubuntu-24.04 runners)."""
 
     def test_scripts_parse(self):
         names = ("Backup-Flash.ps1", "Flash-Image.ps1", "Capture.ps1")
-        paths = ",".join(f"'{SESSION / name}'" for name in names)
-        cmd = (
-            f"$bad=0; foreach($f in @({paths})) {{ "
-            "$e=$null; "
-            "[void][System.Management.Automation.Language.Parser]::ParseFile($f,[ref]$null,[ref]$e); "
-            "if($e){ $bad=1; $f; $e | ForEach-Object { $_.Message } } "
-            "}; exit $bad"
-        )
+        cmd = build_parse_command([SESSION / name for name in names])
         r = subprocess.run([PS_EXE, "-NoProfile", "-Command", cmd], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 

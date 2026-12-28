@@ -48,7 +48,6 @@ while (($line = [Console]::In.ReadLine()) -ne $null) {
     $outBuf = New-Object System.Collections.Generic.List[string]
     $errBuf = New-Object System.Collections.Generic.List[string]
     $rc = 0
-    $threw = $false
     try {
         $splat = @{}
         $pos = New-Object System.Collections.Generic.List[object]
@@ -80,18 +79,26 @@ while (($line = [Console]::In.ReadLine()) -ne $null) {
             }
         }
         # Match `powershell -File` exit-code semantics:
+        # - A script with NO `exit` statement always exits 0 on normal completion,
+        #   even if a native command left a non-zero $LASTEXITCODE.
         # - An explicit `exit <N>` sets $LASTEXITCODE (note: $null if no exit/native call).
+        # - Known limit: a script containing an unreachable `exit` statement that falls
+        #   off the end after a non-zero native command reports $LASTEXITCODE instead of 0.
         # - A non-terminating error without an explicit `exit` exits 0 under `-File`.
         $last = $rs.SessionStateProxy.GetVariable('LASTEXITCODE')
-        if ($null -ne $last) { $rc = [int]$last }
+        if ($null -ne $last) {
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($req.script, [ref]$null, [ref]$null)
+            $hasExit = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.ExitStatementAst] }, $true)
+            if ($null -ne $hasExit) { $rc = [int]$last }
+        }
     } catch {
         [void]$errBuf.Add($_.Exception.Message)
-        $threw = $true
         $rc = 1
     } finally {
         $ps.Dispose()
         $rs.Dispose()
-        # Restore process-wide env vars and working directory.
+        # Restore process-wide env vars (case-sensitive compare via -cne so
+        # 'abc' -> 'ABC' is restored) and working directory.
         $curEnv = [System.Environment]::GetEnvironmentVariables('Process')
         $toRemove = New-Object System.Collections.Generic.List[string]
         foreach ($entry in $curEnv.GetEnumerator()) {
@@ -103,7 +110,7 @@ while (($line = [Console]::In.ReadLine()) -ne $null) {
         }
         foreach ($kv in $savedEnv.GetEnumerator()) {
             $cur = [System.Environment]::GetEnvironmentVariable($kv.Key, 'Process')
-            if ($cur -ne $kv.Value) {
+            if ($cur -cne $kv.Value) {
                 [System.Environment]::SetEnvironmentVariable($kv.Key, $kv.Value, 'Process')
             }
         }
