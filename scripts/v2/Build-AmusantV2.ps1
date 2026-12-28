@@ -286,7 +286,6 @@ if (-not $NoCcache) {
     # mtime/ctime checks keeps ccache in fast Direct mode instead of falling back to gcc -E.
     # Content hashes remain strictly checked by ccache.
     $env:CCACHE_SLOPPINESS = "include_file_mtime,include_file_ctime"
-    $env:CCACHE_BASEDIR = $sdkRoot
     $ccacheArgs = @("--ccache")
 }
 $evidence = Join-Path $repoRoot (($manifest.build.evidence_dir -replace "/", "\") + "\$Variant")

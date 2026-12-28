@@ -116,9 +116,13 @@ class PowerShellParse(unittest.TestCase):
     def test_scripts_parse(self):
         names = ("Backup-Flash.ps1", "Flash-Image.ps1", "Capture.ps1")
         paths = ",".join(f"'{SESSION / name}'" for name in names)
-        cmd = (f"$bad=0;foreach($f in @({paths})){{ $e=$null; "
-               "[void][System.Management.Automation.Language.Parser]::ParseFile($f,[ref]$null,[ref]$e); "
-               "if($e){{$bad=1;\"$f\";$e|%{{$_.Message}}}} };exit $bad")
+        cmd = (
+            f"$bad=0; foreach($f in @({paths})) {{ "
+            "$e=$null; "
+            "[void][System.Management.Automation.Language.Parser]::ParseFile($f,[ref]$null,[ref]$e); "
+            "if($e){ $bad=1; $f; $e | ForEach-Object { $_.Message } } "
+            "}; exit $bad"
+        )
         r = subprocess.run([PS_EXE, "-NoProfile", "-Command", cmd], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
