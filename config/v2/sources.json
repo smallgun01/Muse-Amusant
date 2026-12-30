@@ -177,7 +177,7 @@
     {
       "group": "companion",
       "file": "patches/v2/0011-amusant-companion-lifecycle.patch",
-      "sha256_lf": "c48854fe29bdd736fb0f66db41be0411b0773c975c2f15841cd3f29825986966"
+      "sha256_lf": "68c1a0b0ff74ce89855b3e962011034c7ce0072831eae4a84897fb6fd8a82b7a"
     }
   ]
 }

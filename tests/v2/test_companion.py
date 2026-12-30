@@ -242,6 +242,22 @@ class CompanionPatchTests(unittest.TestCase):
         chat = "\n".join(v2.added_lines(patch, "esp32/components/muse/muse_chat_session.cpp"))
         self.assertIn("s_msg_audio[s_turn.tts_msg].store(true)", chat)
         self.assertIn("reply_message_at(played)", chat)
+        # R1-2: every added muse_menu.c block must require all three gate terms.
+        guard = "#if CONFIG_AMUSANT_COMPANION_LIFECYCLE && CONFIG_MUSE_VOICE_SESSION && !CONFIG_MUSE_GADGET_BLE_STANDALONE"
+        menu_added = v2.added_lines(patch, "esp32/components/muse/muse_menu.c")
+        self.assertEqual(sum(1 for ln in menu_added if ln.strip() == guard), 6)
+        depth = 0
+        for ln in menu_added:
+            s = ln.strip()
+            if s.startswith("#if"):
+                if depth == 0:
+                    self.assertEqual(s, guard, f"unexpected unguarded muse_menu.c block: {s}")
+                depth += 1
+            elif s.startswith("#endif"):
+                depth -= 1
+            elif s:
+                self.assertGreater(depth, 0, f"added muse_menu.c line outside full guard: {s}")
+        self.assertEqual(depth, 0)
 
     def test_hedgehog_sprite_and_state_mapping(self):
         patch = text("0010")
@@ -360,6 +376,7 @@ class BetaBuildEvidenceTests(unittest.TestCase):
         self.assertEqual(rep["signature_problems"], [])
         self.assertEqual(rep["link_problems"], [])
         self.assertTrue(rep["fits"])
+        self.assertTrue(rep["meets_512kib_target"])
         self.assertTrue(rep["signature_block"]["present"])
         cfg = rep["config"]
         self.assertEqual(cfg["CONFIG_AMUSANT_IR_RAIL_ALLOWED"], "n")   # IR rail off by default
