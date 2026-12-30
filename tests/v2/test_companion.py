@@ -33,7 +33,7 @@ EXPECTED = {
                              "esp32/components/muse/muse_input.c"}),
     "0010": ("HEDGEHOG", {"esp32/avatar/muse_hedgehog_sprite.h", "esp32/avatar/muse_pixel.c"}),
     "0011": ("LIFECYCLE", {"esp32/components/muse/muse_chat.h", "esp32/components/muse/muse_chat_session.cpp",
-                            "esp32/components/muse/muse_voice.c"}),
+                            "esp32/components/muse/muse_menu.c", "esp32/components/muse/muse_voice.c"}),
 }
 V1_PATCHES = ["lazy-ble", "noto-tc", "elevenlabs", "hedgehog-animation", "integration-lifecycle"]
 
