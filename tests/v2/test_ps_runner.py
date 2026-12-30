@@ -68,7 +68,7 @@ class WarmPowerShellTests(unittest.TestCase):
             ("native_exit_last.ps1", f"{native_fail}\nexit $LASTEXITCODE\n"),
             ("native_exit0.ps1", f"{native_fail}\nexit 0\n"),
             ("unreached_exit_native_fail.ps1", f"if ($false) {{ exit 7 }}\n{native_fail}\n"),
-            ("writehost.ps1", "Write-Host 'hostline'\nWrite-Output 'outline'\n'x' | Out-Host\n"),
+            ("writehost.ps1", "Write-Host 'hostline'\nWrite-Warning 'warnline'\nWrite-Output 'outline'\n'x' | Out-Host\n"),
         ]
         for fname, body in cases:
             p = self._script(fname, body)
@@ -78,8 +78,15 @@ class WarmPowerShellTests(unittest.TestCase):
             self.assertEqual(warm.returncode, real.returncode, f"{fname}: warm={warm} real={real}")
         wh = self._ps.run_file(Path(self.tmp.name) / "writehost.ps1", [], timeout=30)
         self.assertIn("hostline", wh.stdout)
+        self.assertIn("WARNING: warnline", wh.stdout)
         self.assertIn("outline", wh.stdout)
         self.assertIn("x", wh.stdout)
+        wt = self._script("warn_throw.ps1", "Write-Warning 'before_throw'\nWrite-Host 'host_before'\nthrow 'boom'\n")
+        wt_r = self._ps.run_file(wt, [], timeout=30)
+        self.assertNotEqual(wt_r.returncode, 0)
+        self.assertIn("WARNING: before_throw", wt_r.stdout)
+        self.assertIn("host_before", wt_r.stdout)
+        self.assertIn("boom", wt_r.stderr)
 
     def test_process_env_and_cwd_do_not_leak_across_runspaces(self):
         os.environ["AMUSANT_RUNNER_CASE"] = "abc"
