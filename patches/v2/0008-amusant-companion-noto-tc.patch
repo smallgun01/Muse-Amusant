@@ -1,7 +1,8 @@
 diff --git a/esp32/components/muse/CMakeLists.txt b/esp32/components/muse/CMakeLists.txt
+index acb67fe..306f6cc 100644
 --- a/esp32/components/muse/CMakeLists.txt
 +++ b/esp32/components/muse/CMakeLists.txt
-@@ -127,7 +127,10 @@ if(CONFIG_MUSE_ENABLED)
+@@ -130,7 +130,10 @@ if(CONFIG_MUSE_ENABLED)
          list(APPEND srcs "muse_chat_link.c")   # text replies over Link's session
      endif()
      list(APPEND srcs "muse_chat_text.c")
@@ -11,12 +12,13 @@ diff --git a/esp32/components/muse/CMakeLists.txt b/esp32/components/muse/CMakeL
 +        list(APPEND srcs "../amusant/fonts/muse_font_cjk_tc_16.c")
 +    elseif(CONFIG_MUSE_CJK_FONT_NOTO)
          list(APPEND srcs "fonts/muse_font_cjk_noto_16.c")   # captions' CJK fallback
-     elseif(CONFIG_MUSE_CJK_FONT)
-         list(APPEND srcs "fonts/muse_font_cjk_16.c")
+     elseif(CONFIG_MUSE_CJK_FONT_NOTO_TC)
+         list(APPEND srcs "fonts/muse_font_cjk_noto_tc_16.c")   # the same, Traditional Chinese
 diff --git a/esp32/components/muse/muse_lang.c b/esp32/components/muse/muse_lang.c
+index af8fd5e..8940fdd 100644
 --- a/esp32/components/muse/muse_lang.c
 +++ b/esp32/components/muse/muse_lang.c
-@@ -625,7 +625,10 @@ const lv_font_t *muse_lang_montserrat(const lv_font_t *font)
+@@ -633,7 +633,10 @@ const lv_font_t *muse_lang_montserrat(const lv_font_t *font)
  LV_FONT_DECLARE(muse_font_latin_16)
  #endif
  
@@ -27,8 +29,9 @@ diff --git a/esp32/components/muse/muse_lang.c b/esp32/components/muse/muse_lang
 +#elif CONFIG_MUSE_CJK_FONT_NOTO
  LV_FONT_DECLARE(muse_font_cjk_noto_16)
  #define LABEL_CJK_FONT muse_font_cjk_noto_16
- #elif CONFIG_MUSE_CJK_FONT
+ #elif CONFIG_MUSE_CJK_FONT_NOTO_TC
 diff --git a/esp32/components/muse/muse_subs.c b/esp32/components/muse/muse_subs.c
+index 3a335b8..cc2e872 100644
 --- a/esp32/components/muse/muse_subs.c
 +++ b/esp32/components/muse/muse_subs.c
 @@ -36,7 +36,10 @@
@@ -42,11 +45,12 @@ diff --git a/esp32/components/muse/muse_subs.c b/esp32/components/muse/muse_subs
 +#elif CONFIG_MUSE_CJK_FONT_NOTO
  LV_FONT_DECLARE(muse_font_cjk_noto_16)
  #define CJK_FONT muse_font_cjk_noto_16
- #elif CONFIG_MUSE_CJK_FONT
+ #elif CONFIG_MUSE_CJK_FONT_NOTO_TC
 diff --git a/esp32/components/muse/muse_ui.c b/esp32/components/muse/muse_ui.c
+index 0d97f92..922072e 100644
 --- a/esp32/components/muse/muse_ui.c
 +++ b/esp32/components/muse/muse_ui.c
-@@ -1073,7 +1073,10 @@ static const lv_font_t *font_pick(const lv_font_t *full, const lv_font_t *compac
+@@ -1508,7 +1508,10 @@ static const lv_font_t *font_pick(const lv_font_t *full, const lv_font_t *compac
      return s_small ? compact : full;
  }
  
@@ -57,4 +61,4 @@ diff --git a/esp32/components/muse/muse_ui.c b/esp32/components/muse/muse_ui.c
 +#elif CONFIG_MUSE_CJK_FONT_NOTO
  LV_FONT_DECLARE(muse_font_cjk_noto_16)
  #define CJK_FONT muse_font_cjk_noto_16
- #elif CONFIG_MUSE_CJK_FONT
+ #elif CONFIG_MUSE_CJK_FONT_NOTO_TC

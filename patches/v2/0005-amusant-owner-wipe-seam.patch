@@ -5,35 +5,35 @@ amusant_owner_forget() first: the store closes at once (refused until the
 restart), its records and Muse permissions are erased and read back, and a
 failure fails the forget (fail closed) exactly as an NVS entry upstream
 could not erase. Upstream's own sweep still erases the namespace afterwards.
-Feature off: no code change. Applies to muse-gadget-sdk 66497341 after seams
+Feature off: no code change. Applies to muse-gadget-sdk b09e6df2 after seams
 0001-0004.
 diff --git a/esp32/main/owner_data.c b/esp32/main/owner_data.c
-index 0e8d24e..25c1e63 100644
+index 2b1a75f..a5ad628 100644
 --- a/esp32/main/owner_data.c
 +++ b/esp32/main/owner_data.c
-@@ -46,6 +46,9 @@
+@@ -45,6 +45,9 @@
+ #endif
  #if CONFIG_MUSE_ENABLED
  #include "muse_settings.h"
- #endif
 +#if CONFIG_AMUSANT_IR_STORE
-+#include "amusant_store_esp.h"
++#include "amusant_store.h"
 +#endif
+ #endif
  
  /* The Muse's NVS partition: on the WG1200 its own beside WeatherXM's (wxm_boot_mgr.c sends every nvs_open there). */
- #if CONFIG_MUSE_BOARD_WXM_WG1200
-@@ -449,6 +452,11 @@ static bool forget(const char *why, bool forget_wifi, bool owned)
- {
+@@ -453,6 +456,11 @@ static bool forget(const char *why, bool forget_wifi, bool owned)
+     atomic_store(&s_swept_for_answer, false);   /* this owner change sweeps for itself */
      if (owned) atomic_store(&s_forgot, true);
      if (owned && forget_wifi) atomic_store(&s_forgot_wifi, true);
 +#if CONFIG_AMUSANT_IR_STORE
-+    /* Amusant v2's learned IR records and their Muse permissions: closed at once (refused until the restart),
++    /* Amusant v2 IR records and Muse permissions: closed at once (refused until the restart),
 +     * erased and read back before the sweep below; one that stayed fails this forget (fail closed). */
 +    bool amusant_erased = amusant_owner_forget(why);
 +#endif
      /* The microphone and the camera stop now, not at the restart: the owner's opt-ins are theirs alone. */
  #if CONFIG_MUSE_WAKEWORD_ENABLE
      muse_wakeword_set_enabled(false);
-@@ -464,6 +472,9 @@ static bool forget(const char *why, bool forget_wifi, bool owned)
+@@ -468,6 +476,9 @@ static bool forget(const char *why, bool forget_wifi, bool owned)
  #endif
      /* The owner's entries first: they go anyway, and the room they free takes the marks. */
      bool erased = sweep(EARLY, forget_wifi);

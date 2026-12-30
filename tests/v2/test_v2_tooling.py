@@ -68,7 +68,7 @@ def patch_text(entry) -> str:
 
 class ManifestTests(unittest.TestCase):
     def test_pins(self):
-        self.assertEqual(MANIFEST["sdk"]["commit"], "6649734181e019e242607db6569e344e70c6f59a")
+        self.assertEqual(MANIFEST["sdk"]["commit"], "b09e6df2566593e463a9181512e1d3314ec480c9")
         self.assertEqual(MANIFEST["idf"]["version"], "v6.0.3")
         self.assertEqual(MANIFEST["idf"]["commit"], "76f5dedd9950a3012fee8fb7d5586df21fc67802")
         self.assertTrue(MANIFEST["sdk"]["checkout_dir"].startswith(".cache/"), "SDK cache must be git-ignored")

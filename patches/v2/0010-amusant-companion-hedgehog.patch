@@ -1366,6 +1366,7 @@ new file mode 100644
 +    "ARMBAQEBEwEBAQABAQEBAQEBAQEAAAETFAEBAQHIARQTAQEBAQHJAQABAQEAAQEAAQEBAQEBAQEBAQEBAQHIAQ=="
 +};
 diff --git a/esp32/avatar/muse_pixel.c b/esp32/avatar/muse_pixel.c
+index c74da38..be696d2 100644
 --- a/esp32/avatar/muse_pixel.c
 +++ b/esp32/avatar/muse_pixel.c
 @@ -2,6 +2,9 @@
@@ -1390,9 +1391,9 @@ diff --git a/esp32/avatar/muse_pixel.c b/esp32/avatar/muse_pixel.c
  static uint16_t s_pal_dim[C_COUNT];
 +#endif
  
- static uint8_t s_fb[W * H];
- static uint8_t s_mask[W * H];
-@@ -1044,8 +1052,123 @@ void muse_pixel_scale(uint16_t *dst, int stride_px, int x0, int x1, int y0, int
+ /* The AI Passport (ESP32-C3, no PSRAM) shows Muse still (muse_ui.c): one frame
+  * is drawn, and the buffers only drawing needs (the mask and the tables, 7 KB)
+@@ -1077,8 +1085,123 @@ void muse_pixel_scale(uint16_t *dst, int stride_px, int x0, int x1, int y0, int
      }
  }
  
@@ -1514,5 +1515,5 @@ diff --git a/esp32/avatar/muse_pixel.c b/esp32/avatar/muse_pixel.c
 +    return;
 +#endif
      static muse_speaking_t speech;
-     static bool s_luts;
-     if (!s_luts) {
+ #if STILL_ONCE
+     static bool s_still;

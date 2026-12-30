@@ -265,7 +265,7 @@ class CompanionToolingTests(unittest.TestCase):
         cfg["CONFIG_HOMEHUB_OTA_ENABLED"] = "n"
         for k in v2.V2_VARIANT_SYMBOLS["Beta"]:
             cfg[k] = "y"
-        cfg.update({"CONFIG_MUSE_CJK_FONT": "y", "CONFIG_LV_USE_FONT_PLACEHOLDER": "y", "CONFIG_MUSE_HATCH": "y",
+        cfg.update({"CONFIG_MUSE_CJK_FONT": "y", "CONFIG_LV_USE_FONT_PLACEHOLDER": "y", "CONFIG_MUSE_VOICE_SESSION": "y",
                     "CONFIG_AMUSANT_IR_RAIL_ALLOWED": "n", "CONFIG_MUSE_APP_VIEW": "n"})
         cfg.update(extra)
         return cfg

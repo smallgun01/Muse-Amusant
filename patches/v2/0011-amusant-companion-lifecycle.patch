@@ -1,51 +1,53 @@
 diff --git a/esp32/components/muse/muse_chat.h b/esp32/components/muse/muse_chat.h
+index 0ea79cf..288fc4a 100644
 --- a/esp32/components/muse/muse_chat.h
 +++ b/esp32/components/muse/muse_chat.h
-@@ -172,6 +172,10 @@ void muse_chat_set_caption_px(int width_px, int (*glyph_px)(uint32_t letter, uin
+@@ -222,6 +222,10 @@ void muse_chat_set_caption_px(int width_px, int (*glyph_px)(uint32_t letter, uin
  /* Reply speech as 16 kHz mono. Waits up to wait_ms for some; returns frames read. */
- size_t muse_hatch_turn_read(int16_t *pcm, size_t frames, int wait_ms);
+ size_t muse_chat_turn_read(int16_t *pcm, size_t frames, int wait_ms);
  
 +/* Whether the reply position belongs to decoded speech rather than paced silence
 + * (Amusant companion lifecycle; defined only with CONFIG_AMUSANT_COMPANION_LIFECYCLE). */
 +bool muse_hatch_turn_audio_active(size_t played);
 +
  /* Bench test: decodes a built-in MP3 to 16 kHz; caller frees *pcm. Returns frames. */
- size_t muse_hatch_mp3_selftest(int16_t **pcm);
+ size_t muse_chat_mp3_selftest(int16_t **pcm);
  
 diff --git a/esp32/components/muse/muse_chat_session.cpp b/esp32/components/muse/muse_chat_session.cpp
+index f677992..0228fd2 100644
 --- a/esp32/components/muse/muse_chat_session.cpp
 +++ b/esp32/components/muse/muse_chat_session.cpp
-@@ -371,6 +371,9 @@ struct pending_t {
- /* 10 KB, most of it the MP3 decoder: in PSRAM on boards that let static data go
-  * there (the AIPI), so Wi-Fi setup and TLS have the internal RAM. */
- EXT_RAM_BSS_ATTR static turn_t s_turn;
+@@ -401,6 +401,9 @@ struct turn_t {
+  * turn of its own (incoming_play). Forgotten once played, once Muse stops
+  * saying it's working (unless a row is held), or PENDING_US after it was armed.
+  */
 +#if CONFIG_AMUSANT_COMPANION_LIFECYCLE
 +static std::atomic<bool> s_msg_audio[MAX_MSGS];   /* decoded speech was queued for this message */
 +#endif
- EXT_RAM_BSS_ATTR static pending_t s_pending;
- static muse_options_t *s_option_send, *s_option_save;
- static bool s_option_sending;
-@@ -1444,6 +1447,9 @@ static bool turn_start(uint32_t gen, bool text
-     uint8_t *chunk = s_turn.chunk, *mp3 = s_turn.mp3, *note = s_turn.note;
-     char *texts = s_turn.texts;
-     s_turn = turn_t{};
+ struct pending_t {
+     bool active;
+     bool busy;                   /* Muse's last word: still working */
+@@ -1732,6 +1735,9 @@ static bool turn_start(uint32_t gen, bool text
+     s_turn.ui_text = ui_text;
+ #endif
+     s_turn.tts_msg = -1;
 +#if CONFIG_AMUSANT_COMPANION_LIFECYCLE
 +    for (auto &audio : s_msg_audio) audio.store(false);
 +#endif
-     s_turn.chunk = chunk;
-     s_turn.mp3 = mp3;
-     s_turn.note = note;
-@@ -2835,6 +2841,9 @@ static void decode(void)
-         size_t n = resample(&s_turn.down, s_pcm, samples, s_pcm16);
+     memset(s_marks, 0, sizeof(s_marks));
+     s_reply_shown[0] = '\0';
+     s_turn.start_us = now_us();
+@@ -3703,6 +3709,9 @@ static void decode(void)
          if (s_turn.gen == s_gen.load()) {
              mark(M_AUDIO);
+             xStreamBufferSend(s_out, s_pcm16, n * sizeof(int16_t), 0);
 +#if CONFIG_AMUSANT_COMPANION_LIFECYCLE
 +            if (n) s_msg_audio[s_turn.tts_msg].store(true);
 +#endif
-             xStreamBufferSend(s_out, s_pcm16, n * sizeof(int16_t), 0);
          }
          s_turn.pcm_out += n;
-@@ -3820,6 +3829,18 @@ extern "C" float muse_turn_progress(size_t played, int *message)
+         s_turn.kbps = info.bitrate_kbps;
+@@ -5430,6 +5439,18 @@ extern "C" float muse_turn_progress(size_t played, int *message)
      return fraction < 0.99f ? fraction : 0.99f;
  }
  
@@ -61,13 +63,14 @@ diff --git a/esp32/components/muse/muse_chat_session.cpp b/esp32/components/muse
 +}
 +#endif
 +
- extern "C" bool muse_hatch_turn_caption(size_t played, char *out, size_t cap)
+ extern "C" bool muse_chat_turn_caption(size_t played, char *out, size_t cap)
  {
      if (!s_turn.texts) return false;
 diff --git a/esp32/components/muse/muse_voice.c b/esp32/components/muse/muse_voice.c
+index 633eed3..5cf9b4c 100644
 --- a/esp32/components/muse/muse_voice.c
 +++ b/esp32/components/muse/muse_voice.c
-@@ -1099,6 +1099,33 @@ static bool record(bool seeded, bool barge_in, size_t *held, char *why, size_t c
+@@ -1419,6 +1419,33 @@ static bool record(bool seeded, bool barge_in, size_t *held, char *why, size_t c
  
  static void go_idle(const char *caption);
  
@@ -101,7 +104,7 @@ diff --git a/esp32/components/muse/muse_voice.c b/esp32/components/muse/muse_voi
  /*
   * Plays Muse's reply as it arrives, with its text as the caption. Returns
   * true if interrupted by a new press. *delivered: the VM has the note.
-@@ -1117,6 +1144,9 @@ static bool hatch_reply(bool *delivered, const char *opening)
+@@ -1440,6 +1467,9 @@ static bool chat_reply(bool *delivered, const char *opening, bool note)
      MUSE_CAPTION_BSS static char page[MUSE_CAPTION_MAX];
      char incomplete[sizeof(text)] = "";   /* DONE's reason a reply was cut short (#115) */
      bool done = false, speaking = false, replied = false;
@@ -111,7 +114,7 @@ diff --git a/esp32/components/muse/muse_voice.c b/esp32/components/muse/muse_voi
      size_t played = 0;
      int progress_message = -1;
      int progress_logged = -1;
-@@ -1167,7 +1197,7 @@ static bool hatch_reply(bool *delivered, const char *opening)
+@@ -1492,7 +1522,7 @@ static bool chat_reply(bool *delivered, const char *opening, bool note)
                  atomic_store(&s_reply_waiting, false);
                  muse_state_set_level(0);
                  muse_wakeword_set_playback(false);
@@ -120,7 +123,7 @@ diff --git a/esp32/components/muse/muse_voice.c b/esp32/components/muse/muse_voi
                  s_fail_caption = true;   /* cleared once Muse is back (voice_task) */
                  s_fail_away = false;
                  return false;
-@@ -1189,9 +1219,18 @@ static bool hatch_reply(bool *delivered, const char *opening)
+@@ -1526,9 +1556,18 @@ static bool chat_reply(bool *delivered, const char *opening, bool note)
              atomic_store(&s_reply_waiting, false);
              if (!speaking) {
                  speaking = true;
@@ -139,7 +142,7 @@ diff --git a/esp32/components/muse/muse_voice.c b/esp32/components/muse/muse_voi
              muse_state_set_level(muse_audio_level(buf, n));
              muse_audio_write(buf, n);
              last_audio_us = esp_timer_get_time();
-@@ -1203,6 +1242,12 @@ static bool hatch_reply(bool *delivered, const char *opening)
+@@ -1540,6 +1579,12 @@ static bool chat_reply(bool *delivered, const char *opening, bool note)
              break;
          } else if (speaking) {
              /* Between messages: keep the speaker fed so it doesn't replay stale DMA. */
@@ -152,7 +155,7 @@ diff --git a/esp32/components/muse/muse_voice.c b/esp32/components/muse/muse_voi
              muse_state_set_level(0);
              muse_audio_write(silence, MUSE_AUDIO_CHUNK);
              if (esp_timer_get_time() - last_audio_us >= REPLY_AUDIO_GAP_US) {
-@@ -1246,7 +1291,7 @@ static bool hatch_reply(bool *delivered, const char *opening)
+@@ -1583,7 +1628,7 @@ static bool chat_reply(bool *delivered, const char *opening, bool note)
          /* A capped reply says so (#115), and the caption stays up. */
          ESP_LOGW(TAG, "muse: %s", incomplete);
          atomic_store(&s_reply_waiting, false);
@@ -161,10 +164,10 @@ diff --git a/esp32/components/muse/muse_voice.c b/esp32/components/muse/muse_voi
          return false;
      }
      if (!played) {
-@@ -1307,6 +1352,15 @@ static void go_idle(const char *caption)
+@@ -1657,6 +1702,15 @@ static void go_idle_for(const char *caption, uint32_t hint_ms)
+ 
+ static void go_idle(const char *caption)
  {
-     muse_state_poke();   /* the reading clock starts when the turn ends, not at the press (#286) */
-     muse_state_set_progress(0);
 +#if CONFIG_AMUSANT_COMPANION_LIFECYCLE
 +    float error_age;
 +    if (s_reply_error_shown && muse_state_mode(&error_age) == MUSE_MODE_ERROR && error_age < 1.5f) {
@@ -174,10 +177,10 @@ diff --git a/esp32/components/muse/muse_voice.c b/esp32/components/muse/muse_voi
 +    }
 +    s_reply_error_shown = false;
 +#endif
-     set_mode(MUSE_MODE_IDLE);
-     muse_state_set_caption("%s", caption);
-     s_fail_caption = false;   /* a newer caption replaces a failed turn's */
-@@ -2623,6 +2677,18 @@ static void voice_task(void *arg)
+     go_idle_for(caption, 0);
+ }
+ 
+@@ -3534,6 +3588,18 @@ static void voice_task(void *arg)
      AT("self-test");
      muse_audio_selftest();
      for (;;) {
@@ -196,27 +199,27 @@ diff --git a/esp32/components/muse/muse_voice.c b/esp32/components/muse/muse_voi
          bool wake = false;
          AT("loop top");
          atomic_store(&s_wifi_turn, false);   /* each Wi-Fi turn below sets it until it's done */
-@@ -2665,7 +2731,7 @@ static void voice_task(void *arg)
-                 AT("sending a saved note");
-                 pending_down = send_held(asleep);
+@@ -3591,7 +3657,7 @@ static void voice_task(void *arg)
+                 }
+ #endif
                  pre_reset();
 -                if (!pending_down && !asleep && muse_state_mode(NULL) != MUSE_MODE_IDLE) {
 +                if (!pending_down && !asleep && muse_state_mode(NULL) != MUSE_MODE_IDLE && !reply_error_active()) {
                      muse_state_make_happy();
                      go_idle("");
                  }
-@@ -2742,7 +2808,7 @@ static void voice_task(void *arg)
-                 AT("a late reply");
-                 pending_down = hatch_reply(&delivered, "Muse has an answer");   /* a late reply: no note to send */
+@@ -3721,7 +3787,7 @@ static void voice_task(void *arg)
+                 }
+ #endif
                  pre_reset();
 -                if (!pending_down && muse_state_mode(NULL) != MUSE_MODE_IDLE) {
 +                if (!pending_down && muse_state_mode(NULL) != MUSE_MODE_IDLE && !reply_error_active()) {
                      muse_state_make_happy();
                      go_idle("");
                  }
-@@ -2978,7 +3044,7 @@ static void voice_task(void *arg)
-         AT("note's reply (Wi-Fi)");
-         pending_down = finish_note();
+@@ -4035,7 +4101,7 @@ static void voice_task(void *arg)
+         }
+ #endif
          pre_reset();
 -        if (!pending_down && muse_state_mode(NULL) != MUSE_MODE_IDLE) {
 +        if (!pending_down && muse_state_mode(NULL) != MUSE_MODE_IDLE && !reply_error_active()) {

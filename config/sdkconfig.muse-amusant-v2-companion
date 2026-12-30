@@ -8,8 +8,8 @@
 CONFIG_MUSE_CJK_FONT=y
 CONFIG_MUSE_CJK_FONT_NOTO=n
 CONFIG_LV_USE_FONT_PLACEHOLDER=y
-# The lifecycle patch (0011) hooks the hatch screen: the build checks it stays on (a Kconfig default today).
-CONFIG_MUSE_HATCH=y
+# The lifecycle patch (0011) hooks the voice session: the build checks it stays on (a Kconfig default today).
+CONFIG_MUSE_VOICE_SESSION=y
 CONFIG_AMUSANT_COMPANION=y
 CONFIG_AMUSANT_COMPANION_LAZY_BLE=y
 CONFIG_AMUSANT_COMPANION_HEDGEHOG=y

@@ -1,0 +1,1 @@
+run,arm,block,boot,phase,uptime_s,link_ack_ms,link_ok,internal_free,internal_largest,internal_min,dma_free,dma_largest,dma_min,psram_free,psram_largest,psram_min,ptt_ok,ble_adv,ble_connected,companion_ok,reset_reason,evidence_sha256

@@ -7,13 +7,13 @@ runs. app.c on_ws_command() hands the two names to amusant_muse_command(), which
 answers at once or returns {"_async": true} and later delivers exactly one result
 through noise_ctrl_send_command_result (passed in, so components/amusant does not
 depend on main). Identity, Noise handshake, pairing proof and every other command
-are untouched. Feature off: no code change. Applies to muse-gadget-sdk 66497341
+are untouched. Feature off: no code change. Applies to muse-gadget-sdk b09e6df2
 after seams 0001-0005.
 diff --git a/esp32/main/app.c b/esp32/main/app.c
-index 2fccbfa..8c836ab 100644
+index 4b3293f..913ab85 100644
 --- a/esp32/main/app.c
 +++ b/esp32/main/app.c
-@@ -66,6 +66,9 @@
+@@ -69,6 +69,9 @@
  #include "network_proxy_tls.h"
  #include "customer_product_info.h"
  #include "ble_coex.h"
@@ -21,9 +21,9 @@ index 2fccbfa..8c836ab 100644
 +#include "amusant_muse_json.h"
 +#endif
  #if CONFIG_HOMEHUB_BLE_COMMANDS
- #include "ble_commands.h"
+ #include "ble_commands_task.h"
  #endif
-@@ -3941,6 +3944,13 @@ static cJSON *on_ws_command(
+@@ -5184,6 +5187,13 @@ static cJSON *on_ws_command(
          return command_error("safe_mode", "SAFE mode: the Link's commands are off until it restarts normally");
      }
  #endif
@@ -38,10 +38,10 @@ index 2fccbfa..8c836ab 100644
      if (ble_commands_handles(command)) {
          return ble_commands_handle(command, params, request_id, session_generation);
 diff --git a/esp32/main/noise_control.cpp b/esp32/main/noise_control.cpp
-index d35a963..a139ce3 100644
+index c2394ed..f5a916b 100644
 --- a/esp32/main/noise_control.cpp
 +++ b/esp32/main/noise_control.cpp
-@@ -65,6 +65,9 @@ extern "C" {
+@@ -67,6 +67,9 @@ extern "C" {
  #include "led_status.h"
  #include "muse_bootguard.h"
  #include "session_image_core.h"
@@ -51,7 +51,7 @@ index d35a963..a139ce3 100644
  #if CONFIG_MUSE_AVATAR_FACE
  #include "mg_face.h"
  #endif
-@@ -2382,6 +2385,9 @@ static char *build_register_json(void) {
+@@ -2618,6 +2621,9 @@ static char *build_register_json(void) {
  #if CONFIG_HOMEHUB_BLE_COMMANDS
      ble_commands_register(commands);
  #endif
@@ -61,20 +61,20 @@ index d35a963..a139ce3 100644
  #if CONFIG_MUSE_BOOTGUARD_SAFE_LINK_QUIET
      // SAFE mode on a build without musegadgets: link.register lists
      // only what says how the device is.
-@@ -3559,6 +3565,9 @@ static session_result_t run_session(stack_monitor_t *stack) {
+@@ -3834,6 +3840,9 @@ static session_result_t run_session(stack_monitor_t *stack) {
      session_generation = noise_ctrl_next_session_generation(
          s_session_generation_counter);
-     s_session_generation_counter = session_generation;
+     session_generation_set(session_generation);
 +#if CONFIG_AMUSANT_IR_MUSE
 +    amusant_muse_session_started(session_generation);   // Amusant v2: older queued Muse work never runs
 +#endif
  
      // 4. Open POST /api/gadget/control stream
      {
-@@ -4386,6 +4395,9 @@ static bool ble_session_begin(ble_link &link, uint32_t id) {
+@@ -4663,6 +4672,9 @@ static bool ble_session_begin(ble_link &link, uint32_t id) {
      noise_ctrl_session_generation_t prev_generation = s_session_generation_counter;
      link.session_generation = noise_ctrl_next_session_generation(s_session_generation_counter);
-     s_session_generation_counter = link.session_generation;
+     session_generation_set(link.session_generation);
 +#if CONFIG_AMUSANT_IR_MUSE
 +    amusant_muse_session_started(link.session_generation);   // Amusant v2: older queued Muse work never runs
 +#endif
