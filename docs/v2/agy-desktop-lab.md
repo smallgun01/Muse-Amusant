@@ -1,6 +1,6 @@
 # Muse-Amusant V2.1 ｜工作筆電 AGY Desktop 操作指引
 
-Rev 1.0 · Windows · 對應 [Muse-Amusant-V2.1-AGY-SPEC.md](Muse-Amusant-V2.1-AGY-SPEC.md) Rev 1.1
+Rev 1.0 · Windows · 對應 [v2.1-spec.md](v2.1-spec.md) Rev 1.1
 
 **目前只接 BUILD_ONLY。不得開啟 COM、探測裝置、備份、刷寫、重新配對、還原、操作家電或送出 Muse 測試訊息。** 沒有工單時只查詢，不自選最新版本。硬體章節留待 Arthur 日後另行開放 M5。
 
