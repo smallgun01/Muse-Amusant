@@ -20,7 +20,7 @@ index f677992..581dd25 100644
  #include "muse_options.h"
  #include "muse_tts.h"
  #include "sdkconfig.h"
-+#if CONFIG_AMUSANT_COMPANION_ELEVENLABS && CONFIG_MUSE_HATCH
++#if CONFIG_AMUSANT_COMPANION_ELEVENLABS && CONFIG_MUSE_VOICE_SESSION
 +#include "muse_eleven.h"
 +static bool eleven_pending;
 +#endif
@@ -31,7 +31,7 @@ index f677992..581dd25 100644
          s_option_sending = false;
      }
      turn_reset_streams();
-+#if CONFIG_AMUSANT_COMPANION_ELEVENLABS && CONFIG_MUSE_HATCH
++#if CONFIG_AMUSANT_COMPANION_ELEVENLABS && CONFIG_MUSE_VOICE_SESSION
 +    muse_eleven_cancel();
 +    eleven_pending = false;
 +#endif
@@ -42,7 +42,7 @@ index f677992..581dd25 100644
          if (m.tts != TTS_QUEUED) {
              continue;
          }
-+#if CONFIG_AMUSANT_COMPANION_ELEVENLABS && CONFIG_MUSE_HATCH
++#if CONFIG_AMUSANT_COMPANION_ELEVENLABS && CONFIG_MUSE_VOICE_SESSION
 +        const char *reply = s_turn.texts ? s_turn.texts + i * TEXT_MAX : nullptr;
 +        bool speaker_on = muse_settings_speaker_on();
 +        bool reply_complete = reply && strlen(reply) == m.len;
@@ -75,7 +75,7 @@ index f677992..581dd25 100644
      if (s_turn.tts_msg < 0) {
          return;
      }
-+#if CONFIG_AMUSANT_COMPANION_ELEVENLABS && CONFIG_MUSE_HATCH
++#if CONFIG_AMUSANT_COMPANION_ELEVENLABS && CONFIG_MUSE_VOICE_SESSION
 +    if (eleven_pending) {
 +        int result;
 +        if (!muse_settings_speaker_on()) {
@@ -106,7 +106,7 @@ index f677992..581dd25 100644
          m.pcm_frames = s_turn.pcm_out - m.pcm_start + rest;
      }
      if (s_turn.mp3_ended && !s_turn.mp3_len) {
-+#if CONFIG_AMUSANT_COMPANION_ELEVENLABS && CONFIG_MUSE_HATCH
++#if CONFIG_AMUSANT_COMPANION_ELEVENLABS && CONFIG_MUSE_VOICE_SESSION
 +        if (!s_turn.spoken && !s_turn.kbps) {
 +            printf("@tts playback=invalid_mp3\n");
 +            fflush(stdout);
@@ -341,7 +341,7 @@ index aa042ae..2a6fd3e 100644
  #include "muse_battery.h"
  #include "muse_ble.h"
  #include "muse_board.h"
-+#if CONFIG_AMUSANT_COMPANION_ELEVENLABS && CONFIG_MUSE_HATCH
++#if CONFIG_AMUSANT_COMPANION_ELEVENLABS && CONFIG_MUSE_VOICE_SESSION
 +#include "muse_eleven.h"
 +#endif
  #include "muse_charged.h"
@@ -351,7 +351,7 @@ index aa042ae..2a6fd3e 100644
              bool whole = read_line(line ? line : none, line ? SERIAL_LINE : sizeof(none));
              if (line && whole && muse_local_press_console(line)) {
                  /* update.arm: the wired console's own word, an update with no press (never the Nordic UART's) */
-+#if CONFIG_AMUSANT_COMPANION_ELEVENLABS && CONFIG_MUSE_HATCH
++#if CONFIG_AMUSANT_COMPANION_ELEVENLABS && CONFIG_MUSE_VOICE_SESSION
 +            } else if (line && !strncmp(line, "tts.", 4)) {
 +                /* Optional ElevenLabs speech: wired serial only (this task), never the BLE allow-lists.
 +                 * Credentials are held in RAM only; the line buffer is zeroed below. */

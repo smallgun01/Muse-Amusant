@@ -216,6 +216,20 @@ class CompanionPatchTests(unittest.TestCase):
         self.assertNotIn("nvs_", eleven)
         self.assertNotIn("CONFIG_", eleven)
 
+    def test_no_residual_muse_hatch_guards_in_v2(self):
+        # Upstream SDK b09e6df2 renamed CONFIG_MUSE_HATCH to CONFIG_MUSE_VOICE_SESSION.
+        # sdkconfig.rename does not map preprocessor guards, Kconfig depends on, or CMakeLists.txt.
+        for path in sorted((v2.ROOT / "patches" / "v2").glob("*.patch")):
+            self.assertNotIn("CONFIG_MUSE_HATCH", path.read_text(encoding="utf-8"), str(path))
+        for path in sorted((v2.ROOT / "components" / "amusant").rglob("*")):
+            if path.is_file() and path.suffix in (".c", ".cpp", ".h", ".txt", "") and path.name != "__pycache__":
+                if path.name in ("Kconfig", "CMakeLists.txt") or path.suffix in (".c", ".cpp", ".h"):
+                    self.assertNotIn("CONFIG_MUSE_HATCH", path.read_text(encoding="utf-8"), str(path))
+        for path in sorted((v2.ROOT / "config").glob("sdkconfig.muse-amusant-v2*")):
+            self.assertNotIn("CONFIG_MUSE_HATCH", path.read_text(encoding="utf-8"), str(path))
+        patch0009 = text("0009")
+        self.assertEqual(patch0009.count("CONFIG_AMUSANT_COMPANION_ELEVENLABS && CONFIG_MUSE_VOICE_SESSION"), 7)
+
     def test_lifecycle_distinguishes_audible_speech_from_paced_silence(self):
         patch = text("0011")
         voice = "\n".join(v2.added_lines(patch, "esp32/components/muse/muse_voice.c"))

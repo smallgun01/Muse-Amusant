@@ -1406,8 +1406,11 @@ class OwnerWipeSeamTests(unittest.TestCase):
             if line.strip():
                 self.assertEqual(gate, "CONFIG_AMUSANT_IR_STORE", line)
         added = "\n".join(self.added)
+        self.assertIn('#include "amusant_store_esp.h"', added)
         self.assertIn("bool amusant_erased = amusant_owner_forget(why);", added)
         self.assertIn("erased = erased && amusant_erased;", added)
+        hdr = (AMUSANT_DIR / "include" / "amusant_store_esp.h").read_text(encoding="utf-8")
+        self.assertIn("bool amusant_owner_forget(const char *why);", hdr)
 
     @unittest.skipUnless(OWNER_FILE.exists() and "CONFIG_AMUSANT_IR_STORE" in OWNER_FILE.read_text(encoding="utf-8"),
                          "pinned SDK not fetched or seam 0005 not applied")

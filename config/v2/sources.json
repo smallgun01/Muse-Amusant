@@ -148,7 +148,7 @@
     },
     {
       "file": "patches/v2/0005-amusant-owner-wipe-seam.patch",
-      "sha256_lf": "bdb962b5aba4784bd415d5726c07cf5448167c499ae94389741391aa5d17c5b8"
+      "sha256_lf": "58f45670ec24d87a36418fe074b75786b1f864e1d1b6e24915bc266b402c86d7"
     },
     {
       "file": "patches/v2/0006-amusant-muse-commands-seam.patch",
@@ -167,7 +167,7 @@
     {
       "group": "companion",
       "file": "patches/v2/0009-amusant-companion-elevenlabs.patch",
-      "sha256_lf": "bf59f7e380cb6b8ce1732f63fde64b4ebc94a100a38fb15df873ea8e45f7fd6d"
+      "sha256_lf": "b2f145526a020e1299cac42f68168f193cb7b3c77060a7955aa0bedbad623b43"
     },
     {
       "group": "companion",

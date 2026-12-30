@@ -16,7 +16,7 @@ index 2b1a75f..a5ad628 100644
  #if CONFIG_MUSE_ENABLED
  #include "muse_settings.h"
 +#if CONFIG_AMUSANT_IR_STORE
-+#include "amusant_store.h"
++#include "amusant_store_esp.h"
 +#endif
  #endif
  
