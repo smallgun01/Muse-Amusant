@@ -226,3 +226,97 @@ index 633eed3..5cf9b4c 100644
              muse_state_make_happy();
              go_idle("");
          }
+diff --git a/esp32/components/muse/muse_menu.c b/esp32/components/muse/muse_menu.c
+index d15f043..f9222f5 100644
+--- a/esp32/components/muse/muse_menu.c
++++ b/esp32/components/muse/muse_menu.c
+@@ -30,6 +30,9 @@
+ #include "muse_ble.h"
+ #include "muse_board.h"
+ #include "muse_chat.h"
++#if CONFIG_AMUSANT_COMPANION_LIFECYCLE && CONFIG_MUSE_VOICE_SESSION && !CONFIG_MUSE_GADGET_BLE_STANDALONE
++#include "muse_chat_priv.h"
++#endif
+ #include "muse_input.h"
+ #include "muse_lang.h"
+ #include "muse_link.h"
+@@ -90,6 +93,10 @@ typedef enum {
+ #endif
+     ITEM_PHONE,
+     ITEM_WIFI,
++#if CONFIG_AMUSANT_COMPANION_LIFECYCLE && CONFIG_MUSE_VOICE_SESSION && !CONFIG_MUSE_GADGET_BLE_STANDALONE
++    ITEM_CHAT,
++    ITEM_NEW_CHAT,
++#endif
+ #if CONFIG_AMUSANT_TOOLS
+     ITEM_TOOLS,   /* Amusant v2's native tools (components/amusant) */
+ #endif
+@@ -126,6 +133,10 @@ static const char *const ITEM_NAMES[ITEM_COUNT] = {
+ #endif
+     [ITEM_PHONE] = "Phone setup",
+     [ITEM_WIFI] = "Wi-Fi",
++#if CONFIG_AMUSANT_COMPANION_LIFECYCLE && CONFIG_MUSE_VOICE_SESSION && !CONFIG_MUSE_GADGET_BLE_STANDALONE
++    [ITEM_CHAT] = "Chat",
++    [ITEM_NEW_CHAT] = "New chat",
++#endif
+ #if CONFIG_AMUSANT_TOOLS
+     [ITEM_TOOLS] = "Tools",
+ #endif
+@@ -162,6 +173,10 @@ static const char *const ITEM_ACTIONS[ITEM_COUNT] = {
+ #endif
+     [ITEM_PHONE] = "Toggle",
+     [ITEM_WIFI] = "Toggle",
++#if CONFIG_AMUSANT_COMPANION_LIFECYCLE && CONFIG_MUSE_VOICE_SESSION && !CONFIG_MUSE_GADGET_BLE_STANDALONE
++    [ITEM_CHAT] = "Toggle",
++    [ITEM_NEW_CHAT] = "Start",
++#endif
+ #if CONFIG_AMUSANT_TOOLS
+     [ITEM_TOOLS] = "Open",
+ #endif
+@@ -369,6 +384,21 @@ static void value_text(int item, char *buf, size_t n)
+         muse_wifi_status(&w);
+         strlcpy(buf, WIFI_VALUES[w.state], n);
+         break;
++#if CONFIG_AMUSANT_COMPANION_LIFECYCLE && CONFIG_MUSE_VOICE_SESSION && !CONFIG_MUSE_GADGET_BLE_STANDALONE
++    case ITEM_CHAT: {
++        char sid[MUSE_CHAT_SESSION_MAX + 1];
++        muse_settings_chat_session(sid, sizeof(sid));
++        if (sid[0]) {
++            snprintf(buf, n, "%.4s", sid);
++        } else {
++            strlcpy(buf, "Main", n);
++        }
++        break;
++    }
++    case ITEM_NEW_CHAT:
++        strlcpy(buf, "+", n);
++        break;
++#endif
+ #if CONFIG_MUSE_VIDEO
+     case ITEM_CAMERA:
+         strlcpy(buf, muse_video_has_client() ? "Ready" : "No phone", n);
+@@ -654,6 +684,24 @@ static void activate(int item, int direction)
+     case ITEM_WIFI:
+         muse_settings_set_wifi_on(!muse_settings_wifi_on());
+         break;
++#if CONFIG_AMUSANT_COMPANION_LIFECYCLE && CONFIG_MUSE_VOICE_SESSION && !CONFIG_MUSE_GADGET_BLE_STANDALONE
++    case ITEM_CHAT: {
++        char sid[MUSE_CHAT_SESSION_MAX + 1], side[MUSE_CHAT_SESSION_MAX + 1];
++        muse_settings_chat_session(sid, sizeof(sid));
++        muse_settings_side_chat(side, sizeof(side));
++        if (sid[0]) {
++            muse_settings_set_chat_session("");
++        } else if (side[0]) {
++            muse_settings_set_chat_session(side);
++        } else {
++            muse_chat_new_side_chat(side, sizeof(side));
++        }
++        break;
++    }
++    case ITEM_NEW_CHAT:
++        muse_chat_new_side_chat(NULL, 0);
++        break;
++#endif
+ #if CONFIG_AMUSANT_TOOLS
+     case ITEM_TOOLS:   /* its Exit (or Back) comes back to this list */
+         if (amusant_tools_menu_open()) {

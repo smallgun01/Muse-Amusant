@@ -240,5 +240,7 @@ menu "Amusant v2 (Jellii Unleashed)"
             The avatar shows speaking only while decoded speech is audible
             (not for paced silence or with the speaker off) and shows the
             error face for 1.5 s on a failed or capped reply, keeping the
-            caption up afterwards.
+            caption up afterwards. Also exposes Chat (Main / latest side
+            chat toggle) and New chat in the StickS3 button menu when
+            MUSE_VOICE_SESSION && !MUSE_GADGET_BLE_STANDALONE.
 endmenu
