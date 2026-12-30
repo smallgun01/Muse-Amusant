@@ -3,7 +3,7 @@
   "description": "Pinned inputs for the Amusant v2 (Jellii Unleashed) build. Read by scripts/v2/Build-AmusantV2.ps1 and tests/v2/test_v2_tooling.py. The v1 build (scripts/Build-StickS3.ps1) does not read this file.",
   "sdk": {
     "url": "https://github.com/facebookincubator/muse-gadget-sdk.git",
-    "commit": "6649734181e019e242607db6569e344e70c6f59a",
+    "commit": "b09e6df2566593e463a9181512e1d3314ec480c9",
     "checkout_dir": ".cache/v2/sdk",
     "project_dir": "esp32",
     "fetch": "shallow fetch of the exact commit (depth 1, no tags); checkout with core.autocrlf=false so the tree is byte-identical to upstream (LF)"
@@ -148,11 +148,11 @@
     },
     {
       "file": "patches/v2/0005-amusant-owner-wipe-seam.patch",
-      "sha256_lf": "70dce26ef62ce637a258d6b20905d979ebda50978048073d8809a90abee46d13"
+      "sha256_lf": "58f45670ec24d87a36418fe074b75786b1f864e1d1b6e24915bc266b402c86d7"
     },
     {
       "file": "patches/v2/0006-amusant-muse-commands-seam.patch",
-      "sha256_lf": "e67c41d6ad85a1d26e6f8cbbfb75b010529f5efd1b6a024afa6954e47cf908dc"
+      "sha256_lf": "2cad9135c3f1a0d231e7f32c0ea74f3802ed6dcac26321b6e82b3de632399d80"
     },
     {
       "group": "companion",
@@ -162,22 +162,22 @@
     {
       "group": "companion",
       "file": "patches/v2/0008-amusant-companion-noto-tc.patch",
-      "sha256_lf": "0413f52ad5d8fe8d9a5ebaeb5dd358c18ac38cbd5ad497e8bc4615c40e7f254d"
+      "sha256_lf": "e8a8e43584a6cb3403afe1b7170645e3e06f36e6121cb886fff45eadeed218da"
     },
     {
       "group": "companion",
       "file": "patches/v2/0009-amusant-companion-elevenlabs.patch",
-      "sha256_lf": "100fb6be70d02be209daafbafd1da775e560cd06ce80338ac3b787a245ec2dbd"
+      "sha256_lf": "b2f145526a020e1299cac42f68168f193cb7b3c77060a7955aa0bedbad623b43"
     },
     {
       "group": "companion",
       "file": "patches/v2/0010-amusant-companion-hedgehog.patch",
-      "sha256_lf": "c52abba7deb5ce081e1f644744333dfabec9ab3c27b8c2e7cb8dcb0baf00f7ca"
+      "sha256_lf": "8e9ae2293925c6b3f13fb3fb8ee9888d3337fc5b6c7c96a2916cc957487d6429"
     },
     {
       "group": "companion",
       "file": "patches/v2/0011-amusant-companion-lifecycle.patch",
-      "sha256_lf": "89df983bd0d96d67d9306222022b6060494f14aa9df02db51bed33229e37e14a"
+      "sha256_lf": "ca10ea620a86ad41b1d58d9bf3266481bad7b60bab3eed47272a2b0b76d71d8d"
     }
   ]
 }

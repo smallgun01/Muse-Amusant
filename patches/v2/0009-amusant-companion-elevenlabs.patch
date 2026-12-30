@@ -1,46 +1,48 @@
 diff --git a/esp32/components/muse/CMakeLists.txt b/esp32/components/muse/CMakeLists.txt
+index acb67fe..475c8f3 100644
 --- a/esp32/components/muse/CMakeLists.txt
 +++ b/esp32/components/muse/CMakeLists.txt
 @@ -110,6 +110,9 @@ if(CONFIG_MUSE_ENABLED)
      endif()
-     if(CONFIG_MUSE_HATCH)
+     if(CONFIG_MUSE_VOICE_SESSION)
          list(APPEND srcs "muse_chat.c" "muse_account_api.c" "muse_chat_session.cpp" "muse_options_json.c")
 +        if(CONFIG_AMUSANT_COMPANION_ELEVENLABS)
 +            list(APPEND srcs "muse_eleven.cpp")   # optional ElevenLabs speech (Amusant companion)
 +        endif()
-         list(APPEND embed "test_reply.mp3")   # muse_hatch_mp3_selftest
+         list(APPEND embed "test_reply.mp3")   # muse_chat_mp3_selftest
          if(CONFIG_MUSE_RESEND_NOTES)
              list(APPEND srcs "muse_resend.c")   # when a note that didn't send goes again
 diff --git a/esp32/components/muse/muse_chat_session.cpp b/esp32/components/muse/muse_chat_session.cpp
+index f677992..581dd25 100644
 --- a/esp32/components/muse/muse_chat_session.cpp
 +++ b/esp32/components/muse/muse_chat_session.cpp
-@@ -85,6 +85,10 @@ extern "C" {
- #include "muse_chat_priv.h"
+@@ -89,6 +89,10 @@ extern "C" {
  #include "muse_options.h"
+ #include "muse_tts.h"
  #include "sdkconfig.h"
-+#if CONFIG_AMUSANT_COMPANION_ELEVENLABS && CONFIG_MUSE_HATCH
++#if CONFIG_AMUSANT_COMPANION_ELEVENLABS && CONFIG_MUSE_VOICE_SESSION
 +#include "muse_eleven.h"
 +static bool eleven_pending;
 +#endif
- #if CONFIG_MUSE_REALTIME_VOICE
- #include "muse_voice_call_priv.h"
- #endif
-@@ -1368,6 +1372,10 @@ static void turn_finish(void)
+ #if CONFIG_MUSE_DICTATION_FIELD
+ #include "muse_link.h"
+ #include "muse_passcode.h"
+@@ -1643,6 +1647,10 @@ static void turn_finish(void)
          s_option_sending = false;
      }
      turn_reset_streams();
-+#if CONFIG_AMUSANT_COMPANION_ELEVENLABS && CONFIG_MUSE_HATCH
++#if CONFIG_AMUSANT_COMPANION_ELEVENLABS && CONFIG_MUSE_VOICE_SESSION
 +    muse_eleven_cancel();
 +    eleven_pending = false;
 +#endif
-     s_turn.phase = P_IDLE;
-     s_turn.dict_id = s_turn.chat_id = 0;
-     s_turn.tts_msg = -1;
-@@ -2626,6 +2634,32 @@ static void start_tts(void)
+     for (int i = 0; i < s_turn.nheld; i++) {   /* a turn ended before its ack: what waited for it goes */
+         cJSON_Delete(s_turn.held[i]);
+     }
+@@ -3554,6 +3562,32 @@ static void start_tts(void)
          if (m.tts != TTS_QUEUED) {
              continue;
          }
-+#if CONFIG_AMUSANT_COMPANION_ELEVENLABS && CONFIG_MUSE_HATCH
++#if CONFIG_AMUSANT_COMPANION_ELEVENLABS && CONFIG_MUSE_VOICE_SESSION
 +        const char *reply = s_turn.texts ? s_turn.texts + i * TEXT_MAX : nullptr;
 +        bool speaker_on = muse_settings_speaker_on();
 +        bool reply_complete = reply && strlen(reply) == m.len;
@@ -67,13 +69,13 @@ diff --git a/esp32/components/muse/muse_chat_session.cpp b/esp32/components/muse
 +        fflush(stdout);
 +#endif
          /*
-          * Replies are text, shown at reading pace: silence in place of speech
-          * paces the captions and ends the turn. To speak them instead, send
-@@ -2739,6 +2773,30 @@ static void decode(void)
+          * Replies are text. With a muse_tts.h provider set, the message is
+          * spoken: decode() plays the provider's MP3 at the speaker's volume,
+@@ -3661,6 +3695,30 @@ static void decode(void)
      if (s_turn.tts_msg < 0) {
          return;
      }
-+#if CONFIG_AMUSANT_COMPANION_ELEVENLABS && CONFIG_MUSE_HATCH
++#if CONFIG_AMUSANT_COMPANION_ELEVENLABS && CONFIG_MUSE_VOICE_SESSION
 +    if (eleven_pending) {
 +        int result;
 +        if (!muse_settings_speaker_on()) {
@@ -97,15 +99,15 @@ diff --git a/esp32/components/muse/muse_chat_session.cpp b/esp32/components/muse
 +        }
 +    }
 +#endif
-     if (s_turn.silent) {
-         pace_silently();
-         return;
-@@ -2793,6 +2851,18 @@ static void decode(void)
+     if (s_turn.spoken) {
+         tts_pump();
+     }
+@@ -3718,6 +3776,20 @@ static void decode(void)
          m.pcm_frames = s_turn.pcm_out - m.pcm_start + rest;
      }
      if (s_turn.mp3_ended && !s_turn.mp3_len) {
-+#if CONFIG_AMUSANT_COMPANION_ELEVENLABS && CONFIG_MUSE_HATCH
-+        if (!s_turn.kbps) {
++#if CONFIG_AMUSANT_COMPANION_ELEVENLABS && CONFIG_MUSE_VOICE_SESSION
++        if (!s_turn.spoken && !s_turn.kbps) {
 +            printf("@tts playback=invalid_mp3\n");
 +            fflush(stdout);
 +            size_t shown = s_turn.texts ? CAPTION_LEN(s_turn.texts + s_turn.tts_msg * TEXT_MAX) : m.len;
@@ -113,12 +115,14 @@ diff --git a/esp32/components/muse/muse_chat_session.cpp b/esp32/components/muse
 +            s_turn.silent = true;
 +            return;
 +        }
-+        printf("@tts playback=decode_ok\n");
-+        fflush(stdout);
++        if (!s_turn.spoken) {
++            printf("@tts playback=decode_ok\n");
++            fflush(stdout);
++        }
 +#endif
-         m.pcm_end = s_turn.pcm_out;
-         m.pcm_frames = s_turn.pcm_out - m.pcm_start;
-         m.tts = TTS_FINISHED;
+         if (s_turn.spoken && s_turn.pcm_out == m.pcm_start && !m.emptied) {
+             /* The whole fetch decoded to no audio (metadata only, a truncated first
+              * frame): the message is shown in silence at reading pace, as when the
 diff --git a/esp32/components/muse/muse_eleven.cpp b/esp32/components/muse/muse_eleven.cpp
 new file mode 100644
 --- /dev/null
@@ -330,23 +334,24 @@ new file mode 100644
 +}
 +#endif
 diff --git a/esp32/components/muse/muse_input.c b/esp32/components/muse/muse_input.c
+index aa042ae..2a6fd3e 100644
 --- a/esp32/components/muse/muse_input.c
 +++ b/esp32/components/muse/muse_input.c
-@@ -59,6 +59,9 @@
+@@ -60,6 +60,9 @@
  #include "muse_battery.h"
  #include "muse_ble.h"
  #include "muse_board.h"
-+#if CONFIG_AMUSANT_COMPANION_ELEVENLABS && CONFIG_MUSE_HATCH
++#if CONFIG_AMUSANT_COMPANION_ELEVENLABS && CONFIG_MUSE_VOICE_SESSION
 +#include "muse_eleven.h"
 +#endif
  #include "muse_charged.h"
  #include "muse_chat.h"
  #include "muse_options.h"
-@@ -3230,6 +3233,23 @@ static void serial_task(void *arg)
+@@ -3955,6 +3958,23 @@ static void serial_task(void *arg)
              bool whole = read_line(line ? line : none, line ? SERIAL_LINE : sizeof(none));
              if (line && whole && muse_local_press_console(line)) {
                  /* update.arm: the wired console's own word, an update with no press (never the Nordic UART's) */
-+#if CONFIG_AMUSANT_COMPANION_ELEVENLABS && CONFIG_MUSE_HATCH
++#if CONFIG_AMUSANT_COMPANION_ELEVENLABS && CONFIG_MUSE_VOICE_SESSION
 +            } else if (line && !strncmp(line, "tts.", 4)) {
 +                /* Optional ElevenLabs speech: wired serial only (this task), never the BLE allow-lists.
 +                 * Credentials are held in RAM only; the line buffer is zeroed below. */

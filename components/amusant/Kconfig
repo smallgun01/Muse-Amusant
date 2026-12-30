@@ -224,7 +224,7 @@ menu "Amusant v2 (Jellii Unleashed)"
     config AMUSANT_COMPANION_ELEVENLABS
         bool "Optional ElevenLabs spoken replies (v1 elevenlabs, adapted)"
         default n
-        depends on AMUSANT_COMPANION && MUSE_HATCH
+        depends on AMUSANT_COMPANION && MUSE_VOICE_SESSION
         help
             Speaks a finished reply through ElevenLabs when the user has
             provisioned a key and voice over the wired serial console

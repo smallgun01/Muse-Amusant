@@ -115,6 +115,14 @@ static void set_mode(int m) { muse_state_set_mode(m); }
 static void muse_state_set_caption(const char *format, ...) { (void)format; }
 static void muse_state_poke(void) {}
 static void muse_state_set_progress(float x) { (void)x; }
+static void go_idle_for(const char *caption, unsigned hint_ms) {
+    (void)hint_ms;
+    muse_state_poke();
+    muse_state_set_progress(0);
+    set_mode(MUSE_MODE_IDLE);
+    muse_state_set_caption("%s", caption);
+    s_fail_caption = false;
+}
 static void go_idle(const char *caption);
 ''' + active + "\n" + show + "\n" + idle + r'''
 int main(void) {

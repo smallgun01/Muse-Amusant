@@ -141,18 +141,6 @@ while (($line = [Console]::In.ReadLine()) -ne $null) {
         foreach ($item in $invoked) {
             if ($null -ne $item) { [void]$outBuf.Add($item.ToString()) }
         }
-        if ($ps.Streams.Information) {
-            foreach ($info in $ps.Streams.Information) {
-                if ($null -ne $info -and $null -ne $info.MessageData) {
-                    [void]$outBuf.Add($info.MessageData.ToString())
-                }
-            }
-        }
-        if ($ps.Streams.Error) {
-            foreach ($er in $ps.Streams.Error) {
-                if ($null -ne $er) { [void]$errBuf.Add($er.ToString()) }
-            }
-        }
         # Match `powershell -File`: only an explicit `exit <N>` triggers SetShouldExit(N).
         # Native commands returning non-zero without `exit` leave ExitCode null -> 0.
         if ($null -ne $capHost.ExitCode) { $rc = [int]$capHost.ExitCode }
@@ -160,6 +148,25 @@ while (($line = [Console]::In.ReadLine()) -ne $null) {
         [void]$errBuf.Add($_.Exception.Message)
         $rc = 1
     } finally {
+        # Drain streams even when Invoke() throws so pre-throw Write-Host /
+        # Write-Warning / non-terminating Write-Error messages are preserved.
+        if ($ps.Streams.Information) {
+            foreach ($info in $ps.Streams.Information) {
+                if ($null -ne $info -and $null -ne $info.MessageData) {
+                    [void]$outBuf.Add($info.MessageData.ToString())
+                }
+            }
+        }
+        if ($ps.Streams.Warning) {
+            foreach ($warn in $ps.Streams.Warning) {
+                if ($null -ne $warn) { [void]$outBuf.Add('WARNING: ' + $warn.ToString()) }
+            }
+        }
+        if ($ps.Streams.Error) {
+            foreach ($er in $ps.Streams.Error) {
+                if ($null -ne $er) { [void]$errBuf.Add($er.ToString()) }
+            }
+        }
         $ps.Dispose()
         $rs.Dispose()
         # Restore process-wide env vars (case-sensitive compare via -cne so

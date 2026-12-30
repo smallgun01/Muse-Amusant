@@ -68,7 +68,7 @@ def patch_text(entry) -> str:
 
 class ManifestTests(unittest.TestCase):
     def test_pins(self):
-        self.assertEqual(MANIFEST["sdk"]["commit"], "6649734181e019e242607db6569e344e70c6f59a")
+        self.assertEqual(MANIFEST["sdk"]["commit"], "b09e6df2566593e463a9181512e1d3314ec480c9")
         self.assertEqual(MANIFEST["idf"]["version"], "v6.0.3")
         self.assertEqual(MANIFEST["idf"]["commit"], "76f5dedd9950a3012fee8fb7d5586df21fc67802")
         self.assertTrue(MANIFEST["sdk"]["checkout_dir"].startswith(".cache/"), "SDK cache must be git-ignored")
@@ -1406,8 +1406,11 @@ class OwnerWipeSeamTests(unittest.TestCase):
             if line.strip():
                 self.assertEqual(gate, "CONFIG_AMUSANT_IR_STORE", line)
         added = "\n".join(self.added)
+        self.assertIn('#include "amusant_store_esp.h"', added)
         self.assertIn("bool amusant_erased = amusant_owner_forget(why);", added)
         self.assertIn("erased = erased && amusant_erased;", added)
+        hdr = (AMUSANT_DIR / "include" / "amusant_store_esp.h").read_text(encoding="utf-8")
+        self.assertIn("bool amusant_owner_forget(const char *why);", hdr)
 
     @unittest.skipUnless(OWNER_FILE.exists() and "CONFIG_AMUSANT_IR_STORE" in OWNER_FILE.read_text(encoding="utf-8"),
                          "pinned SDK not fetched or seam 0005 not applied")
